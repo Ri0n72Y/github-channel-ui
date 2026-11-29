@@ -40,6 +40,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const [storageWarning, setStorageWarning] = useState('')
   const [unsavedDraft, setUnsavedDraft] = useState(false)
   const unsavedDraftRef=useRef(false)
+  const draftClearFailedRef=useRef(false)
   useEffect(()=>{
     let value={title:'',description:''}
     try{
@@ -51,6 +52,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       }
       setStorageWarning('')
       setUnsavedDraft(false);unsavedDraftRef.current=false
+      draftClearFailedRef.current=false
     }catch{
       setStorageWarning('无法读取本机草稿。')
       return
@@ -67,7 +69,9 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       else window.localStorage.removeItem(storageKey)
       setStorageWarning('')
       setUnsavedDraft(false);unsavedDraftRef.current=false
+      draftClearFailedRef.current=false
     }catch{
+      if(!nextTitle&&!nextDescription)draftClearFailedRef.current=true
       setUnsavedDraft(Boolean(nextTitle||nextDescription));unsavedDraftRef.current=Boolean(nextTitle||nextDescription)
       setStorageWarning(nextTitle||nextDescription ? '无法保存本机草稿，请在离开前复制内容。' : '无法清除本机草稿，旧内容可能仍会恢复。')
     }
@@ -141,15 +145,14 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         setUnknownMessage('GitHub 返回的发布链接无法确认；请先在目标仓库核实动态（Issue），禁止直接重试。')
         return
       }
-      let draftClearFailed=false
       if(draftRef.current.title===submittedTitle&&draftRef.current.description===body){
-        try{window.localStorage.removeItem(storageKey);setStorageWarning('')}
-        catch{draftClearFailed=true;setStorageWarning('已发布，但无法清除本机草稿，旧内容可能仍会恢复。')}
+        try{window.localStorage.removeItem(storageKey);draftClearFailedRef.current=false;setStorageWarning('')}
+        catch{draftClearFailedRef.current=true;setStorageWarning('已发布，但无法清除本机草稿，旧内容可能仍会恢复。')}
         draftRef.current={title:'',description:''}
         setUnsavedDraft(false);unsavedDraftRef.current=false
         setTitle('');setDescription('')
       }
-      const receipt:PublicationReceipt={number:result.number,url,draftClearFailed,
+      const receipt:PublicationReceipt={number:result.number,url,draftClearFailed:draftClearFailedRef.current,
         ...(channel?{channel,channelState:result.channelState??'unconfirmed'}:{})}
       setCreated(receipt)
       // Do not discard newer in-memory input when browser storage is unavailable.
@@ -196,7 +199,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       <p>提交已由 GitHub 确认。</p>
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>
-        <Link className={styles.primaryResult} to={base + '/issues/' + created.number}>查看已发布动态</Link>
+        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已发布动态</Link>
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}

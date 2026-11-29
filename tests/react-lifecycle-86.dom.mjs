@@ -2263,13 +2263,34 @@ test('dedicated publication reports storage failures without discarding edits or
   assert.equal(remote.posts().length,1)
   await page.close();page=null
   failure=''
-  const pending=deferred(),next=publishNetwork(()=>pending.promise)
-  page=await next.open()
+  // An empty in-flight edit cannot clear an older saved draft when removeItem fails.
+  const cleared=deferred(),clearing=publishNetwork(()=>cleared.promise)
+  page=await clearing.open()
+  await fillPublication(page,'Saved title','Saved body')
+  await act(async()=>formSubmit(page.host))
+  failure='removeItem'
+  await fillPublication(page,'','')
+  assert.match(page.host.textContent,/无法清除本机草稿/)
+  assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'',description:'Saved body'})
+  const oldDraft=localStorage.getItem(publishKey)
+  cleared.resolve(createdIssue(76));await page.settleRoute()
+  assert.equal(page.location().pathname,'/sample/repo/issues/76')
+  assert.equal(page.location().state.publicationReceipt.draftClearFailed,true)
+  assert.match(page.host.textContent,/动态已发布 · #76/)
+  assert.match(page.host.textContent,/无法清除本机草稿/)
+  assert.equal(localStorage.getItem(publishKey),oldDraft)
+  assert.equal(clearing.posts().length,1)
+  await page.close();page=null
+  failure=''
+  localStorage.removeItem(publishKey)
+  const pending=deferred(),detail=issueService({issueError:()=>Object.assign(Error('controlled read failure'),{status:404})})
+  const next=publishNetwork(()=>pending.promise,true,detail)
+  page=await next.open('?channel=ideas')
   await fillPublication(page,'Submitted','Submitted body')
   await act(async()=>formSubmit(page.host))
   failure='setItem'
   await fillPublication(page,'Newer title','Newer unsaved body')
-  pending.resolve(createdIssue(75));await flush()
+  pending.resolve(Response.json({issue:{number:75,html_url:'https://github.com/sample/repo/issues/75'},channel:{label:'channel:ideas',state:'not_associated'}},{status:201}));await flush()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
   assert.match(page.host.textContent,/动态已发布 · #75/)
   assert.match(page.host.textContent,/无法保存本机草稿/)
@@ -2282,6 +2303,16 @@ test('dedicated publication reports storage failures without discarding edits or
    field.select()
    assert.equal(field.selectionEnd,value.length)
   }
+  assert.equal(next.posts().length,1)
+  assert.match(page.host.textContent,/未正确关联频道/)
+  const resultLink=page.host.querySelector('a[href="/sample/repo/issues/75"]')
+  assert.ok(resultLink)
+  await act(async()=>resultLink.click());await page.settleRoute()
+  assert.equal(page.location().pathname,'/sample/repo/issues/75')
+  assert.equal(page.location().state.publicationReceipt.channelState,'not_associated')
+  assert.match(page.host.textContent,/动态已发布，内容暂未加载，请稍候再刷新页面/)
+  assert.match(page.host.textContent,/未正确关联频道/)
+  assert.ok(page.host.querySelector('a[href="https://github.com/sample/repo/issues/75"]'))
   assert.equal(next.posts().length,1)
  }finally{
   Object.assign(proto,original)
