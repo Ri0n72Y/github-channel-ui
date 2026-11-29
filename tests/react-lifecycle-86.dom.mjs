@@ -1251,7 +1251,7 @@ test('Members full cards preserve stored order, complete profile content, safe l
 test('structured repository denial coalesces read failures and retry adds no success probe',async()=>{
  const {RepoAccessRequestProvider}=await server.ssrLoadModule('/plugins/github-access/src/RepoAccessNotice.tsx')
  const {inspectRepoAccess}=await server.ssrLoadModule('/plugins/github-access/src/access.ts')
- let allowed=false,capability=0
+ let allowed=false,capability=0,ordinary=false
  const requests=[]
  const request=async(path,init)=>{
    requests.push(path)
@@ -1261,10 +1261,37 @@ test('structured repository denial coalesces read failures and retry adds no suc
    return Response.json({state:'needs_installation',repository:'sample/repo',action_url:'https://github.com/apps/labourchain/installations/new'})
  }
  const denial=()=>Object.assign(Error('denied'),{status:403,state:'repo_access_required'})
- const api={getHome:async(o,r,b)=>{if(!allowed)throw denial();return {repository:{name:r,full_name:o+'/'+r,description:'Recovered repository'},branch:b,team:{state:'empty',members:[]},readme:{state:'missing'}}},
-   getFeed:async(o,r,page)=>{if(!allowed)throw denial();return {page,items:[],hasMore:false}},
+ const api={getHome:async(o,r,b)=>{if(!allowed)throw ordinary?Error('ordinary read failure'):denial();return {repository:{name:r,full_name:o+'/'+r,description:'Recovered repository'},branch:b,team:{state:'empty',members:[]},readme:{state:'missing'}}},
+   getFeed:async(o,r,page)=>{if(!allowed)throw ordinary?Error('ordinary feed failure'):denial();return {page,items:[],hasMore:false}},
    getCapability:async()=>{capability++;throw Error('denied')}}
  function Page(){return h(RepoAccessRequestProvider,{request},h(Home,{api}))}
+ const originalLinks=app=>[...app.host.querySelectorAll('a')].filter(a=>a.textContent==='在 GitHub 查看原仓库')
+ function assertSource(app){
+   const links=originalLinks(app)
+   assert.equal(links.length,1)
+   assert.equal(links[0].getAttribute('href'),'https://github.com/sample/repo')
+   assert.equal(links[0].target,'_blank')
+   assert.ok(links[0].relList.contains('noopener'))
+   assert.ok(links[0].relList.contains('noreferrer'))
+ }
+ ordinary=true
+ const failed=await mount('/sample/repo','/:owner/:repo',Page,{})
+ try{
+   await flush()
+   assert.match(failed.host.textContent,/ordinary read failure/)
+   assert.equal(failed.host.querySelector('[aria-label="仓库访问授权"]'),null)
+   assertSource(failed)
+   assert.deepEqual(requests,[])
+   assert.equal(capability,0)
+   const retry=[...failed.host.querySelectorAll('button')].find(b=>b.textContent==='重试介绍')
+   assert.ok(retry)
+   allowed=true
+   await act(async()=>retry.click());await flush()
+   assert.match(failed.host.textContent,/Recovered repository/)
+   assert.equal(originalLinks(failed).length,0)
+   assert.deepEqual(requests,[])
+ }finally{await failed.close()}
+ allowed=false;ordinary=false;capability=0
  const app=await mount('/sample/repo','/:owner/:repo',Page,{})
  try{
    await flush();await flush()
@@ -1272,11 +1299,14 @@ test('structured repository denial coalesces read failures and retry adds no suc
    assert.equal(requests.length,2)
    assert.equal(capability,0)
    assert.ok(app.host.querySelector('a[href="https://github.com/apps/labourchain/installations/new"]'))
+   assertSource(app)
+   assert.ok(originalLinks(app)[0].closest('[aria-label="仓库访问授权"]'))
    allowed=true
    const retry=[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重新核验并读取')
    await act(async()=>retry.click());await flush()
    assert.match(app.host.textContent,/Recovered repository/)
    assert.equal(app.host.querySelectorAll('[aria-label="仓库访问授权"]').length,0)
+   assert.equal(originalLinks(app).length,0)
    assert.equal(requests.length,2)
  }finally{await app.close()}
  let anonymousCalls=0

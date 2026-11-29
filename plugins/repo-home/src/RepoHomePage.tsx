@@ -1,4 +1,5 @@
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
+import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -144,6 +145,8 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
   }, [hasMore, feedError, feedLoading, items.length, loadPage])
 
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
+  const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
+  const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
   const readmePath = data?.readme.path
   const safeReadmePath = typeof readmePath === 'string' && readmePath.split('/').every(part=>
     part && part!=='.' && part!=='..' && !/[\\\u0000-\u001f\u007f]/.test(part))
@@ -166,7 +169,9 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
     <div className={styles.titleCard} ref={titleCard} data-title-layout={layout} hidden={Boolean(accessReason&&!data)}>
     {homeLoading && <p role="status">正在读取项目介绍与团队…</p>}
-    {homeError && <p role="alert">{homeError} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试介绍</button></p>}
+    {homeError && <p role="alert">{homeError} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试介绍</button>
+      {!accessReason && sourceUrl && <> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a></>}
+    </p>}
     {data && <>
       {cover && <TitleCover key={cover} url={cover}/>}
       <header className={styles.titleContent}>
