@@ -69,6 +69,11 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const [unknownKinds,setUnknownKinds]=useState<FormKind[]>([])
   useEffect(()=>subscribeSessionChanged(()=>{
     activeScope.current=''
+    if(publishedRefresh.current){
+      publishedRefresh.current=null
+      controller.current?.abort()
+      setReload(n=>n+1)
+    }
     lastUserId.current=null
     writeInFlight.current?.abort.abort()
     writeInFlight.current=null
@@ -83,7 +88,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   }),[])
   useEffect(()=>()=>{activeScope.current='';writeInFlight.current?.abort.abort();writeInFlight.current=null},[])
   const [notices,setNotices]=useState<Record<FormKind,FormNotice|null>>({comment:null,labour:null})
-  const publishedRefresh=useRef<{kind:FormKind;url:string}|null>(null)
+  const publishedRefresh=useRef<{kind:FormKind;url:string;routeKey:string}|null>(null)
   const revision = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const pageInFlight = useRef<number | null>(null)
@@ -102,6 +107,10 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
 
   useEffect(() => {
     const current = ++revision.current
+    const published = publishedRefresh.current?.routeKey === routeKey ? publishedRefresh.current : null
+    if (!published) publishedRefresh.current = null
+    // Re-read only the already viewed prefix after a confirmed write, never chase new pages.
+    const pageLimit = published && state.key === routeKey ? Math.max(1, state.page) : 1
     if(writeInFlight.current?.abort.signal.aborted){writeInFlight.current=null;setPendingKind(null)}
     pageInFlight.current = null
     const abort = new AbortController()
@@ -121,20 +130,29 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
         const loaded = await loadIssueContent(service, owner, repo, numberValue, abort.signal)
         if (!loaded) throw issueRequestError('该地址不是有效的 GitHub Issue', 404)
         const { issue, first } = loaded
+        let page = 1, hasMore = first.hasMore
+        const comments = [...first.items]
+        while (page < pageLimit && hasMore) {
+          abort.signal.throwIfAborted()
+          const next = await service.getComments(owner, repo, numberValue, page + 1, abort.signal)
+          abort.signal.throwIfAborted()
+          if (current !== revision.current) return
+          comments.push(...next.items)
+          page++
+          hasMore = next.hasMore
+        }
         if (current !== revision.current || abort.signal.aborted) return
-        const published=publishedRefresh.current
-        if(published){setNotices(previous=>{
+        if(published && publishedRefresh.current===published){setNotices(previous=>{
           const current=previous[published.kind]
           return current?.url===published.url?{...previous,[published.kind]:{...current,message:'已发表；讨论列表已重新读取。'}}:previous
         });publishedRefresh.current=null}
-        setState({ key: routeKey, loading: false, refreshing: false, issue, comments: uniqueComments(first.items),
-          page: 1, hasMore: first.hasMore, fetchingMore: false,
+        setState({ key: routeKey, loading: false, refreshing: false, issue, comments: uniqueComments(comments),
+          page, hasMore, fetchingMore: false,
           lastRead: new Date().toISOString(), error: null, pageError: '' })
       } catch (error) {
         if (current !== revision.current || abort.signal.aborted) return
         report(error)
-        const published=publishedRefresh.current
-        if(published){setNotices(previous=>{
+        if(published && publishedRefresh.current===published){setNotices(previous=>{
           const current=previous[published.kind]
           return current?.url===published.url?{...previous,[published.kind]:{...current,message:'GitHub 已确认发表；讨论列表刷新失败，请通过评论来源核实。'}}:previous
         });publishedRefresh.current=null}
@@ -175,8 +193,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   }, [service, owner, repo, valid, routeKey, authRevision])
 
   const issue = state.key === routeKey && !state.loading ? state.issue : null
-  const completePages = Boolean(issue && !state.hasMore && !state.pageError && !state.error && !accessReason &&
-    state.comments.length >= issue.comments)
+  const completePages = Boolean(issue && !state.refreshing && !state.hasMore && !state.pageError && !state.error && !accessReason &&
+    state.comments.length === issue.comments)
   const summary = useMemo(() => summarizeIssueComments(
     state.key === routeKey ? state.comments : [], completePages),
   [state.key, state.comments, routeKey, completePages])
@@ -278,7 +296,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       }else{
         setLabour(value=>sameLabourDraft(value,submittedLabour)?{...initialLabour}:value)
       }
-      publishedRefresh.current={kind,url:permalink}
+      publishedRefresh.current={kind,url:permalink,routeKey}
+      setState(previous=>previous.key===routeKey?{...previous,refreshing:true}:previous)
       setNotices(previous=>({...previous,[kind]:{kind,tone:'success',message:'GitHub 已确认发表：评论 #'+response.id+'。',url:permalink}}))
       setReload(value=>value+1)
     } catch(error) {
@@ -296,14 +315,22 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   function submitLabour() {
     try {
       const shas = labour.commits.split(/[\s,]+/).map(s => s.trim()).filter(Boolean)
-      const toRfc3339 = (value: string) => value ? new Date(value).toISOString() : ''
+      const toRfc3339 = (value: string) => {
+        if (!value) return ''
+        const date = new Date(value)
+        return Number.isFinite(date.getTime()) ? date.toISOString() : value
+      }
       const body = formatLabourComment({ work: labour.work, hr: Number(labour.hours),
         outcome: labour.outcome, commits: shas,
         start: toRfc3339(labour.start), end: toRfc3339(labour.end) })
       void submit(body, 'labour')
-    } catch {
-      setNotices(previous=>({...previous,labour:{kind:'labour',tone:'error',
-        message:'请检查工作内容、至少 0.5 小时且按 0.5 递增的估时、完整 Commit SHA，以及成对且顺序正确的起止时间。'}}))
+    } catch (error) {
+      const field = error instanceof Error && 'field' in error ? error.field : null
+      const advancedField = field === 'commits' || field === 'time' ? field : undefined
+      const message = field === 'commits' ? '请填写完整、无重复的 Commit SHA。'
+        : field === 'time' ? '请填写成对、有效且顺序正确的起止时间。'
+        : '请检查工作内容、至少 0.5 小时且按 0.5 递增的估时及成果内容。'
+      setNotices(previous=>({...previous,labour:{kind:'labour',tone:'error',message,advancedField}}))
     }
   }
 

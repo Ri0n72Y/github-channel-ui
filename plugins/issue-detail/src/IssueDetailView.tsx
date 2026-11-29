@@ -109,6 +109,10 @@ function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRe
 function LabourHistoryView({ model, actions }: Props) {
   const issue = model.issue!
   const form = model.form
+  const advancedRef = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (form.notices.labour?.advancedField && advancedRef.current) advancedRef.current.open = true
+  }, [form.notices.labour])
   const update = (field: LabourField, value: string) => actions.onLabourChange(field, value)
   return <>
     <h2>当前 Issue 劳动历史</h2>
@@ -152,7 +156,7 @@ function LabourHistoryView({ model, actions }: Props) {
         <textarea rows={3} value={form.labour.outcome}
           onChange={event => update('outcome', event.target.value)}/>
       </label>
-      <details className={styles.secondaryDetails} open={form.notices.labour?.tone==='error' ? true : undefined}><summary>关联提交与时间（可选）</summary>
+      <details ref={advancedRef} className={styles.secondaryDetails}><summary>关联提交与时间（可选）</summary>
       <label>关联 Commit SHA（可选；逗号或换行分隔）
         <textarea rows={3} value={form.labour.commits}
           onChange={event => update('commits', event.target.value)}/>
@@ -326,8 +330,9 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
       </header>
       {accessNotice}
       {model.issue.pagination.warnings.length>0&&<ul className={styles.warnings}>{model.issue.pagination.warnings.map(message=><li key={message}>{message}</li>)}</ul>}
-      {!model.issue.pagination.complete&&!accessNotice&&!model.load.error&&<p role="status" className={styles.warning}>{model.issue.pagination.hasMore?'还有未加载的评论，当前读取不完整。':'评论数量尚未核对完整，可重新读取。'}</p>}
-      {!accessNotice&&(model.load.error||!model.issue.pagination.complete&&!model.issue.pagination.hasMore)&&<div>
+      {model.form.refreshing&&<p role="status" className={styles.meta}>正在重新读取讨论，暂保留上次读取内容。</p>}
+      {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessNotice&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}
+      {!accessNotice&&(model.load.error||!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore)&&<div>
         {model.load.error&&<p className={styles.error} role="alert">重新读取失败：{model.load.error}。</p>}
         <button type="button" onClick={actions.onRetry} disabled={model.form.pending||model.form.refreshing}>重新读取讨论</button>
       </div>}
@@ -379,6 +384,8 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
           {paginationBlocked && model.issue.pagination.error && <p>上次读取错误：{model.issue.pagination.error}</p>}
         </details>
 
+        {model.issue.pagination.hasMore && !model.issue.pagination.error && !paginationBlocked && !model.form.refreshing &&
+          <p role="status" className={styles.meta}>还有未加载的评论，可继续加载。</p>}
         {model.issue.pagination.hasMore && (!model.issue.pagination.error || paginationBlocked) && <button type="button"
           disabled={paginationBlocked || model.issue.pagination.fetchingMore || model.form.refreshing} onClick={actions.onLoadMore}>
           {model.issue.pagination.fetchingMore ? '加载中…' : '加载下一页评论'}

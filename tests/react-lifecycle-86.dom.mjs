@@ -225,6 +225,11 @@ test('Issue page: two same-tick load-more events are single-flight and IDs dedup
  try{
   const more=[...app.host.querySelectorAll('button')].find(b=>b.textContent.includes('加载下一页'))
   assert.ok(more,'load-more button exists')
+  const status=app.host.querySelector('[aria-label="读取状态"]')
+  assert.match(more.previousElementSibling.textContent,/还有未加载的评论/)
+  assert.equal(more.previousElementSibling.getAttribute('role'),'status')
+  assert.equal(more.previousElementSibling.parentElement,status)
+  assert.doesNotMatch(app.host.querySelector('[aria-label="Issue 阅读区"]').querySelector('header').textContent,/读取不完整/)
   await act(async()=>{more.dispatchEvent(new MouseEvent('click',{bubbles:true}))
     more.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
   assert.equal(svc.calls.filter(x=>x.page===2).length,1)
@@ -953,6 +958,102 @@ test('comment and labour unknown writes keep independent locks and feedback acro
    }finally{await app.close()}
   }
  }
+})
+
+test('confirmed comment and labour writes refresh only the viewed discussion prefix; failure preserves the previous snapshot',async()=>{
+ for(const kind of ['comment','labour'])for(const fails of [false,true]){
+  let published=false
+  const issueFields={comments:4}
+  const record=(hours)=>replyComment(102,'\x60\x60\x60yaml\nlabour:\n  work: review\n  hr: ~'+hours+'h\n\x60\x60\x60')
+  const svc=issueService({authorized:true,issueFields,comments:async(_n,page)=>{
+   if(published&&fails&&page===2)throw Object.assign(Error('controlled refresh failure'),{status:503})
+   if(page===1)return {items:[replyComment(101,published?'fresh first':'old first')],hasMore:true}
+   if(page===2)return {items:[record(published?1.5:0.5)],hasMore:true}
+   if(page===3)return {items:[replyComment(103,'third page')],hasMore:true}
+   return {items:[replyComment(104,'fourth page'),replyComment(999,'confirmed post')],hasMore:false}
+  },postComment:async()=>{published=true;issueFields.comments=5;return {id:999}}})
+  const app=await issueMount(svc)
+  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
+  const summary=()=>app.host.querySelector('[aria-label="最近劳动成果与工时摘要"]')
+  const diagnostic=()=>app.host.querySelector('[aria-label="读取状态"] details')
+  try{
+   for(let i=0;i<2;i++){await act(async()=>button('加载下一页评论').click());await flush()}
+   assert.match(diagnostic().textContent,/3 \/ 4/)
+   const reading=app.host.querySelector('[aria-label="Issue 阅读区"]')
+   const previousCalls=svc.calls.length
+   if(kind==='labour')await act(async()=>issueTabs(app)[1].click())
+   await act(async()=>input(kind==='comment'?replyArea(app):labourWork(app),'confirmed post'))
+   await act(async()=>(kind==='comment'?replySend(app):labourSend(app)).click())
+   await flush()
+   assert.equal(svc.writes.length,1)
+   assert.deepEqual(svc.calls.slice(previousCalls).map(x=>x.page),fails?[1,2]:[1,2,3])
+   assert.equal(app.host.querySelector('[aria-label="Issue 阅读区"]'),reading)
+   assert.match(app.host.textContent,/third page/)
+   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-999"]'))
+   assert.match(summary().textContent,/非完整汇总/)
+   if(fails){
+    assert.match(app.host.textContent,/old first/)
+    assert.doesNotMatch(app.host.textContent,/fresh first/)
+    assert.match(app.host.textContent,/讨论列表刷新失败/)
+    assert.equal(summary().querySelector('strong').textContent,'0.5')
+    assert.ok(button('加载下一页评论').disabled)
+   }else{
+    assert.match(app.host.textContent,/fresh first/)
+    assert.doesNotMatch(app.host.textContent,/old first/)
+    assert.match(diagnostic().textContent,/3 \/ 5/)
+    assert.equal(summary().querySelector('strong').textContent,'1.5')
+    assert.match(app.host.textContent,/已发表；讨论列表已重新读取/)
+    await act(async()=>button('加载下一页评论').click());await flush()
+    assert.match(diagnostic().textContent,/5 \/ 5/)
+    assert.match(summary().textContent,/已读取全部评论/)
+    assert.match(app.host.textContent,/fourth page/)
+   }
+  }finally{await app.close()}
+ }
+})
+
+test('labour advanced fields expand only for their validation errors and preserve the user toggle on write failures',async()=>{
+ let outcome='denied'
+ const svc=issueService({authorized:true,postComment:async()=>{
+  if(outcome==='unknown')throw Error('connection lost')
+  throw Object.assign(Error('GitHub rejected'),{status:422})
+ }})
+ const app=await issueMount(svc)
+ try{
+  await act(async()=>issueTabs(app)[1].click())
+  const form=labourWork(app).closest('form')
+  const details=form.querySelector('details')
+  const commits=details.querySelector('textarea')
+  const start=details.querySelector('input[type="datetime-local"]')
+  const submit=async()=>act(async()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+  await act(async()=>input(labourWork(app),'Review'))
+  assert.equal(details.open,false)
+  await act(async()=>input(commits,'invalid'))
+  await submit()
+  assert.equal(details.open,true)
+  assert.match(form.textContent,/完整、无重复的 Commit SHA/)
+  assert.equal(svc.writes.length,0)
+  await act(async()=>{input(commits,'');input(start,'2026-11-28T10:00');details.open=false})
+  await submit()
+  assert.equal(details.open,true)
+  assert.match(form.textContent,/成对、有效且顺序正确/)
+  assert.equal(svc.writes.length,0)
+  await act(async()=>{input(start,'');details.open=false})
+  await submit();await flush()
+  assert.equal(details.open,false)
+  assert.match(form.textContent,/提交未成功/)
+  assert.equal(svc.writes.length,1)
+  outcome='unknown'
+  await act(async()=>{details.open=true})
+  await submit();await flush()
+  assert.equal(details.open,true)
+  assert.match(form.textContent,/提交状态未知/)
+  assert.ok(labourSend(app).disabled)
+  assert.equal(svc.writes.length,2)
+  await act(async()=>{details.open=false})
+  await flush()
+  assert.equal(details.open,false)
+ }finally{await app.close()}
 })
 
 test('unknown write locks reset on Issue remount and verified account/session change',async()=>{
@@ -1742,6 +1843,8 @@ test('Issue publication submits the latest restored draft once and clears only t
   try{
    await fillPublication(page,'Initial','Old body')
    await fillPublication(page,'  Reviewed title  ','Reviewed body')
+   const back=page.host.querySelector('form a[href="/sample/repo"]')
+   assert.equal(back?.textContent,'返回项目')
    await page.close();page=await remote.open()
    assert.equal(page.host.querySelector('#create-issue-title').value,'  Reviewed title  ')
    assert.equal(page.host.querySelector('#create-issue-body').value,'Reviewed body')
