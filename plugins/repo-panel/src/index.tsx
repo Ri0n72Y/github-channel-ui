@@ -22,7 +22,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const s=owner&&repo&&snapshot.targetUrl.toLowerCase()!==('https://github.com/'+owner+'/'+repo).toLowerCase()
     ? {...snapshot,repos:[],selected:'',issues:[],error:'',availability:'checking',actionUrl:null,targetUrl:'',loading:true}:snapshot
-  // A same-target read clears the verified list, not the identity of its local writer.
+  // Only the verified current repository supplies list and publication navigation.
   const workspaceTarget=parseGitHubRepositoryUrl(s.targetUrl)
   const workspaceAvailable=Boolean(workspaceTarget&&!s.loading&&s.availability==='connected'&&
     s.repos.some(item=>item.full_name.toLowerCase()===workspaceTarget.full_name.toLowerCase()&&
@@ -144,9 +144,9 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     {workspaceTarget && <IssueWorkspace
         key={workspaceTarget.full_name.toLowerCase()}
         repo={workspaceTarget}
-        available={workspaceAvailable} checking={s.loading}
+        available={workspaceAvailable}
         issues={workspaceAvailable?s.issues:[]}
-        loggedIn={session === 'connected'} api={store.api} />}
+        loggedIn={session === 'connected'} />}
     <footer>可阅读已授权的公开项目；发布和回复需要登录并通过权限检查。</footer>
   </div>
 }

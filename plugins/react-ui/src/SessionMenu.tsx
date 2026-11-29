@@ -1,4 +1,5 @@
 import { loginHref } from '../../github-access/src/access'
+import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { browserRequest, record, type RequestFn } from '../../shared/src/browser-http'
@@ -24,7 +25,7 @@ function validPublicUser(value:unknown):PublicUser|null {
 }
 /** @summary Keep the one mounted Header Session control independent of route state. */
 export default function SessionMenu({request=browserRequest}:{request?:RequestFn}) {
-  const { pathname } = useLocation()
+  const { pathname,search } = useLocation()
   const [session,setSession]=useState<SessionState>(INITIAL)
   const [revision,setRevision]=useState(0)
   const [open,setOpen]=useState(false)
@@ -74,7 +75,7 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
       document.removeEventListener('keydown',keydown)
     }
   },[open])
-  const login=loginHref(pathname)
+  const login=loginHref(validLoginReturnPath(pathname+search)==='/'?pathname:pathname+search)
   async function logout(){
     if(pending)return
     setPending(true);setActionError('')

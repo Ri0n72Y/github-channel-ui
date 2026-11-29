@@ -15,7 +15,7 @@ const target = (owner = 'sample', name = 'repo') => ({
 })
 const install = owner => ({ id: 77, account: { login: owner }, suspended_at: null })
 
-function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false } = {}) {
+function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true, config='valid', label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201 } = {}) {
   const calls = []
   const fetcher = observeHttp(async (url, opts = {}) => {
     const u = new URL(url), path = u.pathname, method = opts.method || 'GET'
@@ -37,11 +37,22 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false } = {}) {
       if (member === 'limited') return Response.json(
         { message: 'API rate limit exceeded' },
         { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
-      return mockResponse(200, { repositories: member === 'ok' ? [target()] : [] })
+      return mockResponse(200, { repositories: member === 'ok' ? [{...target(),permissions:{push}}] : [] })
+    }
+    if(path==='/repos/sample/repo/contents/labourchain.config.yaml'&&method==='GET'){
+      assert.equal(u.searchParams.get('ref'),'main')
+      assert.equal(opts.headers.Authorization,'Bearer user-oauth-token')
+      const content='namespaces:\n  channel: ['+(config==='valid'?'ideas':'other')+']\n'
+      return mockResponse(200,{type:'file',encoding:'base64',size:Buffer.byteLength(content),sha:'a'.repeat(40),content:Buffer.from(content).toString('base64')})
+    }
+    if(path==='/repos/sample/repo/labels/channel%3Aideas'&&method==='GET'){
+      assert.equal(opts.headers.Authorization,'Bearer user-oauth-token')
+      return label==='valid'?mockResponse(200,{name:'channel:ideas'}):mockResponse(404,{})
     }
     if (path === '/repos/sample/repo/issues' && method === 'POST') {
-      return mockResponse(201, { number: 42, title: JSON.parse(opts.body).title,
-        html_url: 'https://github.com/sample/repo/issues/42' })
+      const body=JSON.parse(opts.body)
+      return mockResponse(createStatus, { number: 42, title: body.title,
+        html_url: 'https://github.com/sample/repo/issues/42', ...(body.labels?{labels:resultLabels}:{}) })
     }
     throw Error('Unexpected GitHub API request: ' + method + ' ' + path)
   })
@@ -126,3 +137,26 @@ test('#101 revoked, suspended, private, cross-repo and throttled targets never c
       assert.equal(github.postCount(), 0, scenario.label + ': unexpected GitHub Issue POST')
     }
   }))
+
+test('channel creation validates existing user permission, main configuration and label before one POST',async()=>
+ withSession(async({request,mock})=>{
+  for(const [options,channel,status] of [
+   [{},'channel:other:bad',400],[{push:false},'channel:ideas',403],
+   [{config:'absent'},'channel:ideas',422],[{label:'missing'},'channel:ideas',409]
+  ]){
+   const github=mock(options),response=await issueCreate.fetch(request({channel}))
+   assert.equal(response.status,status,await response.clone().text())
+   assert.equal(github.postCount(),0)
+  }
+  for(const [labels,state] of [[[{name:'channel:ideas'}],'associated'],[[],'not_associated'],
+    [[{name:'channel:ideas'},{name:'channel:other'}],'not_associated'],[null,'unconfirmed']]){
+   const github=mock({resultLabels:labels}),response=await issueCreate.fetch(request({channel:'channel:ideas'}))
+   assert.equal(response.status,201,await response.clone().text())
+   assert.deepEqual((await response.json()).channel,{label:'channel:ideas',state})
+   assert.equal(github.postCount(),1)
+   const post=github.calls.find(c=>c.method==='POST'&&c.path.endsWith('/issues'))
+   assert.equal(post.auth,'Bearer user-oauth-token')
+   assert.deepEqual(JSON.parse(post.body),{title:'Scoped Issue',body:'',labels:['channel:ideas']})
+   assert.equal(github.calls.filter(c=>c.method==='POST').length,1)
+  }
+ }))

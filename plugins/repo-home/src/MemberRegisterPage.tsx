@@ -265,6 +265,7 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
           })}
         </fieldset>
         </details>
+        <p>姓名、照片和外部链接将公开展示，请在提交前取得相关成员的同意。</p>
         <div className={[styles.actions, styles.registerActions].join(' ')}><button type="submit" disabled={pending || writeOutcomeUnknown || result?.status === 'pending_pr'}>
           {pending ? '正在提交…' : '提交成员资料'}</button><Link to={base + '/members'}>取消</Link></div>
       </form></>}

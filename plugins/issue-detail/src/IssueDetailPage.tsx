@@ -224,7 +224,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     reason: accessReason ? '仓库访问授权需要恢复；已读内容暂时保留，禁止提交。'
       : state.error && issue ? '重新读取失败；已读内容可能过时，暂不能提交。'
       : authStatus === 'checking' ? '正在检查登录和提交权限。'
-      : authStatus === 'anonymous' ? '登录后即可发表评论或登记劳动。'
+      : authStatus === 'anonymous' ? '登录 GitHub 后可参与讨论或登记劳动，提交仍需要相应项目权限。'
       : authStatus === 'denied' ? '当前账号没有此项目的访问授权，不能提交。'
       : authStatus === 'error' ? '无法确认写入权限：' + auth.message + '。'
       : state.refreshing ? '正在刷新讨论，暂不能提交。'

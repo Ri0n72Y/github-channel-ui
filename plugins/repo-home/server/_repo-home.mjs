@@ -12,7 +12,7 @@ export default {
       if (info.data.private !== false) return reply({ error: '仅支持公开仓库' }, 404)
       const readme = await (async () => {
         try {
-          const r = await readText(access, base + '/readme?ref=' + encodeURIComponent(branch))
+          const r = await readText(access, base + '/readme?ref=' + encodeURIComponent(branch), {completeUtf8:true})
           return r ? { state: 'ready', content: r.text, path: r.path } : { state: 'missing' }
         } catch (error) { return { state: 'error', error: error.message } }
       })()

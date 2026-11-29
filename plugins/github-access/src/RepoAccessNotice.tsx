@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
+import { parseGitHubRepositoryUrl, validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { inspectRepoAccess, loginHref, type AccessResult, type RepoAccessReason } from './access'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import type { RequestFn } from '../../shared/src/browser-http'
@@ -24,7 +25,9 @@ const labels: Record<AccessResult['state'],string> = {
 export default function RepoAccessNotice({owner,repo,reason,onRetry,request,retryDisabled=false}:{
   owner:string;repo:string;reason:RepoAccessReason;onRetry():void;request?:RequestFn;retryDisabled?:boolean
 }) {
-  const {pathname}=useLocation()
+  const {pathname,search}=useLocation()
+  const target=parseGitHubRepositoryUrl('https://github.com/'+owner+'/'+repo)
+  const returnPath=validLoginReturnPath(pathname+search)==='/'?pathname:pathname+search
   const inheritedRequest=useContext(AccessRequestContext)
   const activeRequest=request??inheritedRequest
   const [revision,setRevision]=useState(0)
@@ -44,8 +47,9 @@ export default function RepoAccessNotice({owner,repo,reason,onRetry,request,retr
   return <section className={styles.notice} aria-label="仓库访问授权">
     <h2>暂时无法访问项目</h2>
     <p role="status">{labels[value.state]}</p>
-    {value.state==='login_required'&&<a href={loginHref(pathname)}>登录 GitHub</a>}
+    {value.state==='login_required'&&<a href={loginHref(returnPath)}>登录 GitHub</a>}
     {value.actionUrl&&<a href={value.actionUrl} target="_blank" rel="noopener noreferrer">前往 GitHub 安装或管理授权</a>}
+    {target && <a href={target.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a>}
     <button className={value.state==='login_required'||value.actionUrl?styles.secondaryAction:undefined} type="button" disabled={retryDisabled} onClick={onRetry}>重新核验并读取</button>
   </section>
 }

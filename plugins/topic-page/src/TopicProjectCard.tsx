@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
+import { parseGitHubRepositoryUrl, resourcePath } from '../../repo-issues/src/target.mjs'
 import type { TopicRepository } from './service'
 import styles from './topic-page.module.css'
 
-/** @summary Preserve one real repository link and use compact text for missing imagery. */
+/** @summary Open a validated project route while preserving a separate GitHub source. */
 export default function TopicProjectCard({ project }: { project: TopicRepository }) {
   const [failedCover, setFailedCover] = useState<string|null>(null)
   const [loadedCover, setLoadedCover] = useState<string|null>(null)
@@ -11,10 +13,10 @@ export default function TopicProjectCard({ project }: { project: TopicRepository
   const cover = project.cover_url
   const avatar = project.owner_avatar_url
   const hasCover = Boolean(cover && failedCover !== cover)
-  return <article className={styles.projectCard}>
-    <a className={styles.projectLink} href={project.html_url} target="_blank"
-      rel="noopener noreferrer" aria-label={project.full_name + ' — ' +
-        (project.description || '暂无项目简介') + ' — 打开 GitHub'}>
+  const source = parseGitHubRepositoryUrl(project.html_url)
+  const exact = source && source.full_name.toLowerCase()===project.full_name.toLowerCase() ? source : null
+  const path = exact && resourcePath(exact.owner,exact.name)
+  const content = <>
       {hasCover && <div className={styles.projectCover}
         data-cover-state={loadedCover===cover?'image':'loading'}>
         <img key={cover} src={cover} alt={project.full_name + ' 项目封面'}
@@ -45,6 +47,12 @@ export default function TopicProjectCard({ project }: { project: TopicRepository
         <p className={styles.cardMeta}><span>{project.language || 'GitHub 项目'}</span>
           <span>★ {project.stargazers_count}</span></p>
       </div>
-    </a>
+    </>
+  return <article className={styles.projectCard}>
+    {path ? <Link className={styles.projectLink} to={path}
+      aria-label={project.full_name + ' — 打开项目'}>{content}</Link> :
+      <div className={styles.projectLink}>{content}<p className={styles.cardSource}>站内项目路径不可用</p></div>}
+    {exact && <a className={styles.cardSource} href={exact.url} target="_blank" rel="noopener noreferrer"
+      aria-label={project.full_name + ' — GitHub 来源'}>GitHub 来源</a>}
   </article>
 }

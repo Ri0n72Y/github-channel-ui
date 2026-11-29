@@ -9,3 +9,5 @@ export declare function resourcePath(owner: string, repo: string, kind?: string,
 export declare function parseGitHubResourceUrl(input: unknown): (GitHubRepositoryTarget & {kind:string; number?:number; path:string}) | null
 export declare function validLoginReturnPath(path: unknown): string
 export declare function repositoryLinkPath(path: unknown): string | null
+export declare function channelCreateSearch(search:string): string | null
+export declare function channelIssueCreatePath(owner:string,repo:string,label:string): string | null
