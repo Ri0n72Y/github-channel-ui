@@ -181,12 +181,14 @@ export function summarizeIssueComments(comments, complete) {
 export function formatLabourComment({ work, hr, outcome = '', commits = [], start = '', end = '' }) {
   if (typeof work !== 'string' || !work.trim() || typeof hr !== 'number' ||
       hr <= 0 || !Number.isSafeInteger(hr * 2) ||
-      typeof outcome !== 'string' || !Array.isArray(commits) ||
-      commits.some(sha => typeof sha !== 'string' || !SHA.test(sha)) ||
-      new Set(commits.map(sha => sha.toLowerCase())).size !== commits.length ||
-      ((start || end) && (!start || !end || !RFC3339.test(start) || !RFC3339.test(end) ||
-        !Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) ||
-        Date.parse(end) < Date.parse(start)))) throw new Error('Invalid labour record')
+      typeof outcome !== 'string') throw new Error('Invalid labour record')
+  if (!Array.isArray(commits) || commits.some(sha => typeof sha !== 'string' || !SHA.test(sha)) ||
+      new Set(commits.map(sha => sha.toLowerCase())).size !== commits.length)
+    throw Object.assign(new Error('Invalid labour record'), { field: 'commits' })
+  if ((start || end) && (!start || !end || !RFC3339.test(start) || !RFC3339.test(end) ||
+      !Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) ||
+      Date.parse(end) < Date.parse(start)))
+    throw Object.assign(new Error('Invalid labour record'), { field: 'time' })
   const block = value => value.trim().split(/\r?\n/).map(line => '    ' + line).join('\n')
   const lines = ['```yaml', 'labour:', '  work: |', block(work)]
   if (commits.length) lines.push('  commits:', ...commits.map(sha => '    - ' + sha.toLowerCase()))

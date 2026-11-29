@@ -207,7 +207,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
           <button type="submit" disabled={pending || !title.trim()}>
             {pending ? '正在发布…' : '确认发布'}
           </button>
-          <Link to={base}>取消，返回项目</Link>
+          <Link to={base}>返回项目</Link>
         </div>
         <p>将以你的 GitHub 身份公开发布。提交时会再次检查权限。</p>
       </form>}
