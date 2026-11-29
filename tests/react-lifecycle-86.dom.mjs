@@ -1012,6 +1012,85 @@ test('confirmed comment and labour writes refresh only the viewed discussion pre
  }
 })
 
+test('session change cancels a confirmed publication refresh and excludes late pages from the new reading scope',async()=>{
+ const late=deferred()
+ let stage='initial',userId=1,oldSignal
+ const issueFields={comments:3}
+ const record=(id,work,hours)=>replyComment(id,'\x60\x60\x60yaml\nlabour:\n  work: '+work+'\n  hr: ~'+hours+'h\n\x60\x60\x60')
+ const svc=issueService({authorized:true,userId:()=>userId,issueFields,comments:async(_n,page,signal)=>{
+  if(stage==='initial'){
+   if(page===1)return {items:[replyComment(101,'original first page')],hasMore:true}
+   if(page===2)return {items:[record(102,'original labour',0.5)],hasMore:true}
+   if(page===3)return {items:[replyComment(103,'original third page')],hasMore:false}
+  }
+  if(stage==='refresh'){
+   if(page===1)return {items:[replyComment(101,'uncommitted refresh first page')],hasMore:true}
+   if(page===2){oldSignal=signal;return late.promise}
+  }
+  if(stage==='new session'&&page===1)return {items:[
+   replyComment(201,'new session first page'),record(202,'new session labour',2)],hasMore:true}
+  throw Error('Unexpected publication refresh page: '+stage+' '+page)
+ },postComment:async()=>{stage='refresh';issueFields.comments=4;return {id:999}}})
+ const app=await issueMount(svc)
+ const summary=()=>app.host.querySelector('[aria-label="最近劳动成果与工时摘要"]')
+ const diagnostic=()=>app.host.querySelector('[aria-label="读取状态"] details')
+ const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
+ const reading=()=>app.host.querySelector('[aria-label="Issue 阅读区"]')
+ const publishedLink=()=>app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-999"]')
+ const latePage={items:[record(302,'late old labour',9),replyComment(303,'late old comment')],hasMore:true}
+ try{
+  for(let i=0;i<2;i++){await act(async()=>button('加载下一页评论').click());await flush()}
+  assert.match(diagnostic().textContent,/3 \/ 3/)
+  assert.match(summary().textContent,/已读取全部评论/)
+  assert.equal(summary().querySelector('strong').textContent,'0.5')
+  const originalReading=reading()
+  const beforeRefresh=svc.calls.length
+  await act(async()=>input(replyArea(app),'confirmed publication'))
+  await act(async()=>replySend(app).click());await flush()
+  assert.ok(oldSignal,'the second refresh page must be in flight')
+  assert.equal(oldSignal.aborted,false)
+  assert.deepEqual(svc.calls.slice(beforeRefresh).map(x=>x.page),[1,2])
+  assert.equal(reading(),originalReading)
+  assert.match(diagnostic().textContent,/3 \/ 3/)
+  assert.match(originalReading.textContent,/original first page/)
+  assert.match(originalReading.textContent,/original third page/)
+  assert.doesNotMatch(originalReading.textContent,/uncommitted refresh first page/)
+  assert.match(summary().textContent,/非完整汇总/)
+  assert.doesNotMatch(summary().textContent,/已读取全部评论/)
+  assert.equal(summary().querySelector('strong').textContent,'0.5')
+  assert.ok(publishedLink(),'confirmed write has its own source before the read completes')
+  await act(async()=>input(replyArea(app),'old session next draft'))
+  assert.ok(replySend(app).disabled)
+  assert.ok(labourSend(app).disabled)
+  assert.equal(svc.writes.length,1)
+  stage='new session';userId=2
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await flush()
+  assert.equal(oldSignal.aborted,true)
+  assert.deepEqual(svc.calls.slice(beforeRefresh).map(x=>x.page),[1,2,1])
+  assert.equal(reading(),originalReading)
+  assert.match(diagnostic().textContent,/2 \/ 4/)
+  assert.match(reading().textContent,/new session first page/)
+  assert.doesNotMatch(reading().textContent,/original first page|original third page|uncommitted refresh first page/)
+  assert.equal(summary().querySelector('strong').textContent,'2')
+  assert.match(summary().textContent,/非完整汇总/)
+  assert.equal(publishedLink(),null)
+  assert.doesNotMatch(app.host.textContent,/GitHub 已确认发表|已发表；讨论列表已重新读取/)
+  assert.equal(replyArea(app).value,'')
+  await act(async()=>input(replyArea(app),'new session draft'))
+  assert.equal(replySend(app).disabled,false)
+  await act(async()=>late.resolve(latePage));await flush()
+  assert.deepEqual(svc.calls.slice(beforeRefresh).map(x=>x.page),[1,2,1])
+  assert.match(reading().textContent,/new session first page/)
+  assert.doesNotMatch(reading().textContent,/late old labour|late old comment|uncommitted refresh first page|original third page/)
+  assert.match(diagnostic().textContent,/2 \/ 4/)
+  assert.equal(summary().querySelector('strong').textContent,'2')
+  assert.equal(publishedLink(),null)
+  assert.equal(replyArea(app).value,'new session draft')
+  assert.equal(svc.writes.length,1)
+ }finally{late.resolve(latePage);await app.close()}
+})
+
 test('labour advanced fields expand only for their validation errors and preserve the user toggle on write failures',async()=>{
  let outcome='denied'
  const svc=issueService({authorized:true,postComment:async()=>{
