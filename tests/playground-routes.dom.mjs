@@ -151,7 +151,7 @@ for (const plugin of PLAYGROUND_PLUGINS) {
           assert.equal(main.length,1)
           assert.equal(cards[0].querySelectorAll('a').length,1,'one discussion action per channel')
           assert.equal(main[0].getAttribute('href'),'/playground/channel'+'/sample/repo/issues/1')
-          assert.equal(cards[1].querySelector('a'),null)
+          assert.equal(cards[1].querySelector('a')?.getAttribute('href'),'/playground/channel/sample/repo/issues/new?channel=wishlist')
           assert.match(cards[0].textContent,/fixture-author/)
           assert.match(cards[1].textContent,/暂无进行中的讨论/)
         }

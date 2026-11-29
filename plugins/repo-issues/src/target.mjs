@@ -47,7 +47,25 @@ export function parseGitHubResourceUrl(input) {
   const path=resourcePath(target.owner,target.name,'issue',number)
   return path?{...target,kind:'issue',number,path}:null
 }
+/** A channel destination is narrowly scoped to the existing dedicated publication route. */
+export function channelCreateSearch(search) {
+  if (!new URLSearchParams(search).has('channel')) return ''
+  const match=/^\?channel=([a-z0-9][a-z0-9._-]{0,91})$/.exec(search)
+  return match && match[0]===search ? 'channel:'+match[1] : null
+}
+export function channelIssueCreatePath(owner,repo,label) {
+  const base=resourcePath(owner,repo,'issues/new')
+  return base && typeof label==='string' && /^channel:[a-z0-9][a-z0-9._-]{0,91}$/.exec(label)?.[0]===label
+    ? base+'?channel='+label.slice(8) : null
+}
 export function validLoginReturnPath(path) {
+  if(typeof path==='string' && path.includes('?')){
+    const match=/^(\/[^?]+)\?channel=([a-z0-9][a-z0-9._-]{0,91})$/.exec(path)
+    const base=match && match[0]===path && repositoryLinkPath(match[1])
+    if(base && base.endsWith('/issues/new') && base.split('/').length===5)
+      return base+'?channel='+match[2]
+    return '/'
+  }
   if (path === '/installation-probe.html') return path
   if (typeof path !== 'string' || /[\s%\\?#]/u.test(path) || /^\/(?:api|assets|playground)(?:\/|$)/i.test(path)) return '/'
   const bare = path.replace(/\/$/, '')

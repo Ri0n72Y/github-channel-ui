@@ -1,4 +1,6 @@
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
+import { Link as RouteLink } from 'react-router'
+import { channelIssueCreatePath } from '../../repo-issues/src/target.mjs'
 import type { ChannelSnapshot } from './service'
 import styles from './ChannelView.module.css'
 import { LocalTime } from '../../shared/src/Presentation'
@@ -35,7 +37,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
       <div className={styles.identity}>
         <p className={styles.eyebrow}>{owner}/{repo}</p>
         <h1>项目频道</h1>
-        <p>选择一个频道，加入当前讨论。</p>
+        <p>选择一个频道，查看该分类当前讨论；有相应权限时可发起新讨论。</p>
       </div>
     </header>
     {loading && <p role="status">正在加载频道…</p>}
@@ -55,6 +57,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
             <span className={styles.channelMark} aria-hidden="true">#</span>
             <div><h2>{channel.name}</h2></div>
           </div>
+          const createPath=channelIssueCreatePath(owner,repo,channel.label)
           return <li className={styles.card} key={channel.label}>
             {channel.issue?<Link className={styles.cardLink} to={issueUrl(owner,repo,channel.issue.number)}>
               {identity}
@@ -64,7 +67,8 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
                 <p className={styles.meta}>作者：{channel.issue.author || '未知'} ·
                   创建时间：<LocalTime value={channel.issue.createdAt}/> · 评论：{channel.issue.comments}</p>
               </div>
-            </Link>:<>{identity}<p className={styles.empty}>暂无进行中的讨论。</p></>}
+            </Link>:<>{identity}<p className={styles.empty}>暂无进行中的讨论。</p>
+              {createPath&&!accessBlocked&&!error&&<RouteLink to={createPath}>发起讨论</RouteLink>}</>}
           </li>
         })}
       </ul>

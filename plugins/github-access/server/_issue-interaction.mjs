@@ -99,9 +99,8 @@ export async function writeContext(request, { dynamicInstallation = false } = {}
       }
       const data = await response.json()
       if (!Array.isArray(data.repositories)) return { error: json({ error: 'GitHub 安装仓库响应异常' }, 502) }
-      if (data.repositories.some(item => item.full_name?.toLowerCase() === expected && !item.private)) {
-        return { body, token: session.token }
-      }
+      const repository=data.repositories.find(item => item.full_name?.toLowerCase() === expected && !item.private)
+      if (repository) return { body, token: session.token, repository }
       if (data.repositories.length < 100) break
       if (page === 5) return { error: json({ error: '仓库列表超出验证上限' }, 409) }
     }

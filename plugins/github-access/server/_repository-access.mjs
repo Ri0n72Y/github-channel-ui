@@ -51,14 +51,23 @@ export async function readRepo(access, path, missing = false) {
   const headers = readAuthorizationHeaders(access, path)
   return repoFetch(access.fetcher, access.token, path, { headers }, missing)
 }
-export async function readText(access, path) {
+export async function readText(access, path, {completeUtf8=false}={}) {
   const result = await readRepo(access, path, true)
   if (!result) return null
   const d = result.data
   if (d.type !== 'file' || d.encoding !== 'base64' || typeof d.content !== 'string' ||
     !Number.isFinite(d.size) || d.size > 1024 * 1024) throw new IssueAccessError('GitHub 文件格式或大小无效', 422)
-  return { text: Buffer.from(d.content.replace(/\s/g, ''), 'base64').toString('utf8'),
-    path: d.path, sha: d.sha }
+  const raw=d.content.replace(/\s/g,'')
+  const bytes=Buffer.from(raw,'base64')
+  if (completeUtf8) {
+    if (!Number.isSafeInteger(d.size) || d.size<0 || bytes.length!==d.size ||
+        bytes.toString('base64')!==raw || typeof d.path!=='string' ||
+        !d.path.split('/').every(part=>part&&part!=='.'&&part!=='..'&&!/[\\\u0000-\u001f\u007f]/.test(part)))
+      throw new IssueAccessError('README 内容不完整或路径无效，请查看 GitHub 原文',422)
+    try { return {text:new TextDecoder('utf-8',{fatal:true}).decode(bytes),path:d.path,sha:d.sha} }
+    catch { throw new IssueAccessError('README 编码无效，请查看 GitHub 原文',422) }
+  }
+  return { text: bytes.toString('utf8'), path: d.path, sha: d.sha }
 }
 export function reply(data, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })

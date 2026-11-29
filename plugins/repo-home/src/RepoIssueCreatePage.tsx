@@ -4,7 +4,9 @@ import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi } from '../../repo-issues/src/api'
-import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
+import { parseGitHubRepositoryUrl, channelCreateSearch } from '../../repo-issues/src/target.mjs'
+import { useLocation } from 'react-router'
+import type { CreatedChannelState } from '../../repo-issues/src/api'
 import { uncertainWriteResult } from '../../shared/src/browser-http'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { useWriteGate } from '../../shared/src/useWriteGate'
@@ -23,7 +25,9 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     'https://github.com/' + owner + '/' + repo), [owner, repo])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const storageKey='labourchain:issue-create:v1:'+owner.toLowerCase()+'/'+repo.toLowerCase()
-  const login = loginHref(base + '/issues/new')
+  const {search}=useLocation()
+  const channel=channelCreateSearch(search)
+  const login = loginHref(base + '/issues/new' + (channel?search:''))
   const [revision, setRevision] = useState(0)
   const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+revision)
   const [status, setStatus] = useState<Status>('checking')
@@ -68,7 +72,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   }
   const { gate, pending, unknown } = useWriteGate()
   const [unknownMessage, setUnknownMessage] = useState('')
-  const [created, setCreated] = useState<{ number: number; url: string } | null>(null)
+  const [created, setCreated] = useState<{ number: number; url: string; channel?:string; channelState?:CreatedChannelState } | null>(null)
   const authorizationReady = useRef(false)
   const permissionRead = useRef<AbortController | null>(null)
   useEffect(() => subscribeSessionChanged(() => {
@@ -121,13 +125,13 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     const name = submittedTitle.trim()
     const body = description
     if (!verified || status !== 'ready' || !authorizationReady.current || pending ||
-        created || unknown || !name || name.length > 256 || description.length > 20000 ||
-        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发布此动态？')) return
+        created || unknown || channel===null || !name || name.length > 256 || description.length > 20000 ||
+        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发布此动态'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
     if (!controller) return
     setMessage('')
     try {
-      const result = await api.createIssue(verified, name, body, controller.signal)
+      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined)
       if (!gate.isCurrent(controller)) return
       const url = trustedCreatedIssueUrl(result.html_url, result.number, verified)
       if (!url) {
@@ -142,7 +146,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         setUnsavedDraft(false)
         setTitle('');setDescription('')
       }
-      setCreated({ number: result.number, url })
+      setCreated({ number: result.number, url, ...(channel?{channel,channelState:result.channelState??'unconfirmed'}:{}) })
     } catch (error) {
       if (gate.isCurrent(controller)) {
         const detail = error instanceof Error ? error.message : '发布动态失败'
@@ -154,18 +158,20 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     } finally { gate.finish(controller) }
   }
 
-  const canEdit = status === 'ready' && verified && !created && !unknown
+  const canEdit = status === 'ready' && verified && !created && !unknown && channel!==null
 
   return <section className={styles.page}>
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发布动态</nav>
-    <h1>发布动态</h1>
+    <h1>{channel?'发起频道讨论':'发布动态'}</h1>
     <p>发布到 <strong>{owner}/{repo}</strong>，动态公开可见。</p>
+    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验 main 配置、标签及当前账号的标签权限。</p>}
+    {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
     {storageWarning && <p role="status">{storageWarning}</p>}
     {status === 'checking' && <p role="status">正在检查发布权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {status === 'error' && !accessReason && <p role="alert">{message}
       <button type="button" onClick={() => setRevision(n => n + 1)}>重新核验</button></p>}
-    {status === 'anonymous' && <p>登录 GitHub 后才能发布动态。
+    {status === 'anonymous' && <p>登录 GitHub 后才能发布动态，提交仍需要相应项目权限。
       <a href={login}>登录 GitHub 后返回此仓库</a></p>}
     {unknown && <section className={styles.warning} role="alert">
       <h2 ref={resultHeading} tabIndex={-1}>发布结果尚未确认</h2>
@@ -176,6 +182,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     {created && <section className={styles.success} role="status" aria-live="polite">
       <h2 ref={resultHeading} tabIndex={-1}>动态已发布 · #{created.number}</h2>
       <p>提交已由 GitHub 确认。</p>
+      {created.channel && <p>{created.channelState==='associated'?'已关联频道 '+created.channel.slice(8)+'；频道入口按最新开放讨论选择。':created.channelState==='not_associated'?'动态已创建，但未正确关联频道。请在 GitHub 核查标签，不要重复发布。':'动态已创建，频道关联结果尚未确认。请在 GitHub 核查标签，不要重复发布。'}</p>}
       <div className={styles.actions}>
         <Link className={styles.primaryResult} to={base + '/issues/' + created.number}>查看已发布动态</Link>
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>

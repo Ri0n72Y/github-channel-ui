@@ -162,6 +162,27 @@ test('Repo A -> B: StrictMode remount hides old cards and preserves per-repo bra
   assert.ok(calls.some(x=>x==='sample/beta:feature'))
  } finally {await app.close()}
 })
+test('RepoHome renders the acquired README on demand without another read or unsafe links',async()=>{
+ let reads=0
+ const content='# Project\n\nIntro paragraph. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n## Participation\n\n[Safe source](https://example.com/path) [Unsafe](javascript:bad) [Relative](./guide.md)\n\n![Unsafe image](data:image/png;base64,AA)\n\nLAST README CONTENT'
+ const api={getHome:async(o,r,b)=>{reads++;return {repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b,team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
+  getFeed:async(_o,_r,page)=>({page,items:[],hasMore:false}),getCapability:async()=>{throw Error('not authorized')}}
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api})
+ try{
+  const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary')?.textContent==='站内阅读项目说明')
+  assert.ok(details)
+  assert.equal(details.open,false)
+  assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
+  const count=reads
+  await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle',{bubbles:true}))})
+  assert.match(details.textContent,/LAST README CONTENT/)
+  assert.ok(details.querySelector('a[href="https://example.com/path"]'))
+  assert.equal(details.querySelector('a[href^="javascript:"],a[href*="guide.md"],img[src^="data:"]'),null)
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/blob/main/README.md"]'))
+  assert.equal(reads,count)
+ }finally{await app.close()}
+})
+
 test('Issue A -> B: current-page input and late writes belong to their original controller',async()=>{
  const pending=deferred()
  let writes=0
@@ -549,8 +570,9 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
   assert.deepEqual(calls.reads,['sample/repo'])
   assert.match(app.host.textContent,/受控公开 Issue/)
   assert.match(app.host.textContent,/可匿名阅读/)
-  const create=[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('发布动态'))
-  assert.ok(create?.disabled,'anonymous users must not be able to open the Issue writer')
+  const create=app.host.querySelector('a[href="/sample/repo/issues/new"]')
+  assert.ok(create,'anonymous users may navigate to the permission-gated dedicated page')
+  assert.equal(app.host.querySelector('section form'),null)
   assert.equal(calls.writes,0)
  }finally{await app.close();store.dispose()}
 })
@@ -576,6 +598,7 @@ test('Member validation opens the invalid field, links its error and preserves e
    return error.textContent
   }
   assert.equal(details.open,false)
+  assert.match(form.textContent,/姓名、照片和外部链接将公开展示.*取得相关成员的同意/)
   await submit()
   assert.equal(document.activeElement,name)
   assert.match(errorFor(name),/姓名/)
@@ -989,7 +1012,8 @@ test('confirmed comment and labour writes refresh only the viewed discussion pre
    assert.deepEqual(svc.calls.slice(previousCalls).map(x=>x.page),fails?[1,2]:[1,2,3])
    assert.equal(app.host.querySelector('[aria-label="Issue 阅读区"]'),reading)
    assert.match(app.host.textContent,/third page/)
-   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-999"]'))
+   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-999"]')?.textContent,
+    kind==='labour'?'查看已登记劳动':'查看已发表评论')
    assert.match(summary().textContent,/非完整汇总/)
    if(fails){
     assert.match(app.host.textContent,/old first/)
@@ -1227,7 +1251,7 @@ test('Members full cards preserve stored order, complete profile content, safe l
 test('structured repository denial coalesces read failures and retry adds no success probe',async()=>{
  const {RepoAccessRequestProvider}=await server.ssrLoadModule('/plugins/github-access/src/RepoAccessNotice.tsx')
  const {inspectRepoAccess}=await server.ssrLoadModule('/plugins/github-access/src/access.ts')
- let allowed=false,capability=0
+ let allowed=false,capability=0,ordinary=false
  const requests=[]
  const request=async(path,init)=>{
    requests.push(path)
@@ -1237,10 +1261,37 @@ test('structured repository denial coalesces read failures and retry adds no suc
    return Response.json({state:'needs_installation',repository:'sample/repo',action_url:'https://github.com/apps/labourchain/installations/new'})
  }
  const denial=()=>Object.assign(Error('denied'),{status:403,state:'repo_access_required'})
- const api={getHome:async(o,r,b)=>{if(!allowed)throw denial();return {repository:{name:r,full_name:o+'/'+r,description:'Recovered repository'},branch:b,team:{state:'empty',members:[]},readme:{state:'missing'}}},
-   getFeed:async(o,r,page)=>{if(!allowed)throw denial();return {page,items:[],hasMore:false}},
+ const api={getHome:async(o,r,b)=>{if(!allowed)throw ordinary?Error('ordinary read failure'):denial();return {repository:{name:r,full_name:o+'/'+r,description:'Recovered repository'},branch:b,team:{state:'empty',members:[]},readme:{state:'missing'}}},
+   getFeed:async(o,r,page)=>{if(!allowed)throw ordinary?Error('ordinary feed failure'):denial();return {page,items:[],hasMore:false}},
    getCapability:async()=>{capability++;throw Error('denied')}}
  function Page(){return h(RepoAccessRequestProvider,{request},h(Home,{api}))}
+ const originalLinks=app=>[...app.host.querySelectorAll('a')].filter(a=>a.textContent==='在 GitHub 查看原仓库')
+ function assertSource(app){
+   const links=originalLinks(app)
+   assert.equal(links.length,1)
+   assert.equal(links[0].getAttribute('href'),'https://github.com/sample/repo')
+   assert.equal(links[0].target,'_blank')
+   assert.ok(links[0].relList.contains('noopener'))
+   assert.ok(links[0].relList.contains('noreferrer'))
+ }
+ ordinary=true
+ const failed=await mount('/sample/repo','/:owner/:repo',Page,{})
+ try{
+   await flush()
+   assert.match(failed.host.textContent,/ordinary read failure/)
+   assert.equal(failed.host.querySelector('[aria-label="仓库访问授权"]'),null)
+   assertSource(failed)
+   assert.deepEqual(requests,[])
+   assert.equal(capability,0)
+   const retry=[...failed.host.querySelectorAll('button')].find(b=>b.textContent==='重试介绍')
+   assert.ok(retry)
+   allowed=true
+   await act(async()=>retry.click());await flush()
+   assert.match(failed.host.textContent,/Recovered repository/)
+   assert.equal(originalLinks(failed).length,0)
+   assert.deepEqual(requests,[])
+ }finally{await failed.close()}
+ allowed=false;ordinary=false;capability=0
  const app=await mount('/sample/repo','/:owner/:repo',Page,{})
  try{
    await flush();await flush()
@@ -1248,11 +1299,14 @@ test('structured repository denial coalesces read failures and retry adds no suc
    assert.equal(requests.length,2)
    assert.equal(capability,0)
    assert.ok(app.host.querySelector('a[href="https://github.com/apps/labourchain/installations/new"]'))
+   assertSource(app)
+   assert.ok(originalLinks(app)[0].closest('[aria-label="仓库访问授权"]'))
    allowed=true
    const retry=[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重新核验并读取')
    await act(async()=>retry.click());await flush()
    assert.match(app.host.textContent,/Recovered repository/)
    assert.equal(app.host.querySelectorAll('[aria-label="仓库访问授权"]').length,0)
+   assert.equal(originalLinks(app).length,0)
    assert.equal(requests.length,2)
  }finally{await app.close()}
  let anonymousCalls=0
@@ -1467,7 +1521,8 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   assert.equal(url.searchParams.get('head'),snapshot.headSha)
   const n=Number(url.searchParams.get('page'))
   requests.push(n)
-  if(n===1)return Response.json(page(1,Array.from({length:10},(_,i)=>project(i+1)),true))
+  if(n===1)return Response.json(page(1,[{...project(1),owner:'api',full_name:'api/project-1',html_url:'https://github.com/api/project-1'},
+   {...project(2),html_url:'https://github.com/other/project-2'},...Array.from({length:8},(_,i)=>project(i+3))],true))
   assert.equal(n,2)
   page2Calls++
   return page2Calls===1?pending.promise:Response.json({...page(2,[project(10),project(11)],false),totalCount:1001,windowExhausted:true})
@@ -1477,6 +1532,9 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
  const cards=()=>app.host.querySelectorAll('[data-topic-masonry-item]')
  try{
   assert.equal(cards().length,10)
+  assert.ok(app.host.querySelector('a[href="https://github.com/api/project-1"]'))
+  assert.equal(app.host.querySelector('a[href="/api/project-1"]'),null)
+  assert.equal(app.host.querySelector('a[href="/member/project-2"],a[href="https://github.com/other/project-2"]'),null)
   const more=button('加载更多项目')
   assert.ok(more)
   await act(async()=>{more.dispatchEvent(new MouseEvent('click',{bubbles:true}));more.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
@@ -1490,6 +1548,10 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   assert.equal(page2Calls,2)
   assert.equal(cards().length,11)
   assert.equal(app.host.querySelectorAll('a[href="https://github.com/member/project-10"]').length,1)
+  const projectLink=app.host.querySelector('a[href="/member/project-10"]')
+  assert.ok(projectLink?.querySelector('h3'))
+  assert.equal(projectLink.querySelector('a'),null)
+  assert.equal(projectLink.parentElement.querySelector('a[href="https://github.com/member/project-10"]').textContent,'GitHub 来源')
   assert.equal(button('加载更多项目'),undefined)
   assert.match(app.host.textContent,/1000 条可访问上限/)
   assert.deepEqual(requests,[1,2,2])
@@ -1868,6 +1930,7 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
    if(!authorized){
     assert.equal(replyArea(app),null)
     assert.equal(quoteButtons(app).length,0)
+    assert.match(app.host.textContent,/提交仍需要相应项目权限/)
     assert.ok([...app.host.querySelectorAll('a')].some(a=>new URL(a.href).searchParams.get('return_to')==='/sample/repo/issues/1'))
    }else{
     await act(async()=>quoteButtons(app)[0].click())
@@ -1905,7 +1968,7 @@ function publishNetwork(write,authenticated=true){
   throw Error('Unexpected publication HTTP request: '+address)
  }))
  return {api,calls,posts:()=>calls.filter(x=>x.method==='POST'),
-  open:()=>mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api,owner:'sample',repo:'repo'})}
+  open:(search='')=>mount('/sample/repo/issues/new'+search,'/:owner/:repo/issues/new',CreateIssue,{api,owner:'sample',repo:'repo'})}
 }
 const fillPublication=async(page,title,body)=>act(async()=>{
  input(page.host.querySelector('#create-issue-title'),title)
@@ -1913,6 +1976,50 @@ const fillPublication=async(page,title,body)=>act(async()=>{
 })
 const createdIssue=(number,repo='sample/repo')=>Response.json({issue:{
  number,html_url:'https://github.com/'+repo+'/issues/'+number}},{status:201})
+
+test('channel publication preserves the scoped login and distinguishes confirmed creation from classification',async()=>{
+ for(const state of ['associated','not_associated','unconfirmed','denied','unknown','invalid']){
+  localStorage.removeItem(publishKey)
+  const remote=publishNetwork(()=>{
+   if(state==='denied')return Response.json({error:'频道权限未确认，尚未创建动态'},{status:403})
+   if(state==='unknown')throw Error('connection lost')
+   return Response.json({issue:{number:52,html_url:'https://github.com/sample/repo/issues/52'},
+    ...(state==='unconfirmed'?{}:{channel:{label:'channel:ideas',state}})},{status:201})
+  })
+  const app=await remote.open(state==='invalid'?'?channel=ideas&channel=other':'?channel=ideas')
+  try{
+   if(state==='invalid'){
+    assert.match(app.host.textContent,/频道参数无效/)
+    assert.equal(app.host.querySelector('form'),null)
+    assert.deepEqual(remote.posts(),[])
+    continue
+   }
+   assert.match(app.host.textContent,/关联频道：ideas/)
+   await fillPublication(app,'Channel idea','Draft body')
+   await act(async()=>{formSubmit(app.host);formSubmit(app.host)});await flush()
+   assert.deepEqual(remote.posts().map(x=>x.body),[{...publishTarget,title:'Channel idea',body:'Draft body',channel:'channel:ideas'}])
+   if(state==='denied'||state==='unknown'){
+    assert.match(app.host.textContent,state==='denied'?/尚未创建动态/:/发布结果尚未确认/)
+    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'Channel idea',description:'Draft body'})
+    assert.equal(Boolean(app.host.querySelector('form')),state==='denied')
+   }else{
+    assert.match(app.host.textContent,/动态已发布 · #52/)
+    assert.match(app.host.textContent,state==='associated'?/已关联频道 ideas/:state==='not_associated'?/未正确关联频道/:/频道关联结果尚未确认/)
+    assert.ok(app.host.querySelector('a[href="/sample/repo/issues/52"]'))
+    assert.equal(app.host.querySelector('form'),null)
+    assert.equal(localStorage.getItem(publishKey),null)
+   }
+  }finally{await app.close();localStorage.removeItem(publishKey)}
+ }
+ const anon=publishNetwork(()=>{throw Error('Unexpected anonymous channel write')},false)
+ const app=await anon.open('?channel=ideas')
+ try{
+  const login=[...app.host.querySelectorAll('a')].find(a=>a.href.includes('/api/github-login'))
+  assert.equal(new URL(login.href).searchParams.get('return_to'),'/sample/repo/issues/new?channel=ideas')
+  assert.equal(app.host.querySelector('form'),null)
+  assert.deepEqual(anon.posts(),[])
+ }finally{await app.close()}
+})
 
 test('Issue publication submits the latest restored draft once and clears only the exact acknowledged draft',async()=>{
  for(const changedDuringWrite of [false,true]){
@@ -1975,209 +2082,31 @@ test('anonymous publication never sends a write and login returns to the scoped 
  }finally{await page.close()}
 })
 
-async function withRepoPanelPublication(run){
- const posts=[],writeSignals=[],pending=deferred(),reads=[]
- let mode='success',nextRead
- const listed=title=>Response.json({issues:[{number:1,title,comments:0,html_url:'https://github.com/sample/repo/issues/1'}]})
- const request=observeHttp(async(address,init={})=>{
-  const url=new URL(address,'https://local.test'),method=init.method||'GET'
-  if(url.pathname==='/api/github-session'&&method==='GET')return Response.json({authenticated:true})
-  if(url.pathname==='/api/github-installation-probe'&&method==='GET'){
-   assert.deepEqual(Object.fromEntries(url.searchParams),{owner:'sample',repo:'repo'})
-   return Response.json({state:'needs_repository_authorization',repository:'sample/repo'})
-  }
-  if(url.pathname==='/api/issues'&&method==='GET'){
-   assert.deepEqual(Object.fromEntries(url.searchParams),{owner:'sample',repo:'repo'})
-   reads.push(url.pathname)
-   if(nextRead){const read=nextRead;nextRead=undefined;return read.promise}
-   return listed('Existing issue')
-  }
-  if(url.pathname==='/api/github-issue-create'&&method==='POST'){
-   assert.equal(init.headers['X-LabourChain-Write'],'1')
-   assert.equal(init.credentials,'same-origin')
-   posts.push(JSON.parse(init.body));writeSignals.push(init.signal)
-   if(mode==='success')return Response.json({issue:{number:6,html_url:'https://github.com/sample/repo/issues/6'}},{status:201})
-   if(mode==='rejected')return Response.json({error:'Validation failed'},{status:422})
-   return pending.promise
-  }
-  // Permission notice can check the current session; every external mutation still goes through the actual service.
-  throw Error('Unexpected RepoPanel request: '+address)
+test('RepoPanel publication uses the dedicated route and leaves list reads and drafts independent',async()=>{
+ const reads=[],writes=[]
+ const api=Object.freeze({
+  getRepositories:async()=>{throw Error('Unexpected repository probe')},
+  getIssues:async(owner,repo)=>{reads.push(owner+'/'+repo);return [{number:1,title:'Existing issue',comments:0,html_url:'https://github.com/'+owner+'/'+repo+'/issues/1'}]},
+  getSession:async()=>true,verify:async()=>{throw Error('Unexpected verify')},
+  createIssue:async(...args)=>{writes.push(args);throw Error('Unexpected inline POST')},
  })
- const api=createRepoIssuesApi(request)
- const originalFetch=globalThis.fetch
- // RepoAccessNotice uses the same controlled HTTP boundary.
- globalThis.fetch=request
  const store=makeRepoStore(api)
- let app
- const confirm=window.confirm
- const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
- const form=()=>app.host.querySelector('section form')
- const submit=()=>form().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))
- const edit=async(title,body)=>act(async()=>{input(form().querySelector('input'),title);input(form().querySelector('textarea'),body)})
- const draft=()=>{assert.ok(form(),'same-target recheck must preserve publication form');return [form().querySelector('input').value,form().querySelector('textarea').value]}
- async function recheck(viaForm=false){
-  const read=deferred(),count=reads.length
-  nextRead=read
-  await act(async()=>{
-   if(viaForm==='notice')button('重新核验并读取').click()
-   else if(viaForm)app.host.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))
-   else button('重新核验').click()
-  })
-  assert.equal(reads.length,count+1)
-  assert.match(app.host.textContent,/正在读取项目/)
-  assert.equal(store.getSnapshot().loading,true)
-  assert.doesNotMatch(app.host.textContent,/Existing issue|Refreshed issue|Recovered issue/)
-  return read
- }
+ localStorage.setItem(publishKey,JSON.stringify({title:'Existing draft',description:'Preserved body'}))
+ const app=await mount('/sample/repo/issues','/:owner/:repo/issues',RepoPanel,{store})
  try{
-  app=await mount('/sample/repo/issues','/:owner/:repo/issues',RepoPanel,{store})
-  await run({app,store,posts,writeSignals,pending,button,form,submit,edit,draft,recheck,
-   listed,setMode:value=>{mode=value}})
- }finally{window.confirm=confirm;try{await app?.close()}finally{store.dispose();globalThis.fetch=originalFetch}}
-}
-
-test('RepoPanel publication preserves draft and write lock through delayed same-target rechecks',()=>withRepoPanelPublication(async({app,store,posts,writeSignals,pending,button,form,submit,edit,draft,recheck,listed,setMode})=>{
   assert.match(app.host.textContent,/Existing issue/)
-  await act(async()=>button('发布动态').click())
-  await edit('First confirmed','First body')
-  window.confirm=()=>false
-  await act(async()=>submit())
-  assert.deepEqual(posts,[])
-  window.confirm=()=>true
-  await act(async()=>submit());await flush()
-  assert.match(app.host.textContent,/Issue #6 创建成功/)
-  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/6"]'))
-  assert.equal(form(),null)
-  // A definite success clears the submitted draft and allows a distinct new publication.
-  await act(async()=>button('发布动态').click())
-  assert.deepEqual(draft(),['',''])
-  await edit('Review','Keep this draft')
-  setMode('rejected')
-  await act(async()=>submit());await flush()
-  assert.match(app.host.textContent,/Validation failed/)
-  assert.equal(button('确认发布').disabled,false)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  // Without an unknown lock, a loading or denied repository must still block new writes.
-  const unverified=await recheck()
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  assert.equal(button('确认发布').disabled,true)
-  await act(async()=>submit())
-  unverified.resolve(Response.json({state:'repo_access_required',error:'Access revoked'},{status:403}))
+  const link=app.host.querySelector('a[href="/sample/repo/issues/new"]')
+  assert.equal(link?.textContent,'发布动态')
+  assert.equal(app.host.querySelector('section form'),null)
+  const count=reads.length
+  await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重新核验').click())
   await flush()
-  assert.equal(store.getSnapshot().availability,'repo_access_required')
-  assert.equal(button('确认发布').disabled,true)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  await act(async()=>submit())
-  assert.equal(posts.length,2)
-  const verified=await recheck('notice')
-  verified.resolve(listed('Recovered issue'));await flush()
-  assert.match(app.host.textContent,/Recovered issue/)
-  assert.equal(button('确认发布').disabled,false)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  setMode('unknown')
-  await act(async()=>{submit();submit()})
-  assert.equal(posts.length,3)
-  assert.equal(writeSignals[2].aborted,false)
-  for(const field of form().querySelectorAll('input,textarea')){
-   assert.equal(field.readOnly,true);assert.equal(field.disabled,false)
-  }
-  const during=await recheck()
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  assert.equal(button('创建中…').disabled,true)
-  await act(async()=>submit())
-  assert.equal(posts.length,3)
-  assert.equal(writeSignals[2].aborted,false)
-  during.resolve(listed('Refreshed issue'));await flush()
-  assert.match(app.host.textContent,/Refreshed issue/)
-  assert.equal(button('创建中…').disabled,true)
-  pending.resolve(Response.json({issue:{number:7,html_url:'https://github.com/other/repo/issues/7'}},{status:201}))
-  await flush()
-  assert.match(app.host.textContent,/发布结果尚未确认/)
-  assert.equal(button('确认发布').disabled,true)
-  assert.equal(form().querySelector('textarea').readOnly,false)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues"]'))
-  assert.equal(app.host.querySelector('a[href="https://github.com/other/repo/issues/7"]'),null)
-  // Both ordinary refresh controls must preserve the lock, even through a failed read.
-  const unknownRead=await recheck(true)
-  assert.match(app.host.textContent,/发布结果尚未确认/)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  await act(async()=>submit())
-  unknownRead.resolve(listed('Refreshed issue'));await flush()
-  assert.equal(button('确认发布').disabled,true)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  await act(async()=>submit())
-  const denied=await recheck()
-  denied.resolve(Response.json({state:'repo_access_required',error:'Access revoked'},{status:403}))
-  await flush()
-  assert.equal(store.getSnapshot().availability,'repo_access_required')
-  assert.doesNotMatch(app.host.textContent,/Refreshed issue/)
-  assert.match(app.host.textContent,/发布结果尚未确认/)
-  assert.equal(button('确认发布').disabled,true)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  await act(async()=>submit())
-  const recovery=await recheck(true)
-  recovery.resolve(listed('Recovered issue'));await flush()
-  assert.match(app.host.textContent,/Recovered issue/)
-  assert.match(app.host.textContent,/发布结果尚未确认/)
-  assert.equal(button('确认发布').disabled,true)
-  assert.deepEqual(draft(),['Review','Keep this draft'])
-  await act(async()=>submit())
-  assert.deepEqual(posts,[{owner:'sample',repo:'repo',title:'First confirmed',body:'First body'},
-   ...Array(2).fill({owner:'sample',repo:'repo',title:'Review',body:'Keep this draft'})])
-}))
-
-test('RepoPanel denied same-target recheck cancels pending publication and rejects late success',()=>withRepoPanelPublication(async({
- app,store,posts,writeSignals,pending,button,form,submit,edit,draft,recheck,listed,setMode
-})=>{
- assert.match(app.host.textContent,/Existing issue/)
- await act(async()=>button('发布动态').click())
- const expectedDraft=['Pending review','Preserve the submitted draft']
- await edit(...expectedDraft)
- window.confirm=()=>true
- setMode('unknown')
- await act(async()=>submit())
- const expectedPosts=[{owner:'sample',repo:'repo',title:expectedDraft[0],body:expectedDraft[1]}]
- assert.deepEqual(posts,expectedPosts)
- assert.equal(writeSignals[0].aborted,false)
- const denied=await recheck()
- assert.deepEqual(draft(),expectedDraft)
- assert.equal(button('创建中…').disabled,true)
- assert.equal(writeSignals[0].aborted,false,'a pending read alone cannot decide a write outcome')
- denied.resolve(Response.json({state:'repo_access_required',error:'Access revoked'},{status:403}))
- await flush()
- assert.equal(store.getSnapshot().availability,'repo_access_required')
- assert.equal(writeSignals[0].aborted,true,'denied recheck must abort pending POST')
- assert.match(app.host.textContent,/发布结果尚未确认/)
- assert.equal(button('确认发布').disabled,true)
- assert.deepEqual(draft(),expectedDraft)
- await act(async()=>submit())
- assert.deepEqual(posts,expectedPosts)
- // The upstream can finish despite local cancellation. A valid late result must not
- // become a success notice, clear the draft, or release the unknown-result lock.
- pending.resolve(Response.json({issue:{number:19,html_url:'https://github.com/sample/repo/issues/19'}},{status:201}))
- await flush()
- function assertStillUnknown(){
-  assert.match(app.host.textContent,/发布结果尚未确认/)
-  assert.doesNotMatch(app.host.textContent,/Issue #19 创建成功/)
-  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/19"]'),null)
-  assert.ok(form())
-  assert.deepEqual(draft(),expectedDraft)
-  assert.equal(button('确认发布').disabled,true)
-  assert.deepEqual(posts,expectedPosts)
- }
- assertStillUnknown()
- await act(async()=>submit())
- const recovery=await recheck('notice')
- recovery.resolve(listed('Recovered issue'));await flush()
- assert.equal(store.getSnapshot().availability,'connected')
- assert.match(app.host.textContent,/Recovered issue/)
- assertStillUnknown()
- await act(async()=>submit())
- assert.deepEqual(posts,expectedPosts)
-}))
-
-
+  assert.equal(reads.length,count+1)
+  assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
+  assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'Existing draft',description:'Preserved body'})
+  assert.deepEqual(writes,[])
+ }finally{await app.close();store.dispose();localStorage.removeItem(publishKey)}
+})
 
 test('dedicated publication invalidates authorization and pending writes on session change',async()=>{
  for(const storageDenied of [false,true]){

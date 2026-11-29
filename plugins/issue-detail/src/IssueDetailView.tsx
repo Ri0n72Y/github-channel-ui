@@ -27,14 +27,14 @@ function PermissionHint({ permission }: { permission: PermissionView }) {
 
 function LoginComposer({permission,kind,hidden=false}:{permission:PermissionView;kind:'comment'|'labour';hidden?:boolean}){
   return <div hidden={hidden} className={styles.loginComposer}>
-    {!permission.reason.startsWith('登录后')&&<p role="status" className={styles.permission}>{permission.reason}</p>}
-    {permission.loginHref&&<a href={permission.loginHref}>{kind==='comment'?'登录后即可发表评论':'登录后即可登记劳动'}</a>}
+    <p role="status" className={styles.permission}>{permission.reason}</p>
+    {permission.loginHref&&<a href={permission.loginHref}>{kind==='comment'?'登录 GitHub 参与讨论':'登录 GitHub 登记劳动'}</a>}
   </div>
 }
 function FormFeedback({ notice, kind }: { notice: FormNotice | null; kind: 'comment' | 'labour' }) {
   if (!notice || notice.kind !== kind) return null
   return <p className={notice.tone === 'error' ? styles.error : styles.success}
-    role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.message}{notice.url&&<> · <a href={notice.url} target="_blank" rel="noopener noreferrer">查看已发表评论</a></>}</p>
+    role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.message}{notice.url&&<> · <a href={notice.url} target="_blank" rel="noopener noreferrer">{kind==='labour'?'查看已登记劳动':'查看已发表评论'}</a></>}</p>
 }
 
 /** @summary Complete read-only discussion content uses the shared safe Markdown subset. */
@@ -115,8 +115,8 @@ function LabourHistoryView({ model, actions }: Props) {
   }, [form.notices.labour])
   const update = (field: LabourField, value: string) => actions.onLabourChange(field, value)
   return <>
-    <h2>当前 Issue 劳动历史</h2>
-    <p className={styles.meta}>仅展示本 Issue 中可识别的结构化登记；没有可靠 Issue 关联的独立 Commit 不计入。</p>
+    <h2>当前讨论的劳动历史</h2>
+    <p className={styles.meta}>仅展示当前讨论中的有效劳动登记；没有可靠关联的独立 Commit 不计入。</p>
     <ul className={styles.list}>{issue.labour.records.map((item: LabourItemView) =>
       <li key={item.id} className={styles.listItem}>
         <article className={styles.record}>

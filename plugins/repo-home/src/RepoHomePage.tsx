@@ -1,9 +1,11 @@
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
+import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { summarizeReadme } from './domain.mjs'
+import { SafeMarkdown } from './SafeMarkdown'
 import type { RepoHomeApi, RepoHomeData, RepoFeedIssue } from './service'
 import { memberWriteBranch, readDisplayBranch } from './service'
 import { MemberManagementLink, TeamStrip, TeamStatus } from './Team'
@@ -36,6 +38,17 @@ function TitleCover({ url }: { url: string }) {
 /** Use measured card width without CSS containment on the fixed Popover ancestors. */
 export function titleLayout(width: number) {
   return width >= 1100 ? 'wide' : width >= 700 ? 'medium' : width >= 480 ? 'narrow' : 'small'
+}
+
+function ReadmeDetails({content}:{content:string}) {
+  const [open,setOpen]=useState(false)
+  return <details className={styles.secondaryDetails} onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>站内阅读项目说明</summary>
+    {open && <>
+      <p>显示本次已取得的 README；相对链接、图片及其他不支持的格式请查看 GitHub 原文。</p>
+      <SafeMarkdown body={content} article />
+    </>}
+  </details>
 }
 
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
@@ -132,9 +145,14 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
   }, [hasMore, feedError, feedLoading, items.length, loadPage])
 
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const readmeUrl = data?.readme.state === 'ready' && data.readme.path
+  const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
+  const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
+  const readmePath = data?.readme.path
+  const safeReadmePath = typeof readmePath === 'string' && readmePath.split('/').every(part=>
+    part && part!=='.' && part!=='..' && !/[\\\u0000-\u001f\u007f]/.test(part))
+  const readmeUrl = data?.readme.state === 'ready' && safeReadmePath && readmePath
     ? 'https://github.com/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) +
-      '/blob/' + encodeURIComponent(data.branch) + '/' + data.readme.path.split('/').map(encodeURIComponent).join('/')
+      '/blob/' + encodeURIComponent(data.branch) + '/' + readmePath.split('/').map(encodeURIComponent).join('/')
     : ''
   const description = data?.repository.description?.trim() || ''
   const readmeSummary = data?.readme.state === 'ready'
@@ -151,7 +169,9 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
     <div className={styles.titleCard} ref={titleCard} data-title-layout={layout} hidden={Boolean(accessReason&&!data)}>
     {homeLoading && <p role="status">正在读取项目介绍与团队…</p>}
-    {homeError && <p role="alert">{homeError} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试介绍</button></p>}
+    {homeError && <p role="alert">{homeError} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试介绍</button>
+      {!accessReason && sourceUrl && <> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a></>}
+    </p>}
     {data && <>
       {cover && <TitleCover key={cover} url={cover}/>}
       <header className={styles.titleContent}>
@@ -171,7 +191,10 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
           {data.readme.state === 'error' && <p role="status">
             README 读取失败：{data.readme.error} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试</button>
           </p>}
-          {readmeUrl && <a className={styles.readmeLink} href={readmeUrl} target="_blank" rel="noopener noreferrer">完整项目说明（GitHub）</a>}
+          {data.readme.state==='ready' && typeof data.readme.content==='string' && readmeUrl &&
+            <ReadmeDetails key={data.branch+'/'+readmePath} content={data.readme.content}/>}
+          {readmeUrl ? <a className={styles.readmeLink} href={readmeUrl} target="_blank" rel="noopener noreferrer">完整项目说明（GitHub）</a> :
+            data.readme.state!=='missing' && <a className={styles.readmeLink} href={'https://github.com/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo)} target="_blank" rel="noopener noreferrer">在 GitHub 查看项目说明</a>}
         </div>
         <div className={[styles.actions, styles.titleActions].join(' ')}>
           <Link to={base + '/channels'}>项目频道</Link>

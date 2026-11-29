@@ -11,6 +11,8 @@ test('OAuth return targets are explicitly allowlisted', () => {
   }
   assert.equal(validLoginReturnPath('/topic/sample/repo'), '/topic/sample/repo')
   assert.equal(validLoginReturnPath('/sample/repo/issues/new'),'/sample/repo/issues/new')
+  assert.equal(validLoginReturnPath('/sample/repo/issues/new?channel=ideas'),'/sample/repo/issues/new?channel=ideas')
+  for(const bad of ['/sample/repo/issues/1?channel=ideas','/sample/repo/issues/new?channel=ideas&next=evil','/sample/repo/issues/new?channel=%2f','/sample/repo/issues/new?channel=ideas#other','/api/repo/issues/new?channel=ideas','/sample/repo/issues/new?channel=ideas&channel=other','/sample/repo/issues/new?channel=ideas\n'])assert.equal(validLoginReturnPath(bad),'/')
   assert.equal(validLoginReturnPath('/sample/repo/issues'),'/sample/repo/issues')
   assert.equal(validLoginReturnPath('/sample/..'),'/')
   for (const input of ['//evil.example', 'https://evil.example', '/api/github-callback', '/assets/repo', '/assets/repo/issues/1', '/installation-probe.html?next=evil', '/sample/repo/issues/28?next=evil',
@@ -27,6 +29,7 @@ test('OAuth flow seals a validated return target and rejects mismatched state', 
     [undefined, '/'],
     ['/installation-probe.html', '/installation-probe.html'],
     ['/sample/repo/issues/28', '/sample/repo/issues/28'],
+    ['/sample/repo/issues/new?channel=ideas','/sample/repo/issues/new?channel=ideas'],
     ['/OwNeR/RePo/ISSUES/28', '/OwNeR/RePo/issues/28'],
     ['https://evil.example', '/'],
   ]) {

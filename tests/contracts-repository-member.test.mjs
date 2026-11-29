@@ -54,7 +54,7 @@ function makeGitHubMock(options = {}) {
       { repositories: [{ ...repo, permissions: { push: options.push !== false } }] })
     if (method === 'GET' && path === '/repos/octocat/hello/readme') {
       const body = '# hello\n\n![badge](https://example.org/badge.svg)\n\nThis is the introduction.'
-      return response(200, { type: 'file', path: 'README.md', size: body.length,
+      return response(200, { type: 'file', path: 'README.md', size: Buffer.byteLength(body)+(options.truncatedReadme?1:0),
         encoding: 'base64', content: Buffer.from(body).toString('base64') })
     }
     if (method === 'GET' && path === '/repos/octocat/hello/contents/team-member.json') {
@@ -135,6 +135,18 @@ test('public home preserves missing team independently of README, and feed follo
     assert.deepEqual(mock.calls.filter(c=>c.path.endsWith('/issues')).map(c=>new URLSearchParams(c.query).get('page')),['1','2'])
     assert.deepEqual(mutations(mock),[])
   })
+})
+
+test('truncated README is rejected independently of repository and team reads',async()=>{
+ await mocked({truncatedReadme:true},async mock=>{
+  const response=await homeEndpoint.fetch(request('/api/repo-home?'+target+'&branch=main'))
+  assert.equal(response.status,200)
+  const value=await response.json()
+  assert.equal(value.readme.state,'error')
+  assert.equal(value.readme.content,undefined)
+  assert.equal(value.team.state,'missing')
+  assert.deepEqual(mutations(mock),[])
+ })
 })
 
 test('invalid resource branch or page is rejected before upstream access',async()=>{
