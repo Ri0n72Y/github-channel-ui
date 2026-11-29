@@ -1,3 +1,4 @@
+import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import type { Context } from '@deepseek-ai/cordis'
@@ -17,7 +18,7 @@ export function createIssueDetailPlugin(service: IssueDetailApi = issueDetailApi
         const { owner = '', repo = '', number = '' } = useParams<'owner' | 'repo' | 'number'>()
         const routeKey = owner + '/' + repo + '/issues/' + number
         if(!resourcePath(owner,repo,'issue',Number(number))||!/^[1-9]\d*$/.test(number))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<p role="status">正在加载讨论…</p>}>
+        return <Suspense fallback={<PageLoading>正在加载讨论…</PageLoading>}>
           <IssueDetailPage key={routeKey} service={service} />
         </Suspense>
       }

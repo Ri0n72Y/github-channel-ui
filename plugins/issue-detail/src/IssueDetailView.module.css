@@ -1,5 +1,5 @@
 .page {
-  width: min(100%, 960px);
+  width: min(100%, 1280px);
   margin-inline: auto;
   padding: 6px clamp(8px, 2vw, 20px) 0;
   box-sizing: border-box;
@@ -27,7 +27,7 @@
   border: 1px solid var(--lc-stroke); border-radius: var(--lc-radius); background: var(--lc-surface);
 }
 .conversationScroll { min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden;
-  overscroll-behavior-y: contain; scrollbar-gutter: stable; padding: 8px 16px 12px; }
+  overscroll-behavior-y: contain; scrollbar-gutter: stable; padding: 8px clamp(12px, 4vw, 52px) 12px; }
 .conversationScroll:focus-visible, .conversationShell:focus-visible, .commentComposer:focus-visible {
   outline: 3px solid var(--lc-focus); outline-offset: -3px;
 }
@@ -134,7 +134,7 @@
 .error { color: var(--lc-error); }
 .success { color: var(--lc-success); }
 .composer > .error, .composer > .success { margin: 0; padding: 8px 10px; border: 1px solid var(--lc-stroke); border-radius: 8px; }
-.commentComposer { min-width: 0; min-height: 0; margin: 0; padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+.commentComposer { min-width: 0; min-height: 0; margin: 0; padding: 6px clamp(12px, 4vw, 52px) max(6px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--lc-stroke); background: var(--lc-surface); gap: 4px;
   border-radius: 0 0 var(--lc-radius) var(--lc-radius);
   /* Budget the entire composer, including quote, feedback, safe area and controls.
@@ -175,7 +175,14 @@
   max-height: 150px;
 }
 @media (max-width: 600px) {
-  .conversationScroll { padding: 8px 10px 12px; }
+  .page {padding:0 4px}
+  .conversationShell {border:0;border-radius:0}
+  .conversationScroll {padding:4px 8px 6px;scrollbar-gutter:auto}
+  .commentComposer {padding:3px 8px max(3px, env(safe-area-inset-bottom));border-radius:0;gap:3px}
+  .composerInfo {padding:0}
+  .composerInfo > p {margin:1px 0}
+  .loginComposer {padding:4px 8px}
+  .top {margin-bottom:4px}
   .errorPanel { padding: 12px; }
   .discussionList { padding-inline-start: 0; }
   .discussionList::before, .discussionList .listItem::before { display: none; }
@@ -218,3 +225,10 @@
 .loginComposer a {display:flex;align-items:center;min-height:44px;padding:8px 12px;border:1px solid var(--lc-stroke-strong);border-radius:10px;background:var(--lc-surface-input);color:var(--lc-text);text-decoration:none}
 .loginComposer a:focus-visible{outline:3px solid var(--lc-focus)}
 .labourFields {min-width:0;display:grid;gap:10px;margin:0;padding:0;border:0}
+
+.conversationScroll,.conversationShell,.commentComposer {scrollbar-width:thin;scrollbar-color:var(--lc-stroke-strong) var(--lc-surface)}
+@media(min-width:1000px){.markdownBody{max-width:90ch}.commentCopy{max-width:96ch}}
+
+.publicationReceipt {padding:8px 12px;margin:6px 0;background:var(--lc-surface-raised);border-inline-start:3px solid var(--lc-success);border-radius:8px}
+.publicationReceipt p{margin:4px 0}
+.publicationReceipt a{display:inline-flex;align-items:center;min-height:44px}

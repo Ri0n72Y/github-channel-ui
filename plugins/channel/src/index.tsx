@@ -1,3 +1,4 @@
+import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import type { Context } from '@deepseek-ai/cordis'
@@ -17,7 +18,7 @@ export function createChannelPlugin(api: ChannelApi = channelApi) {
       function ChannelEntry() {
         const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
         if(!resourcePath(owner,repo,'channels'))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<p role="status">正在加载频道页面…</p>}>
+        return <Suspense fallback={<PageLoading>正在加载频道页面…</PageLoading>}>
           <ChannelPage key={channelTargetKey(owner, repo)} owner={owner}
             repo={repo} api={api} />
         </Suspense>

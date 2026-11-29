@@ -4,9 +4,9 @@ import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi } from '../../repo-issues/src/api'
-import { parseGitHubRepositoryUrl, channelCreateSearch } from '../../repo-issues/src/target.mjs'
-import { useLocation } from 'react-router'
-import type { CreatedChannelState } from '../../repo-issues/src/api'
+import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../../repo-issues/src/target.mjs'
+import { useLocation, useNavigate } from 'react-router'
+import { publicationChannelMessage, type PublicationReceipt } from '../../repo-issues/src/publication-receipt'
 import { uncertainWriteResult } from '../../shared/src/browser-http'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { useWriteGate } from '../../shared/src/useWriteGate'
@@ -26,6 +26,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const storageKey='labourchain:issue-create:v1:'+owner.toLowerCase()+'/'+repo.toLowerCase()
   const {search}=useLocation()
+  const navigate=useNavigate()
   const channel=channelCreateSearch(search)
   const login = loginHref(base + '/issues/new' + (channel?search:''))
   const [revision, setRevision] = useState(0)
@@ -38,6 +39,8 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const draftRef=useRef({title:'',description:''})
   const [storageWarning, setStorageWarning] = useState('')
   const [unsavedDraft, setUnsavedDraft] = useState(false)
+  const unsavedDraftRef=useRef(false)
+  const draftClearFailedRef=useRef(false)
   useEffect(()=>{
     let value={title:'',description:''}
     try{
@@ -48,7 +51,8 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
           description:typeof saved?.description==='string'?saved.description.slice(0,20000):''}
       }
       setStorageWarning('')
-      setUnsavedDraft(false)
+      setUnsavedDraft(false);unsavedDraftRef.current=false
+      draftClearFailedRef.current=false
     }catch{
       setStorageWarning('无法读取本机草稿。')
       return
@@ -64,15 +68,17 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       if(nextTitle||nextDescription)window.localStorage.setItem(storageKey,JSON.stringify(value))
       else window.localStorage.removeItem(storageKey)
       setStorageWarning('')
-      setUnsavedDraft(false)
+      setUnsavedDraft(false);unsavedDraftRef.current=false
+      draftClearFailedRef.current=false
     }catch{
-      setUnsavedDraft(Boolean(nextTitle||nextDescription))
+      if(!nextTitle&&!nextDescription)draftClearFailedRef.current=true
+      setUnsavedDraft(Boolean(nextTitle||nextDescription));unsavedDraftRef.current=Boolean(nextTitle||nextDescription)
       setStorageWarning(nextTitle||nextDescription ? '无法保存本机草稿，请在离开前复制内容。' : '无法清除本机草稿，旧内容可能仍会恢复。')
     }
   }
   const { gate, pending, unknown } = useWriteGate()
   const [unknownMessage, setUnknownMessage] = useState('')
-  const [created, setCreated] = useState<{ number: number; url: string; channel?:string; channelState?:CreatedChannelState } | null>(null)
+  const [created, setCreated] = useState<PublicationReceipt | null>(null)
   const authorizationReady = useRef(false)
   const permissionRead = useRef<AbortController | null>(null)
   useEffect(() => subscribeSessionChanged(() => {
@@ -140,13 +146,22 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         return
       }
       if(draftRef.current.title===submittedTitle&&draftRef.current.description===body){
-        try{window.localStorage.removeItem(storageKey);setStorageWarning('')}
-        catch{setStorageWarning('已发布，但无法清除本机草稿，旧内容可能仍会恢复。')}
+        try{window.localStorage.removeItem(storageKey);draftClearFailedRef.current=false;setStorageWarning('')}
+        catch{draftClearFailedRef.current=true;setStorageWarning('已发布，但无法清除本机草稿，旧内容可能仍会恢复。')}
         draftRef.current={title:'',description:''}
-        setUnsavedDraft(false)
+        setUnsavedDraft(false);unsavedDraftRef.current=false
         setTitle('');setDescription('')
       }
-      setCreated({ number: result.number, url, ...(channel?{channel,channelState:result.channelState??'unconfirmed'}:{}) })
+      const receipt:PublicationReceipt={number:result.number,url,draftClearFailed:draftClearFailedRef.current,
+        ...(channel?{channel,channelState:result.channelState??'unconfirmed'}:{})}
+      setCreated(receipt)
+      // Do not discard newer in-memory input when browser storage is unavailable.
+      // In that exceptional case the existing copyable draft and result link remain.
+      const destination=resourcePath(verified.owner,verified.name,'issue',result.number)
+      if(destination&&!unsavedDraftRef.current){
+        try{void navigate(destination,{replace:true,state:{publicationReceipt:receipt}})}
+        catch{/* the confirmed result and its safe link remain available */}
+      }
     } catch (error) {
       if (gate.isCurrent(controller)) {
         const detail = error instanceof Error ? error.message : '发布动态失败'
@@ -182,9 +197,9 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     {created && <section className={styles.success} role="status" aria-live="polite">
       <h2 ref={resultHeading} tabIndex={-1}>动态已发布 · #{created.number}</h2>
       <p>提交已由 GitHub 确认。</p>
-      {created.channel && <p>{created.channelState==='associated'?'已关联频道 '+created.channel.slice(8)+'；频道入口按最新开放讨论选择。':created.channelState==='not_associated'?'动态已创建，但未正确关联频道。请在 GitHub 核查标签，不要重复发布。':'动态已创建，频道关联结果尚未确认。请在 GitHub 核查标签，不要重复发布。'}</p>}
+      {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>
-        <Link className={styles.primaryResult} to={base + '/issues/' + created.number}>查看已发布动态</Link>
+        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已发布动态</Link>
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}

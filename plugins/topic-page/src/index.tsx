@@ -1,3 +1,4 @@
+import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import type { Context } from '@deepseek-ai/cordis'
@@ -17,7 +18,7 @@ export function createTopicPagePlugin(api: TopicPageApi = topicPageApi) {
       function TopicEntry() {
         const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
         if(!resourcePath(owner,repo,'topic'))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<p role="status">正在加载 TopicPage…</p>}>
+        return <Suspense fallback={<PageLoading>正在加载 TopicPage…</PageLoading>}>
           <TopicPageContainer key={topicTargetKey(owner, repo)} owner={owner}
             repo={repo} api={api}/>
         </Suspense>

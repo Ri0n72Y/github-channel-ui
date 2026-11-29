@@ -1,4 +1,5 @@
 import { resourcePath } from '../../repo-issues/src/target.mjs'
+import { readPublicationReceipt, publicationChannelMessage } from '../../repo-issues/src/publication-receipt'
 import { loginHref } from '../../github-access/src/access'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
@@ -340,9 +341,11 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const latestOutcome = [...summary.records].filter(record => !record.conflicted && record.outcome)
     .sort((a, b) => (Date.parse(b.comment.created_at) || 0) -
       (Date.parse(a.comment.created_at) || 0))[0]
+  const receipt=owner&&repo&&valid?readPublicationReceipt(location.state,owner,repo,numberValue):null
   const model: IssueDetailViewModel = {
     routeKey,
     navigation: { homeHref, repositoryHref, repository: target },
+    publication:receipt?{number:receipt.number,url:receipt.url,channelMessage:publicationChannelMessage(receipt),draftClearFailed:Boolean(receipt.draftClearFailed)}:null,
     load: {
       phase: state.key !== routeKey || state.loading ? 'loading'
         : state.error && !issue ? 'error' : 'ready',

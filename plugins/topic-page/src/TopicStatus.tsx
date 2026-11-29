@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import type { TopicPageError } from './service'
 import styles from './topic-page.module.css'
+import TopicMasonry from './TopicMasonry'
 
 /** @summary Present retryable Topic failures and honest 1000-result window exhaustion. */
 export default function TopicStatus({ loading, error, windowExhausted, count,
@@ -10,9 +11,7 @@ export default function TopicStatus({ loading, error, windowExhausted, count,
   onReport?: () => void; reportUrl: string; loginUrl?: string; reportButtonRef?: RefObject<HTMLButtonElement|null>;
 }) {
   return <>
-    {loading && <div className={styles.grid} role="status" aria-label="正在加载项目">
-      {[1, 2, 3].map(i => <div className={styles.skeleton} key={i}/>)}
-    </div>}
+    {loading && count===0 && <TopicMasonry projects={[]} loading/>}
     {error && <section className={styles.error} role="alert">
       <h2>项目读取失败</h2>
       <p>{error.message}</p>

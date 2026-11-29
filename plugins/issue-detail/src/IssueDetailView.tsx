@@ -18,7 +18,7 @@ export function issueTabForKey(current: IssueTab, key: string): IssueTab | null 
 }
 
 function PermissionHint({ permission }: { permission: PermissionView }) {
-  if (permission.allowed) return <p className={styles.permission}>将以你的 GitHub 身份公开提交，结果以 GitHub 确认为准。</p>
+  if (permission.allowed) return <p className={styles.permission}>以 GitHub 身份公开提交，以确认结果为准。</p>
   return <p className={styles.permission} role={permission.state === 'error' ? 'alert' : 'status'}>
     {permission.reason}
     {permission.loginHref && <> · <a href={permission.loginHref}>{permission.loginText}</a></>}
@@ -219,10 +219,10 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
     const update = () => {
       const height = Math.max(1, Math.floor(viewport?.height ?? window.innerHeight))
       const top = viewport?.offsetTop ?? 0
-      // If the host toolbar fills the visible area, allow the document to scroll
-      // to a small usable shell, without creating a shell taller than the viewport.
+      // Use the document offset so scrolling the outer page cannot grow the shell.
+      // For a short viewport keep a minimum reachable compact surface.
       const available = Math.max(Math.min(120, height),
-        Math.floor(top + height - Math.max(top, page.getBoundingClientRect().top)))
+        Math.floor(top + height - Math.max(top, page.getBoundingClientRect().top + window.scrollY)))
       const mode = available < 480 ? 'compact' : 'split'
       setCompact(mode==='compact')
       const previous = page.dataset.heightMode
@@ -296,6 +296,14 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
     readingRef.current?.focus({preventScroll:true})
     setCanScrollDown(false)
   }
+  const publication=model.publication && <section className={styles.publicationReceipt} role="status" aria-live="polite">
+    <strong>动态已发布 · #{model.publication.number}</strong>
+    {model.load.phase==='error'&&model.load.statusCode===404&&!accessNotice&&
+      <p>动态已发布，内容暂未加载，请稍候再刷新页面。</p>}
+    {model.publication.channelMessage&&<p>{model.publication.channelMessage}</p>}
+    {model.publication.draftClearFailed&&<p>已发布，但无法清除本机草稿，旧内容可能仍会恢复。</p>}
+    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已发布动态</a>
+  </section>
   const navigation = <nav className={styles.top} aria-label="Issue 导航">
     {model.navigation.repositoryHref!==model.navigation.homeHref &&
       <a href={model.navigation.repositoryHref}>返回项目</a>}
@@ -304,16 +312,18 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
   </nav>
   return <div ref={pageRef} className={styles.page} data-ready={ready}>
     {!ready && navigation}
+    {!ready && publication}
     {!ready && accessNotice}
     {model.load.phase === 'loading' && <p role="status">正在读取讨论与相关记录…</p>}
     {model.load.phase === 'error' && !accessNotice && <section className={styles.errorPanel}>
-      <h1>{model.load.statusCode === 404 ? '404 · Issue 不存在' : 'Issue 无法加载'}</h1>
+      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'404 · Issue 不存在' : 'Issue 无法加载'}</h1>
       <p role="alert">{model.load.error}（HTTP {model.load.statusCode}）</p>
       <button type="button" onClick={actions.onRetry}>重试读取</button>
     </section>}
     {model.load.phase === 'ready' && model.issue && <div ref={shellRef} className={styles.conversationShell} role="region" aria-label="Issue 讨论面板" tabIndex={0}>
       <div ref={readingRef} className={styles.conversationScroll} role="region" aria-label="Issue 阅读区" tabIndex={0}>
       {navigation}
+      {publication}
       <header className={styles.context}>
         <div className={styles.identity}>
           <span className={styles.repository}>{model.navigation.repository}</span>

@@ -194,3 +194,7 @@
 
 .secondaryDetails > summary {cursor:pointer;min-height:44px;box-sizing:border-box;padding:10px 0;color:var(--lc-text-secondary)}
 .secondaryDetails > summary:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px}
+
+.page {width:min(calc(100% - 32px),1080px)}
+.header > a {display:inline-flex;min-height:44px;margin-top:4px}
+@media(max-width:600px){.page{width:calc(100% - 24px)}.actions{gap:10px}}

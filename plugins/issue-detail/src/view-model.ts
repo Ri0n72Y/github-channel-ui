@@ -22,6 +22,7 @@ export type PermissionView = {
 export type IssueDetailViewModel = {
   routeKey: string
   navigation: { homeHref: string; repositoryHref: string; repository: string }
+  publication?: {number:number;url:string;channelMessage:string|null;draftClearFailed:boolean}|null
   load: { phase: 'loading' | 'error' | 'ready'; error: string | null; statusCode: number | null }
   issue: null | {
     number: number; title: string; state: string; author: string; created: string;
