@@ -1,0 +1,9 @@
+namespaces:
+  status:
+    - todo
+    - doing
+    - review
+    - done
+    - archived
+  channel:
+    - wishlist
