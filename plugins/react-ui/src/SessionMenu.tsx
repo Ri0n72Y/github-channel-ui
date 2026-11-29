@@ -100,11 +100,11 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
           event.currentTarget.contains(event.relatedTarget)))setOpen(false)
     }}>
     {session.state==='loading'&&<span className={styles.status} role="status">
-      正在检查 GitHub 登录…
+      <span className={styles.statusText} title="正在检查 GitHub 登录…">正在检查 GitHub 登录…</span>
     </span>}
     {session.state==='error'&&<span className={styles.status} role="alert">
-      登录状态加载失败
-      <button type="button" className={styles.retry}
+      <span className={styles.statusText} title="登录状态加载失败">登录状态加载失败</span>
+      <button type="button" className={styles.retry} aria-label="重试登录状态检查"
         onClick={()=>setRevision(n=>n+1)}>重试</button>
     </span>}
     {session.state==='anonymous'&&<a className={styles.login} href={login}>
@@ -112,7 +112,7 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
     </a>}
     {session.state==='authenticated'&&session.user&&<>
       <button type="button" ref={trigger} className={styles.trigger}
-        aria-expanded={open} aria-controls="lc-account-menu"
+        aria-label={session.user.login} aria-expanded={open} aria-controls="lc-account-menu"
         onClick={()=>setOpen(previous=>!previous)}>
         {session.user.avatarUrl&&!avatarFailed?
           <img className={styles.avatar} alt=""

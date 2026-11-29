@@ -67,6 +67,10 @@ export class ReactUIService extends Service {
   }
 }
 
+/** The lazy route fallback shares the themed page shell. */
+export function PageLoading({children}:{children:ReactNode}) {
+  return <section className={styles.pageLoading}><p role="status">{children}</p></section>
+}
 function NotFound() {
   return <section className={styles.notFound}>
     <h1>页面不存在或暂未提供</h1>

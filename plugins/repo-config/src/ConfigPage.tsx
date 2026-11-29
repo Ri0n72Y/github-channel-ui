@@ -11,10 +11,11 @@ import { uncertainWriteResult } from '../../shared/src/browser-http'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 
 /** @summary Own Config requests, validation, confirmations and state transitions; the View only renders props. */
-export default function ConfigPage({ api, owner, repo }: {
+export default function ConfigPage({ api, owner, repo, helpHref }: {
   api: RepoConfigApi
   owner: string
   repo: string
+  helpHref?: string
 }) {
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const login = loginHref(base + '/config')
@@ -217,6 +218,7 @@ export default function ConfigPage({ api, owner, repo }: {
     repo={repo}
     base={base}
     login={login}
+    helpHref={helpHref}
     snapshot={snapshot}
     content={content}
     loading={loading}

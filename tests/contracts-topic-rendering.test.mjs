@@ -52,3 +52,10 @@ test('B1-1 incomplete GitHub Search renders retryable failure, never an empty re
 })
 
 
+
+test('initial project loading uses the same Masonry items and accessible status without project links',()=>{
+ const html=render({loading:true})
+ assert.match(html,/role="status" aria-label="正在加载项目"/)
+ assert.equal((html.match(/data-topic-masonry-item=""/g)||[]).length,5)
+ assert.doesNotMatch(html,/role="listitem"/)
+})

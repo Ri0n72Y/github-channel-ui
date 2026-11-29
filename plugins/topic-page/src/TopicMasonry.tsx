@@ -6,11 +6,12 @@ import type { TopicRepository } from './service'
 import styles from './topic-page.module.css'
 
 /** @summary Both Topic routes share measured, shortest-column Masonry while keeping source order in the DOM. */
-export default function TopicMasonry({ projects }: { projects: readonly TopicRepository[] }) {
+export default function TopicMasonry({ projects, loading=false }: { projects: readonly TopicRepository[]; loading?:boolean }) {
   const root = useRef<HTMLDivElement | null>(null)
   const previous = useRef<MasonryPlacement | null>(null)
   const [placement, setPlacement] = useState<MasonryPlacement | null>(null)
-  const keys = projects.map(project => String(project.id || project.full_name.toLowerCase()))
+  const [placeholderCount,setPlaceholderCount]=useState(()=>masonryColumns(1100))
+  const keys = loading ? Array.from({length:placeholderCount},(_,i)=>"loading-"+i) : projects.map(project => String(project.id || project.full_name.toLowerCase()))
   const signature = JSON.stringify(keys)
   const ready = placement?.keys.length === keys.length &&
     placement.keys.every((key, index) => key === keys[index])
@@ -29,6 +30,7 @@ export default function TopicMasonry({ projects }: { projects: readonly TopicRep
       const width = node.getBoundingClientRect().width
       if (!Number.isFinite(width) || width <= 0) return
       const columns = masonryColumns(width)
+      if(loading&&columns!==placeholderCount){setPlaceholderCount(columns);return}
       const cardWidth = Math.max(1, (width - 13 * (columns - 1)) / columns)
       const cards = Array.from(node.querySelectorAll<HTMLElement>('[data-topic-masonry-item]'))
       if (cards.length !== keys.length) return
@@ -72,16 +74,16 @@ export default function TopicMasonry({ projects }: { projects: readonly TopicRep
       node.removeEventListener('error', schedule, true)
       window.removeEventListener('resize', schedule)
     }
-  }, [signature])
+  }, [signature,loading,placeholderCount])
 
-  return <div ref={root} className={styles.masonry} role="list"
-    aria-label="Topic 项目" data-measured={ready ? 'true' : 'false'}
+  return <div ref={root} className={styles.masonry} role={loading?"status":"list"}
+    aria-label={loading?"正在加载项目":"Topic 项目"} data-measured={ready ? 'true' : 'false'}
     style={ready && placement ? { height: placement.height } : undefined}>
-    {projects.map((project, index) =>
-      <div key={keys[index]} role="listitem" className={styles.masonryItem}
+    {keys.map((key, index) =>
+      <div key={key} role={loading?undefined:"listitem"} className={styles.masonryItem}
         data-topic-masonry-item=""
         style={ready && placement ? placement.positions[index] : undefined}>
-        <TopicProjectCard project={project}/>
+        {loading?<div className={styles.skeleton} aria-hidden="true"/>:<TopicProjectCard project={projects[index]}/>}
       </div>)}
   </div>
 }

@@ -1,3 +1,4 @@
+import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import type { RepoIssuesApi } from '../../repo-issues/src/api'
@@ -26,7 +27,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
         const {owner='',repo=''}=useParams<'owner'|'repo'>()
         const kind=id==='repo-home'?'repository':id==='repo-home-members'?'members':'members/register'
         if(!resourcePath(owner,repo,kind))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<p role="status">正在加载项目页面…</p>}><Component api={api} /></Suspense>
+        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}><Component api={api} /></Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({ id, path, Component: Entry }))
     }
@@ -46,7 +47,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-home-issue-create',
       path: '/:owner/:repo/issues/new',
-      Component: () => <Suspense fallback={<p role="status">正在加载创建 Issue 页面…</p>}>
+      Component: () => <Suspense fallback={<PageLoading>正在加载创建 Issue 页面…</PageLoading>}>
         <ScopedIssueCreatePage />
       </Suspense>,
     }))

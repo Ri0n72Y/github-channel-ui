@@ -180,13 +180,12 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
           <div className={styles.identityCopy}>
             <p className={styles.eyebrow}>{data.repository.full_name}</p>
             <h1>{data.repository.name}</h1>
-            {description || readmeSummary ? <p className={styles.titleIntro}>{description || readmeSummary}</p> :
+            {description || readmeSummary ? <p className={styles.titleIntro}>{[description || readmeSummary, summary].filter(Boolean).join(" ")}</p> :
               <p className={styles.muted}>暂无项目简介。</p>}
           </div>
         </div>
         <div className={styles.titleReadme}>
           <h2>项目说明</h2>
-          {summary && <p>{summary}</p>}
           {data.readme.state === 'missing' && <p className={styles.muted}>暂无 README。</p>}
           {data.readme.state === 'error' && <p role="status">
             README 读取失败：{data.readme.error} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试</button>

@@ -15,10 +15,10 @@ type Props = {
   onRetry(): void
 }
 const stateText: Record<string, string> = {
-  config_missing: '频道尚未配置，请联系项目管理者。',
-  invalid_config: '频道配置无效，请联系项目管理者修正。',
-  sync_branch_missing: '频道来源分支不存在，请联系项目管理者。',
-  no_channels: '项目还没有配置频道，请联系项目管理者。',
+  config_missing: '尚未配置频道。',
+  invalid_config: '频道配置无效。',
+  sync_branch_missing: '频道来源分支 main 不存在。',
+  no_channels: '尚未配置频道。',
   snapshot_incomplete: '讨论读取不完整，暂时无法确定当前频道，请重试。',
 }
 function issueUrl(owner: string, repo: string, number: number) {
@@ -48,7 +48,9 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
         <p>{stateText[snapshot.state] || snapshot.state}</p>
         {snapshot.error && <p>{snapshot.error}</p>}
         {snapshot.state==='snapshot_incomplete'&&!accessBlocked&&!error&&<button type="button" onClick={onRetry}>重试读取</button>}
-        {snapshot.state === 'config_missing' && <details><summary>项目管理者操作</summary><Link to={base + '/config'}>查看配置初始化</Link></details>}
+        {['config_missing','invalid_config','no_channels','sync_branch_missing'].includes(snapshot.state)&&!accessBlocked&&!error&&
+          <div className={styles.noticeActions}><Link to={base+'/config'}>查看仓库配置</Link>
+          <p>配置页会检查编辑权限；如无权限，请联系项目管理者。</p></div>}
       </section>}
     {!loading && snapshot?.state === 'ready' && <>
       <ul className={styles.grid}>
@@ -73,12 +75,5 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
         })}
       </ul>
     </>}
-    {snapshot && <details className={styles.footnote}>
-      <summary>频道规则与读取详情</summary>
-      <p>频道根据 main 的 channel:* 配置选择最新创建的有效 Open Issue，不用已关闭 Issue 或 PR 替代。劳动历史仅汇总该 Issue 中的有效结构化评论；普通 Issue 可独立访问。</p>
-      {snapshot.headSha && <p>配置版本：<code title={snapshot.headSha}>{snapshot.headSha.slice(0,12)}</code></p>}
-      {snapshot.scannedIssues !== undefined && <p>已完整检查的 Open Issue 对象：{snapshot.scannedIssues}</p>}
-      {snapshot.channels.map(channel=><p key={channel.label}>{channel.name}：<code>{channel.label}</code></p>)}
-    </details>}
   </section>
 }

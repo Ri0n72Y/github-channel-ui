@@ -25,6 +25,7 @@ type Props = {
   repo: string
   base: string
   login: string
+  helpHref?: string
   snapshot: ConfigSnapshot | null
   content: string
   loading: boolean
@@ -65,6 +66,7 @@ export default function ConfigView(props: Props) {
       <p className={styles.eyebrow}>{owner}/{repo}</p>
       <h1>仓库配置与 Labels</h1>
       <p>配置同步分支固定为 <strong>main</strong>。Config 提交与 Label 同步分开执行。</p>
+      {props.helpHref&&<a href={props.helpHref}>配置操作手册</a>}
     </header>
 
     {loading && <p role="status">正在读取 main、Config 与 Label 差异…</p>}
@@ -100,11 +102,11 @@ export default function ConfigView(props: Props) {
         {snapshot.counts && <div><dt>快照</dt><dd>{snapshot.counts.labels} Labels · {snapshot.counts.issueObjects} Issue API 对象</dd></div>}
       </dl></details>
       {capability?.state === 'unauthenticated' &&
-        <p>公开只读预览可用。登录 GitHub 后，服务端会验证当前用户和 App 权限。</p>}
+        <p>登录 GitHub 后可检查编辑权限。</p>}
       {capability?.state === 'unauthenticated' && <a href={login}>登录 GitHub</a>}
       {capability?.error && <p className={styles.error}>{capability.error}</p>}
       {capability?.user && <p>当前操作账号：<strong>@{capability.user.login}</strong>
-        {capability.protectedBranch ? ' · main 受保护，Config 将通过维护 PR 提交。' : ' · main 未检测到保护规则。'}</p>}
+        {capability.protectedBranch ? ' · Config 将通过维护 PR 提交。' : ''}</p>}
       {capability?.missingAppPermissions && capability.missingAppPermissions.length > 0 &&
         <p>App Installation 缺少权限：{capability.missingAppPermissions.join('、')}</p>}
       {capability?.state === 'sync_branch_missing' &&
@@ -113,9 +115,11 @@ export default function ConfigView(props: Props) {
 
     {snapshot?.state === 'awaiting_pr_merge' && <section className={styles.panel}>
       <h2>等待 GitHub 审核与合并</h2>
-      <p>Config 已提交到维护分支。合并前不会修改仓库 Labels。</p>
-      {snapshot.prUrl && <a href={snapshot.prUrl} target="_blank" rel="noopener noreferrer">查看维护 Pull Request</a>}
-      <button type="button" onClick={onRefresh} disabled={loading || busy}>合并后重新检查 main</button>
+      <p>请先审核并合并维护 PR，再重新检查 main。合并前不会修改仓库 Labels。</p>
+      <div className={styles.actions}>
+        {snapshot.prUrl && <a href={snapshot.prUrl} target="_blank" rel="noopener noreferrer">查看维护 Pull Request</a>}
+        <button type="button" onClick={onRefresh} disabled={loading || busy}>合并后重新检查 main</button>
+      </div>
     </section>}
 
     {snapshot?.state === 'invalid_config' && <section className={styles.panel}>
@@ -126,7 +130,7 @@ export default function ConfigView(props: Props) {
 
     {snapshot && editorEnabled && <section className={[styles.panel, styles.editorPanel].join(' ')} aria-labelledby="config-editor-heading">
       <h2 id="config-editor-heading"><span className={styles.step} aria-hidden="true">01</span> Config YAML</h2>
-      <p>文件固定在仓库根目录。编辑后先校验，再提交到 main 或创建维护 PR。</p>
+      <p>{snapshot.state==="config_missing"?"参考下方示例编辑配置，校验后初始化；如需审核，先合并维护 PR，再检查 Labels。":"编辑后校验并提交到 main 或维护 PR。"}</p>
       <form onSubmit={onSave}>
         <label className={styles.editorLabel} htmlFor="repo-config-source">Config YAML · labourchain.config.yaml</label>
         <textarea id="repo-config-source" className={styles.editor}
@@ -194,7 +198,7 @@ export default function ConfigView(props: Props) {
     {result && <section className={[styles.panel, styles.resultPanel].join(' ')} aria-live="polite">
       <h2>最近一次操作</h2>
       <p>{stateText[result.state] || result.state}</p>
-      {result.prUrl && <a href={result.prUrl} target="_blank" rel="noopener noreferrer">查看维护 PR</a>}
+      {result.prUrl && result.prUrl!==snapshot?.prUrl && <a href={result.prUrl} target="_blank" rel="noopener noreferrer">查看维护 PR</a>}
       {result.branchUrl && <a href={result.branchUrl} target="_blank" rel="noopener noreferrer">查看维护分支</a>}
       {result.commitSha && <p>Commit：<code>{shaText(result.commitSha)}</code></p>}
       {result.error && <p className={styles.error}>{result.error}</p>}
