@@ -1,253 +1,131 @@
-import { loginHref } from '../../github-access/src/access'
-import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
-import { useRepoAccess } from '../../github-access/src/useRepoAccess'
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { parseConfigNamespaces } from './domain.mjs'
-import type { ConfigActionResult, ConfigSnapshot, RepoConfigApi } from './service'
-import { configState } from './service'
-import ConfigView from './ConfigView'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult, writePermissionDenied } from '../../shared/src/browser-http'
-import { useWriteGate } from '../../shared/src/useWriteGate'
-
-/** @summary Own Config requests, validation, confirmations and state transitions; the View only renders props. */
-export default function ConfigPage({ api, owner, repo, helpHref }: {
-  api: RepoConfigApi
-  owner: string
-  repo: string
-  helpHref?: string
-}) {
-  const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const login = loginHref(base + '/config')
-  const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null)
-  const [content, setContent] = useState('')
-  const [loading, setLoading] = useState(true)
-  const { gate: writeGate, pending: busy, unknown: writeOutcomeUnknown } = useWriteGate()
-  const [error, setError] = useState('')
-  const [result, setResult] = useState<ConfigActionResult | null>(null)
-  const [confirmRemovals, setConfirmRemovals] = useState(false)
-  const [revision, setRevision] = useState(0)
-  const [permissionRejected,setPermissionRejected]=useState(false)
-  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+revision)
-  const readController = useRef<AbortController | null>(null)
-  const edited = useRef(false)
-  const draftBase = useRef<{ head: string | null; file: string | null } | null>(null)
-  const discardOnRefresh = useRef(false)
-  const [draftStale, setDraftStale] = useState(false)
-  useEffect(() => subscribeSessionChanged(() => {
-    writeGate.invalidate()
-    setSnapshot(null)
-    setRevision(n => n + 1)
-  }), [writeGate])
-  const pendingPr = useRef<{ url: string; content: string } | null>(null)
-
-  useEffect(() => () => {
-    readController.current?.abort()
-    readController.current = null
-  }, [])
-
-  const load = useCallback(async (signal: AbortSignal, discardDraft: boolean) => {
-    setSnapshot(null)
-    setLoading(true)
-    try {
-      let next = await api.get(owner, repo, signal)
-      if (signal.aborted) return
-      observe('config',next.repositoryAccess)
-      if (discardDraft) {
-        edited.current = false
-        draftBase.current = null
-      }
-      const pending = pendingPr.current
-      if (pending) {
-        if (next.configText != null && next.configText.replace(/\r\n/g, '\n') ===
-            pending.content.replace(/\r\n/g, '\n')) {
-          pendingPr.current = null
-          edited.current = false
-          draftBase.current = null
-        } else {
-          next = { ...next, state: 'awaiting_pr_merge', prUrl: pending.url }
-        }
-      }
-      setSnapshot(next)
-      setPermissionRejected(false)
-      if (edited.current) {
-        if (draftBase.current && (draftBase.current.head !== (next.headSha ?? null) ||
-            draftBase.current.file !== (next.fileSha ?? null))) setDraftStale(true)
-      } else {
-        setContent(pendingPr.current?.content ??
-          next.configText ?? next.config?.defaultPreview ?? '')
-        setDraftStale(false)
-        setConfirmRemovals(false)
-      }
-    } catch (e) {
-      if (signal.aborted) return
-      observe('config',undefined)
-      if(!report(e))setError(e instanceof Error ? e.message : 'Config 读取失败')
-    } finally {
-      if (!signal.aborted) setLoading(false)
-    }
-  }, [api, owner, repo, report, observe])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    readController.current = controller
-    const discardDraft = discardOnRefresh.current
-    discardOnRefresh.current = false
-    void load(controller.signal, discardDraft)
-    return () => {
-      controller.abort()
-      if (readController.current === controller) readController.current = null
-    }
-  }, [load, revision])
-
-  const validation = useMemo(() => parseConfigNamespaces(content), [content])
-  const readInstalled=values.config==='installed'&&!accessReason
-  const capability = readInstalled&&!permissionRejected?snapshot?.capability:undefined
-  const plan = snapshot?.plan || null
-  const editorEnabled = snapshot?.state === 'config_missing' ||
-    snapshot?.state === 'ready' || snapshot?.state === 'sync_pending'
-  const dirty = snapshot?.state === 'config_missing' ||
-    (snapshot?.configText != null &&
-      content.replace(/\r\n/g, '\n') !== snapshot.configText.replace(/\r\n/g, '\n'))
-  const canSave = Boolean(readInstalled && !loading && !busy && !draftStale && !writeOutcomeUnknown && editorEnabled && dirty && snapshot?.headSha &&
-    validation.state === 'ready' && capability?.canSaveConfig)
-  const canSync = Boolean(readInstalled && !loading && !busy && !draftStale && !writeOutcomeUnknown && snapshot?.state === 'sync_pending' && snapshot.snapshotId &&
-    plan?.hasChanges &&
-    (!plan.createLabels.length || capability?.canCreateLabels) &&
-    (!plan.removeIssueLabels.length || capability?.canRemoveLabels) &&
-    (!plan.requiresConfirmation || confirmRemovals))
-
-  function refresh() {
-    if (busy || loading) return
-    if (edited.current && !window.confirm('重新读取成功后将放弃本地草稿；读取失败则保留草稿。继续吗？')) return
-    discardOnRefresh.current = edited.current
-    setSnapshot(null)
-    setDraftStale(false)
-    setError('')
-    setResult(null)
-    setRevision(value => value + 1)
+import {useEffect,useRef,useState} from 'react'
+import {Link} from 'react-router'
+import {loginHref} from '../../github-access/src/access'
+import {parseVentureConfig} from '../../repo-home/src/venture-domain.mjs'
+import {useVentureWrites} from '../../shared/src/useVentureWrites'
+import type {VentureWriteKind,WriteCheck} from '../../shared/src/write-check'
+import {definitiveVentureRejection,ventureContext,type ConfigActionResult,type ConfigSnapshot,type RepoConfigApi} from './service'
+import styles from './ConfigPage.module.css'
+const kinds=['venture-init','venture-config','venture-channel-sync'] as const
+const locked=(r:WriteCheck|null|undefined)=>!!r&&r.state!=='confirmed'
+const message=(e:unknown)=>e instanceof Error?e.message:'Venture 请求失败'
+export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:RepoConfigApi;owner:string;repo:string;helpHref?:string;fixture?:boolean}){
+  const base='/'+owner+'/'+repo,github='https://github.com/'+owner+'/'+repo
+  const [snapshot,setSnapshot]=useState<ConfigSnapshot|null>(null),[draft,setDraft]=useState(''),[loading,setLoading]=useState(true)
+  const [error,setError]=useState(''),[result,setResult]=useState<ConfigActionResult|null>(null),[revision,setRevision]=useState(0)
+  const [confirmed,setConfirmed]=useState(false),[issue,setIssue]=useState(''),[imported,setImported]=useState<ConfigSnapshot|null>(null),[importLoading,setImportLoading]=useState(false)
+  const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false)
+  const live=useRef({draft,snapshot});live.current={draft,snapshot}
+  const savedDraft=useRef<{actor:number;text:string;head?:string;file?:string|null}|null>(null)
+  const writes=useVentureWrites(api.getSessionActor,owner,repo,kinds,fixture,actor=>{
+    if(actor&&dirty.current)savedDraft.current={actor,text:live.current.draft,head:live.current.snapshot?.headSha,file:live.current.snapshot?.fileSha}
+    dirty.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
+  })
+  useEffect(()=>{
+    if(writes.checking)return
+    const abort=new AbortController();readAbort.current=abort
+    setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
+    void api.get(owner,repo,abort.signal).then(value=>{
+      if(abort.signal.aborted)return
+      setSnapshot(value)
+      const previous=savedDraft.current
+      if(previous&&previous.actor===writes.actor){
+        setDraft(previous.text);dirty.current=true
+        if(previous.head!==value.headSha||previous.file!==value.fileSha){setError('草稿基线已变化。请复制草稿后重新读取，不可覆盖新版本。');setSnapshot({...value,capability:undefined})}
+      }else if(!dirty.current)setDraft(value.configText??'')
+      savedDraft.current=null
+    }).catch(e=>{if(!abort.signal.aborted)setError(message(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
+    return ()=>abort.abort()
+  },[api,owner,repo,writes.actor,writes.checking,writes.revision,revision])
+  useEffect(()=>()=>importAbort.current?.abort(),[])
+  const context=snapshot&&writes.actor?ventureContext(snapshot,writes.actor):null
+  const cap=context&&snapshot?.repositoryAccess==='installed'?snapshot.capability:undefined
+  const blocked=loading||writes.pending||!writes.ready||!context||!cap
+  const init=writes.records['venture-init']
+  const anyLock=kinds.some(k=>locked(writes.records[k]))
+  const validation=parseVentureConfig(draft,owner,repo)
+  const changed=draft!==(snapshot?.configText??'')
+  const plan=snapshot?.plan
+  const canSave=!blocked&&!anyLock&&cap?.canSaveConfig===true&&changed&&validation.state==='ready'&&snapshot?.configText!=null
+  const canSync=!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
+  function reload(discard=false){
+    if(writes.pending||loading)return
+    if(discard&&dirty.current&&!window.confirm('重新读取将放弃当前草稿，继续？'))return
+    if(discard){dirty.current=false;savedDraft.current=null;setDraft('')}
+    setError('');setRevision(n=>n+1)
   }
-
-  function unlockUnknownWrite() {
-    if (busy || loading || !writeOutcomeUnknown || !window.confirm(
-      '请确认已在 GitHub 检查 Config、Labels 和可能的维护 PR，确定可以安全重新操作。解除锁定后将重新读取权限与快照，继续吗？'
-    )) return
-    if (!writeGate.unlock()) return
-    setSnapshot(null)
-    setConfirmRemovals(false)
-    setError('')
-    setRevision(value => value + 1)
+  async function previewImport(){
+    if(blocked||cap?.canInitialize!==true||importLoading||snapshot?.state!=='config_missing')return
+    const abort=new AbortController();importAbort.current?.abort();importAbort.current=abort;setImportLoading(true);setError('')
+    try{
+      const next=await api.get(owner,repo,abort.signal,'import')
+      if(abort.signal.aborted)return
+      if(!next.importPreview||next.headSha!==snapshot.headSha||next.fileSha!==snapshot.fileSha||next.branch!==snapshot.branch||next.capability?.user?.id!==writes.actor)throw Error('迁移预览或身份已变化，请重新读取')
+      setImported(next)
+    }catch(e){if(!abort.signal.aborted)setError(message(e))}
+    finally{if(!abort.signal.aborted)setImportLoading(false)}
   }
-
-  function changeContent(value: string) {
-    if (!edited.current) {
-      draftBase.current = { head: snapshot?.headSha ?? null, file: snapshot?.fileSha ?? null }
+  async function execute(kind:VentureWriteKind,resume=false){
+    if(blocked||!snapshot||!context)return
+    if(kind==='venture-config'&&!canSave||kind==='venture-channel-sync'&&!canSync)return
+    let operation:string|undefined,issueNumber:number|undefined
+    if(kind==='venture-init'){
+      if(!imported?.importPreview||cap?.canInitialize!==true||snapshot.state!=='config_missing'||locked(writes.records['venture-config'])||locked(writes.records['venture-channel-sync']))return
+      if(resume){
+        if(init?.state!=='pending'||!init.operation)return
+        operation=init.operation;issueNumber=init.issueNumber??(issue.trim()?Number(issue):undefined)
+        if(issueNumber!==undefined&&(!Number.isSafeInteger(issueNumber)||issueNumber<1)){setError('请输入有效 Issue 编号');return}
+      }else{if(anyLock)return;operation=crypto.randomUUID()}
     }
-    edited.current = true
-    setContent(value)
-  }
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!snapshot?.headSha || !canSave || busy || loading || draftStale || writeOutcomeUnknown) return
-    if (validation.state !== 'ready') {
-      setError('当前 v1 仅支持已校验的 namespaces 列表；未知字段不会被覆盖。')
-      return
-    }
-    const controller = writeGate.begin()
-    if (!controller) return
-    setError('')
-    setResult(null)
-    try {
-      const saved = await api.save(owner, repo, content, snapshot.headSha,
-        snapshot.fileSha ?? null, controller.signal)
-      if (!writeGate.isCurrent(controller)) return
-      setResult(saved)
-      if (saved.state === 'partial_failure') writeGate.markUnknown(controller)
-      if (saved.state === 'awaiting_pr_merge' && saved.prUrl) {
-        pendingPr.current = { url: saved.prUrl, content }
-        edited.current = false
-        draftBase.current = null
-        setDraftStale(false)
-        setSnapshot(current => current ? {
-          ...current, state: 'awaiting_pr_merge', prUrl: saved.prUrl,
-        } : current)
-      } else if (saved.state === 'sync_pending' || saved.state === 'ready') {
-        pendingPr.current = null
-        edited.current = false
-        draftBase.current = null
-        setRevision(value => value + 1)
+    if(!window.confirm(kind==='venture-init'?'确认执行 Venture 初始化或恢复？系统将核验运营 Issue，锁定后提交配置。':kind==='venture-config'?'确认提交 Venture 配置？':'确认执行 Channel Label 同步？'))return
+    const initial:WriteCheck={state:'pending',...(operation?{operation}:{}),...(issueNumber?{issueNumber}:{}),...(resume&&init?.source?{source:init.source}:{})}
+    const job=writes.begin(kind,initial,resume);if(!job)return
+    setError('');setResult(null)
+    try{
+      const next=kind==='venture-init'?await api.initialize(owner,repo,operation!,imported!.importPreview!.importId,issueNumber,job.controller.signal,context):
+        kind==='venture-config'?await api.save(owner,repo,draft,context.expectedHeadSha,context.expectedFileSha,job.controller.signal,context):
+        await api.sync(owner,repo,snapshot.snapshotId!,confirmed,job.controller.signal,context)
+      if(!writes.isCurrent(job))return
+      const record:WriteCheck={state:next.state==='partial_failure'?'pending':next.state==='awaiting_pr_merge'?'pending_pr':'confirmed',
+        source:next.prUrl??next.branchUrl??(next.commitSha?github+'/commit/'+next.commitSha:next.issueUrl??initial.source),
+        ...(operation?{operation}:{}),...((next.issueNumber??issueNumber)?{issueNumber:next.issueNumber??issueNumber}:{})}
+      writes.persist(job,record);setResult(next)
+      if(next.state!=='partial_failure'){dirty.current=false;setRevision(n=>n+1)}
+    }catch(e){
+      if(writes.isCurrent(job)){
+        if(definitiveVentureRejection(e)&&!resume)writes.clear(kind,job)
+        setError(message(e));setSnapshot(s=>s?{...s,capability:undefined}:s)
       }
-    } catch (e) {
-      if (writeGate.isCurrent(controller)) {
-        setError(e instanceof Error ? e.message : 'Config 提交失败')
-        if (uncertainWriteResult(e)) writeGate.markUnknown(controller)
-        if(writePermissionDenied(e)){setPermissionRejected(true);report(e)}
-        if (configState(e) === 'stale_preview') {
-          setRevision(value => value + 1)
-        }
-      }
-    } finally {
-      writeGate.finish(controller)
-    }
+    }finally{writes.finish(job)}
   }
-
-  async function sync() {
-    if (!snapshot?.snapshotId || !canSync || busy || loading || draftStale || writeOutcomeUnknown) return
-    const controller = writeGate.begin()
-    if (!controller) return
-    setError('')
-    setResult(null)
-    try {
-      const synced = await api.sync(owner, repo, snapshot.snapshotId,
-        confirmRemovals, controller.signal)
-      if (!writeGate.isCurrent(controller)) return
-      setResult(synced)
-      if (synced.state === 'partial_failure') writeGate.markUnknown(controller)
-      setRevision(value => value + 1)
-    } catch (e) {
-      if (writeGate.isCurrent(controller)) {
-        setError(e instanceof Error ? e.message : 'Label 同步失败')
-        if (uncertainWriteResult(e)) writeGate.markUnknown(controller)
-        if(writePermissionDenied(e)){setPermissionRejected(true);report(e)}
-        if (configState(e) === 'stale_preview') {
-          setRevision(value => value + 1)
-        }
-      }
-    } finally {
-      writeGate.finish(controller)
-    }
-  }
-
-  return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>{if(!busy){setError('');setRevision(n=>n+1)}}}/>: (readOnly||(values.config==='unknown'&&snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>{if(!busy&&!loading){discardOnRefresh.current=false;setError('');setRevision(n=>n+1)}}} retryDisabled={busy||loading}/>}
-    {permissionRejected&&!accessReason&&<p role="status">写入权限已失效，草稿保留。 <button type="button" disabled={busy||loading} onClick={()=>{discardOnRefresh.current=false;setRevision(n=>n+1)}}>重新核验写入权限</button></p>}
-    <ConfigView
-    owner={owner}
-    repo={repo}
-    base={base}
-    login={login}
-    helpHref={helpHref}
-    snapshot={snapshot}
-    content={content}
-    loading={loading}
-    busy={busy}
-    error={error}
-    result={result}
-    confirmRemovals={confirmRemovals}
-    validationState={validation.state}
-    editorEnabled={editorEnabled}
-    interactionBlocked={!readInstalled||permissionRejected}
-    canSave={canSave}
-    canSync={canSync}
-    dirty={Boolean(dirty)}
-    draftStale={draftStale}
-    retainedDraft={!snapshot && Boolean(content)}
-    writeOutcomeUnknown={writeOutcomeUnknown}
-    onRefresh={refresh}
-    onUnlockUnknownWrite={unlockUnknownWrite}
-    onContentChange={changeContent}
-    onConfirmRemovalsChange={setConfirmRemovals}
-    onSave={save}
-    onSync={() => void sync()}
-  /></>
+  return <main className={styles.page}>
+    <nav className={styles.breadcrumb}><Link to={base}>项目</Link><Link to={base+'/config'}>Config</Link><span>Venture</span></nav>
+    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>Venture 配置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置说明</a>}</header>
+    <section className={styles.panel}><div className={styles.panelHead}><h2>配置状态</h2><button disabled={loading||writes.pending} onClick={()=>reload(true)}>重新读取</button></div>
+    {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
+    {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
+    {writes.actor===null&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
+    {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}</p>}
+    {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
+    {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'等待核查':record.state==='pending_pr'?'等待 PR 合并或核查':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
+    {record.operation&&<p>初始化操作标识：<code>{record.operation}</code>{record.issueNumber&&' · Issue #'+record.issueNumber}</p>}
+    {locked(record)&&!(kind==='venture-init'&&record.state==='pending'&&snapshot?.state==='config_missing')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定</button>}</div>})}
+    {result&&<p role="status">{result.state}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看 PR</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看运营 Issue</a>}</p>}
+    </section>
+    {snapshot?.state==='config_missing'&&<section className={styles.panel}><h2>初始化 Venture</h2><p>初始化将显式读取 main 的旧团队与 Channel 配置；不会迁移 status 或覆盖 LabourChain 配置。运营 Issue 必须锁定后才能提交配置。</p>
+      <button disabled={blocked||importLoading||cap?.canInitialize!==true} onClick={()=>void previewImport()}>读取迁移预览</button>
+      {imported?.importPreview&&<><p>来源：{imported.importPreview.source}</p><pre>{JSON.stringify(imported.importPreview.data,null,2)}</pre>
+      {init?.state==='pending'?<><label>已核查的运营 Issue 编号（未知时留空以核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>setIssue(e.target.value)} placeholder={init.issueNumber?.toString()}/></label><button disabled={blocked} onClick={()=>void execute('venture-init',true)}>恢复原初始化</button></>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认初始化 Venture</button>}</>}
+    </section>}
+    {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>venture.config.yaml</h2>
+      <label htmlFor="repo-config-source">YAML 配置</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
+      {validation.state==='invalid_config'&&<p role="alert">{validation.error}</p>}
+      <button disabled={!canSave} onClick={()=>void execute('venture-config')}>提交 Config 变更</button>
+    </section>}
+    {snapshot&&snapshot.state!=='config_missing'&&<section className={styles.panel}><h2>Channel Label 同步</h2>
+      {!plan?<p>没有可执行的 Channel 同步计划。</p>:<><p>创建 {plan.impact.definitions} 个标签；移除 {plan.impact.removals} 个 Issue 关联。保留标签定义及其他命名空间。</p><ul>{plan.createLabels.map(x=><li key={x.name}>创建 {x.name}</li>)}{plan.removeIssueLabels.map(x=><li key={x.number}>#{x.number}：移除 {x.labels.join('、')}</li>)}</ul>
+      {plan.requiresConfirmation&&<label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述关联</label>}
+      <button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}>确认并执行 Label 同步</button></>}
+    </section>}
+  </main>
 }
