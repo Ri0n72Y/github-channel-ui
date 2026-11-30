@@ -347,7 +347,7 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
   if(result.branchUrl!==undefined&&(!sameRepo(result.branchUrl,owner,repo,/^\/tree\/[a-z\d._/-]+$/i)||result.branchUrl.split('/').some(x=>x==='..'||x==='.')))throw Error('维护分支来源无效')
   if(result.commitSha!==undefined&&!SHA.test(result.commitSha))throw Error('提交 SHA 无效')
   if(result.fileSha!==undefined&&!SHA.test(result.fileSha))throw Error('文件 SHA 无效')
-  if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some(l=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
+  if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some((l:string)=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
   if(operation!==undefined){
     if(data.operation!==operation)throw Error('初始化操作标识不匹配')
     result.operation=operation
