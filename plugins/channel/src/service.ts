@@ -1,3 +1,4 @@
+import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 export type ChannelIssue = {
   number: number
   title: string
@@ -10,7 +11,7 @@ export type ChannelChoice = {
   name: string
   issue: ChannelIssue | null
 }
-export type ChannelSnapshot = {
+export type ChannelSnapshot = ReadEvidence & {
   state: 'ready' | 'config_missing' | 'invalid_config' | 'no_channels' |
     'sync_branch_missing' | 'snapshot_incomplete'
   branch: 'main'
@@ -55,8 +56,8 @@ function parseChannels(value:unknown):ChannelSnapshot{
 export function createChannelApi(request:RequestFn=browserRequest):Readonly<ChannelApi>{
   async function getChannels(owner:string,repo:string,signal:AbortSignal){
     const params=new URLSearchParams({owner,repo})
-    const {body}=await readResponse(request,'/api/repo-channels?'+params,signal)
-    return parseChannels(body)
+    const {body,response}=await readResponse(request,'/api/repo-channels?'+params,signal)
+    return withRepositoryAccess(parseChannels(body),repositoryAccess(response))
   }
   return Object.freeze({getChannels})
 }

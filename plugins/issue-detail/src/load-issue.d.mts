@@ -1,4 +1,4 @@
-import type { GithubComment, GithubIssue, IssueDetailApi } from './service'
+import type { GithubIssue, IssueDetailApi } from './service'
 
 /** Typed public interface for the testable, Node-compatible universal Issue reader. */
 export declare function loadIssueContent(
@@ -9,5 +9,5 @@ export declare function loadIssueContent(
   signal: AbortSignal,
 ): Promise<null | {
   issue: GithubIssue
-  first: { items: GithubComment[]; hasMore: boolean }
+  first: Awaited<ReturnType<IssueDetailApi['getComments']>>
 }>

@@ -1,3 +1,4 @@
+import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 export type ConfigLabelPlan = {
   createLabels: ReadonlyArray<{ name: string }>
   removeIssueLabels: ReadonlyArray<{ number: number; labels: readonly string[] }>
@@ -18,7 +19,7 @@ export type ConfigCapability = {
   missingAppPermissions?: readonly string[]
   error?: string
 }
-export type ConfigSnapshot = {
+export type ConfigSnapshot = ReadEvidence & {
   state: string
   branch?: string
   headSha?: string
@@ -288,8 +289,8 @@ function params(owner:string,repo:string){return new URLSearchParams({owner,repo
 /** @summary Return one stable request-function-only Config API with explicit user writes. */
 export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
   async function get(owner:string,repo:string,signal:AbortSignal){
-    const {body}=await readResponse(request,'/api/repo-config?'+params(owner,repo),signal)
-    return parseSnapshot(body)
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo),signal)
+    return withRepositoryAccess(parseSnapshot(body),repositoryAccess(response))
   }
   async function save(owner:string,repo:string,content:string,head:string,file:string|null,
     signal:AbortSignal){

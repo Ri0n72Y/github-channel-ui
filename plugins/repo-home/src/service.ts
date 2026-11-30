@@ -1,10 +1,11 @@
+import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import type { Member } from './domain.mjs'
 import { browserRequest, readResponse, record, requestFailure, requestStatus,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
 export type Team = { readonly state: 'ready' | 'empty' | 'missing' | 'invalid' | 'error';
   readonly members: readonly Member[]; readonly error?: string; readonly sha?: string | null }
-export type RepoHomeData = {
+export type RepoHomeData = ReadEvidence & {
   readonly repository: { readonly full_name: string; readonly name: string;
     readonly description: string | null; readonly html_url: string; readonly default_branch: string }
   readonly branch: string
@@ -16,7 +17,7 @@ export type RepoFeedIssue = { readonly id: number; readonly number: number; read
   readonly title: string; readonly body: string | null; readonly html_url: string;
   readonly updated_at: string; readonly user?: { readonly login: string } | null;
   readonly pull_request?: unknown }
-export type RepoFeedPage = { readonly page: number; readonly items: readonly RepoFeedIssue[];
+export type RepoFeedPage = ReadEvidence & { readonly page: number; readonly items: readonly RepoFeedIssue[];
   readonly hasMore: boolean }
 export type MemberCapability = { readonly user: { readonly login: string; readonly id: number };
   readonly branch: string; readonly protected: boolean; readonly mode: 'pr' | 'commit' }
@@ -148,15 +149,15 @@ function params(owner:string,repo:string,extra:Record<string,string>={}){
 /** @summary Publish a fixed, immutable API; native fetch uses its original global receiver. */
 export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<RepoHomeApi>{
   async function getHome(owner:string,repo:string,branch:string,signal:AbortSignal){
-    const {body}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{branch}),signal)
-    return parseHome(body)
+    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{branch}),signal)
+    return withRepositoryAccess(parseHome(body),repositoryAccess(response))
   }
   async function getFeed(owner:string,repo:string,page:number,signal:AbortSignal,
     labels:readonly string[]=[]){
     const query:Record<string,string>={page:String(page)}
     if(labels.length)query.labels=labels.join(',')
-    const {body}=await readResponse(request,'/api/repo-feed?'+params(owner,repo,query),signal)
-    return parseFeed(body)
+    const {body,response}=await readResponse(request,'/api/repo-feed?'+params(owner,repo,query),signal)
+    return withRepositoryAccess(parseFeed(body),repositoryAccess(response))
   }
   async function getCapability(owner:string,repo:string,branch:string,signal:AbortSignal){
     const {body}=await readResponse(request,

@@ -1,13 +1,24 @@
 import {useCallback,useState} from 'react'
 import {repoAccessReason,type RepoAccessReason} from './access'
-/** Scope state to current read generation; duplicate failures produce one notice. */
+import {mergeRepositoryAccess,type RepositoryAccess} from './repository-access'
+/** Scope observations to the current generation; unconfirmed and unknown cannot be overwritten by installed. */
 export function useRepoAccess(scope:string){
   const [failure,setFailure]=useState<{scope:string;reason:RepoAccessReason}|null>(null)
+  const [evidence,setEvidence]=useState<{scope:string;values:Record<string,RepositoryAccess>}|null>(null)
+  const observe=useCallback((source:string,value:RepositoryAccess|undefined)=>{
+    setEvidence(old=>{
+      const values=old?.scope===scope?old.values:{}
+      const next=source in values?mergeRepositoryAccess(values[source],value):mergeRepositoryAccess(value)
+      return {scope,values:{...values,[source]:next}}
+    })
+  },[scope])
   const report=useCallback((error:unknown)=>{
     const reason=repoAccessReason(error)
     if(!reason)return false
     setFailure(old=>old?.scope===scope?old:{scope,reason})
     return true
   },[scope])
-  return {reason:failure?.scope===scope?failure.reason:null,report}
+  const values=evidence?.scope===scope?evidence.values:{}
+  const reason=failure?.scope===scope?failure.reason:null
+  return {reason,report,observe,values,readOnly:Object.values(values).includes('unconfirmed')}
 }

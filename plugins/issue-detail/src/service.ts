@@ -1,5 +1,6 @@
+import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import { readSessionStatus } from '../../github-access/src/access'
-export interface GithubIssue {
+export interface GithubIssue extends ReadEvidence {
   readonly number:number; readonly title:string; readonly body:string|null
   readonly state:string; readonly html_url:string
   readonly labels:readonly (string|{readonly name:string})[]
@@ -27,7 +28,7 @@ export interface IssueDetailApi {
   readonly getIssue:(owner:string,repo:string,number:number,signal:AbortSignal)=>Promise<GithubIssue>
   readonly getConfig:(owner:string,repo:string,signal:AbortSignal)=>Promise<string>
   readonly getComments:(owner:string,repo:string,number:number,page:number,signal:AbortSignal)=>
-    Promise<{readonly items:readonly GithubComment[];readonly hasMore:boolean}>
+    Promise<ReadEvidence & {readonly items:readonly GithubComment[];readonly hasMore:boolean}>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<GithubVerification>
   readonly postComment:(owner:string,repo:string,number:number,body:string,
@@ -115,8 +116,8 @@ function parseVerification(value:unknown):GithubVerification{
 /** @summary Expose stable Issue reads and a single user-confirmed OAuth comment POST. */
 export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<IssueDetailApi>{
   async function getIssue(owner:string,repo:string,number:number,signal:AbortSignal){
-    const {body}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number),signal)
-    return parseIssue(body)
+    const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number),signal)
+    return withRepositoryAccess(parseIssue(body),repositoryAccess(response))
   }
   async function getConfig(owner:string,repo:string,signal:AbortSignal){
     const {body}=await readResponse(request,'/api/issue-config'+query(owner,repo),signal)
@@ -132,8 +133,8 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     const {body,response}=await readResponse(request,
       '/api/issue-comments'+query(owner,repo,number,page),signal)
     if(!Array.isArray(body))throw issueRequestError('Invalid comments page',502)
-    return {items:body.map(parseComment),
-      hasMore:/<[^>]+>;\s*rel="next"/.test(response.headers.get('link')||'')}
+    return withRepositoryAccess({items:body.map(parseComment),
+      hasMore:/<[^>]+>;\s*rel="next"/.test(response.headers.get('link')||'')},repositoryAccess(response))
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
   async function verify(owner:string,repo:string,signal:AbortSignal){
