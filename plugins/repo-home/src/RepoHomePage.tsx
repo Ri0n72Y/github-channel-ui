@@ -53,7 +53,11 @@ function ReadmeDetails({content}:{content:string}) {
 }
 
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
-export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
+export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
+  const {owner='',repo=''}=useParams<'owner'|'repo'>()
+  return <RepoHomeContent key={owner+'/'+repo+'/'+readDisplayBranch(owner,repo)} {...props}/>
+}
+function RepoHomeContent({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner, repo)

@@ -18,7 +18,7 @@ export function useRepoAccess(scope:string){
     setFailure(old=>old?.scope===scope?old:{scope,reason})
     return true
   },[scope])
-  const values=evidence?.scope===scope?evidence.values:{}
+  const values:Partial<Record<string,RepositoryAccess>>=evidence?.scope===scope?evidence.values:{}
   const reason=failure?.scope===scope?failure.reason:null
   return {reason,report,observe,values,readOnly:Object.values(values).includes('unconfirmed')}
 }

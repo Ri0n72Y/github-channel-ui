@@ -116,7 +116,7 @@ test('repository switching and revocation affect the actual browser store withou
     if(address==='/api/issues?owner=sample&repo=repo')return delayed
     if(address==='/api/issues?owner=sample&repo=other'){
       if(revoked)return Response.json({state:'repo_access_required',error:'Access revoked'},{status:403})
-      return Response.json({issues:[{number:2,title:'Current issue',comments:1,html_url:'https://github.com/sample/other/issues/2'}]})
+      return Response.json({issues:[{number:2,title:'Current issue',comments:1,html_url:'https://github.com/sample/other/issues/2'}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
     }
     throw Error('Unexpected browser request')
   })
@@ -150,4 +150,22 @@ test('repository switching and revocation affect the actual browser store withou
       ['/api/issues?owner=sample&repo=other','GET','same-origin'],
     ])
   }finally{unsubscribe();store.dispose()}
+})
+
+test('unconfirmed and missing read headers remain readable without claiming installation',async()=>{
+ let header='unconfirmed'
+ const api=createRepoIssuesApi(async()=>Response.json({issues:[]},
+   {headers:header?{'X-LabourChain-Repository-Access':header}:{}}))
+ const store=createRepoIssuesStore(api)
+ try{
+  await store.connect('https://github.com/sample/repo')
+  assert.equal(store.getSnapshot().availability,'read_only')
+  assert.equal(store.getSnapshot().selected,'sample/repo')
+  header=''
+  await store.refresh()
+  assert.equal(store.getSnapshot().availability,'read_unknown')
+  header='installed'
+  await store.refresh()
+  assert.equal(store.getSnapshot().availability,'connected')
+ }finally{store.dispose()}
 })

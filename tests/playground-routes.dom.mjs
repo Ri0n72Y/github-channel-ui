@@ -194,7 +194,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     const repo=url.searchParams.get('repo')
     if(repo==='alpha'){oldSignal=init.signal;return old}
     assert.equal(repo,'beta')
-    return Response.json(snapshot(22,'Beta discussion'))
+    return Response.json(snapshot(22,'Beta discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
   const runtime=await pluginRuntime(createChannelPlugin(api))
   const Controls=navigationControls('/sample/beta/channels')
@@ -207,7 +207,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/Beta discussion/,'beta channel')
     assert.equal(oldSignal.aborted,true)
-    await act(async()=>resolveOld(Response.json(snapshot(11,'Late alpha discussion'))))
+    await act(async()=>resolveOld(Response.json(snapshot(11,'Late alpha discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})))
     assert.doesNotMatch(view.host.textContent,/Late alpha discussion/)
     assert.equal(view.host.querySelectorAll('a[href="/sample/beta/issues/22"]').length,1)
     assert.equal(view.host.querySelector('a[href$="/issues/11"]'),null)
@@ -227,7 +227,7 @@ test('Config registered route isolates draft and late write result between repos
     if(url.pathname==='/api/repo-config'&&(init.method||'GET')==='GET'){
       const owner=url.searchParams.get('owner'),repo=url.searchParams.get('repo')
       reads.push([owner,repo])
-      return Response.json(repo==='beta'?configSnapshot(betaText):configSnapshot())
+      return Response.json(repo==='beta'?configSnapshot(betaText):configSnapshot(),{headers:{'X-LabourChain-Repository-Access':'installed'}})
     }
     if(url.pathname==='/api/repo-config'&&init.method==='POST'){
       writes.push({body:JSON.parse(init.body),signal:init.signal,write:init.headers['X-LabourChain-Write']})
@@ -417,7 +417,7 @@ test('real Public runtime deep link NotFound -> root -> resource -> back, same m
   assert.notEqual(init?.method,'POST')
   if(path==='/api/github-session')return Response.json({authenticated:false})
   if(path==='/api/issues?owner=sample&repo=repo')return Response.json({issues:[
-    {number:1,title:'Real runtime controlled read',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]})
+    {number:1,title:'Real runtime controlled read',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   throw Error('Unexpected request '+path)
  }
  let runtime,view
@@ -466,7 +466,7 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     requests.push(url.href)
     if(requests.length===1)return Response.json({error:'controlled upstream failure'},{status:503})
     return Response.json({state:'ready',branch:'main',channels:[{name:'discussion',label:'channel:discussion',
-      issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]})
+      issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
   const runtime=await pluginRuntime(createChannelPlugin(api))
   let view
