@@ -154,12 +154,15 @@ function parseCapability(value: unknown): MemberCapability {
   return {user:{id:user.id as number,login:requiredString(user.login,'login')},
     branch:requiredString(data.branch,'branch'), protected:data.protected, mode:data.mode}
 }
-function parseRegistration(value: unknown): MemberSubmitResult {
+function parseRegistration(value: unknown,status:number,owner:string,repo:string): MemberSubmitResult {
   const data=responseObject(value)
-  if (data.status !== 'committed' && data.status !== 'pending_pr') {
+  if ((data.status!=='committed'||status!==201)&&(data.status!=='pending_pr'||status!==202)||data.outcomeUnknown===true||data.error!==undefined||data.state!==undefined||typeof data.sha!=='string'||! /^[a-f\d]{40}$/i.test(data.sha)||typeof data.requestedBy!=='string'||! /^[a-z\d-]{1,39}$/i.test(data.requestedBy)||typeof data.url!=='string'||/[\s\\%]/u.test(data.url)) {
     throw repoHomeError('成员提交响应无效', 502)
   }
-  return {status:data.status,url:requiredString(data.url,'url'),sha:requiredString(data.sha,'sha'),
+  const base='https://github.com/'+owner+'/'+repo
+  const suffix=data.url.slice(base.length)
+  if(data.url.slice(0,base.length).toLowerCase()!==base.toLowerCase()||(data.status==='committed'?suffix.toLowerCase()!=='/commit/'+data.sha.toLowerCase():! /^\/pull\/[1-9]\d*$/.test(suffix)))throw repoHomeError('成员提交来源无效',502)
+  return {status:data.status as MemberSubmitResult['status'],url:requiredString(data.url,'url'),sha:requiredString(data.sha,'sha'),
     requestedBy:requiredString(data.requestedBy,'requestedBy')}
 }
 function params(owner:string,repo:string,extra:Record<string,string>={}){
@@ -196,11 +199,11 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
       const data=record(body)
       const definite=data?.outcomeUnknown===false&&typeof data.error==='string'&&data.error.trim().length>0&&
         ['rejected','repo_access_required'].includes(String(data.state))&&
-        [400,401,403,404,405,409,410,413,415,422].includes(response.status)
+        [400,401,403,404,405,409,410,413,415,422].includes(response.status)&&Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key))
       throw requestFailure(typeof data?.error==='string'?data.error:'成员写入结果未知',response.status,
         {state:definite?String(data?.state):'unknown',outcomeUnknown:!definite})
     }
-    try { return parseRegistration(body) }
+    try { return parseRegistration(body,response.status,owner,repo) }
     catch (error) {
       throw requestFailure(error instanceof Error ? error.message : '成员写入响应无效',
         502, { outcomeUnknown: true })

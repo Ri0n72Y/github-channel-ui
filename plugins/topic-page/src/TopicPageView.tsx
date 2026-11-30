@@ -46,7 +46,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         loginUrl={login} onChange={props.onDraftChange ?? (() => {})}
         onSave={props.onConfigSave ?? (() => {})}
         onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>
-  if(props.configOnly)return <div className={styles.page}><h1>活动设置</h1>{props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}{editor}<button onClick={props.onRetry}>重新读取</button></div>
+  if(props.configOnly)return <div className={styles.page}><a href={'/'+props.owner+'/'+props.repo+'/config'}>返回项目设置</a><h1>活动设置</h1>{props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}{editor}<button onClick={props.onRetry}>重新读取</button></div>
   return <div className={styles.page}>
     {props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">

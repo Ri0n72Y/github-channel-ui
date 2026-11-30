@@ -62,7 +62,7 @@ test('repository reads keep the display branch and filters separate from the exa
   const feed={state:'ready',branch:'develop',headSha:head,fileSha:file,page:1,hasMore:false,issue:{number:8,locked:true,state:'open'},url:githubIssue.html_url,items:[{id:21,body:'Confirmed',createdAt:comment.created_at,updatedAt:comment.created_at,author:'ren',url:comment.html_url}]}
   const capability={user:{id:19,login:'mira'},branch:'develop',protected:true,mode:'pr'}
   const committed={status:'pending_pr',url:'https://github.com/collective/ledger/pull/17',sha:head,requestedBy:'mira'}
-  const network=exchange([json(snapshot),json(feed),json(capability),json(committed)])
+  const network=exchange([json(snapshot),json(feed),json(capability),json(committed,202)])
   const {getHome,getFeed,getCapability,register}=repo(network.request)
   const signal=new AbortController().signal
   assert.deepEqual(await getHome(target.owner,target.repo,'feature/docs',signal),snapshot)
@@ -237,4 +237,22 @@ test('member write unlocks only for an explicit definite rejection',async()=>{
    {status:403,outcomeUnknown:unknown})
   network.check([{path:'/api/repo-member-register',method:'POST',write:'1',body:{...target,branch:'main',member:{name:'Ren'},actorId:19}}],signal)
  }
+})
+
+test('Venture rejects contradictory error states instead of unlocking an unknown write',async()=>{
+ const signal=new AbortController().signal
+ for(const [status,body,unknown] of [[403,{state:'published',error:'contradiction',outcomeUnknown:false},true],[502,{state:'partial_failure',error:'unknown',outcomeUnknown:false},true],[403,{},true],[409,{state:'stale_preview',error:'stale',outcomeUnknown:false},false],[503,{state:'preflight_failed',error:'unavailable',outcomeUnknown:false},false]]){
+  const network=exchange([json(body,status)])
+  await assert.rejects(config(network.request).save(target.owner,target.repo,yaml,head,file,signal,context),{status,outcomeUnknown:unknown})
+ }
+})
+test('member successful receipt requires actual status, same repository and exact commit SHA',async()=>{
+ const signal=new AbortController().signal,base='https://github.com/'+target.owner+'/'+target.repo
+ const receipt={status:'committed',url:base+'/commit/'+head,sha:head,requestedBy:'mira'}
+ for(const [status,body] of [[200,receipt],[202,receipt],[201,{...receipt,sha:file}],[201,{...receipt,outcomeUnknown:true}],[201,{...receipt,url:'https://github.com/other/repo/commit/'+head}],[201,{...receipt,requestedBy:''}]]){
+  const network=exchange([json(body,status)])
+  await assert.rejects(repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19),{status:502,outcomeUnknown:true})
+ }
+ const network=exchange([json(receipt,201)])
+ assert.deepEqual(await repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19),receipt)
 })

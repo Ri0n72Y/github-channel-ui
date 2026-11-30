@@ -190,7 +190,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 新建 Issue</nav>
     <h1>{channel?'发起频道讨论':'新建 Issue'}</h1>
     <p>发布到 <strong>{owner}/{repo}</strong>，动态公开可见。</p>
-    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验 main 配置、标签及当前账号的标签权限。</p>}
+    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验实际默认分支 配置、标签及当前账号的标签权限。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
     {storageWarning && <p role="status">{storageWarning}</p>}
     {status === 'checking' && <p role="status">正在检查发布权限…</p>}

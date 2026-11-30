@@ -31,9 +31,10 @@ export function trustedMemberResultUrl(
     if (parts.length !== 5 || parts[0] !== '' ||
         parts[1].toLowerCase() !== owner.toLowerCase() ||
         parts[2].toLowerCase() !== repo.toLowerCase()) return null
+    if(!/^[a-f\d]{40}$/i.test(result.sha))return null
     if (result.status === 'pending_pr') {
       if (parts[3] !== 'pull' || !/^[1-9]\d*$/.test(parts[4])) return null
-    } else if (parts[3] !== 'commit' || !/^[a-f\d]{40}$/i.test(parts[4])) return null
+    } else if (parts[3] !== 'commit' || parts[4].toLowerCase()!==result.sha.toLowerCase()) return null
     return url.toString()
   } catch { return null }
 }
@@ -128,7 +129,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
       const saved=await api.register(owner,repo,branch,member,job.controller.signal,capability.user.id)
       if(!writes.isCurrent(job))return
       const url=trustedMemberResultUrl(saved,owner,repo)
-      if(!url)throw Error('成员提交结果来源未知，请核查 GitHub')
+      if(!url||saved.requestedBy.toLowerCase()!==capability.user.login.toLowerCase())throw Error('成员提交结果来源或操作者未知，请核查 GitHub')
       writes.persist(job,{state:saved.status==='pending_pr'?'pending_pr':'confirmed',source:url})
       setResult(saved)
     }catch(e){
@@ -136,7 +137,8 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
         if(definitiveVentureRejection(e))writes.clear('venture-member',job)
         setError(e instanceof Error?e.message:'提交结果未知，请核查 GitHub')
         setCapability(null)
-        if(writePermissionDenied(e)){setAuthStatus(requestStatus(e));report(e)}
+        setAuthStatus(requestStatus(e))
+        if(writePermissionDenied(e))report(e)
       }
     }finally{writes.finish(job)}
   }
@@ -184,7 +186,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     {writes.error&&<p role="alert">{writes.error}</p>}
     {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次成员提交来源</a></p>}
     {writeOutcomeUnknown && <div role="alert">
-      <p>提交结果未知，GitHub 可能已经接收请求。请先核查成员文件和维护 PR，禁止直接重复提交。</p>
+      <p>{record?.state==='pending_pr'?'维护 PR 已确认，等待合并后生效。请核查原 PR，禁止重复提交。':'提交结果未知，GitHub 可能已经接收请求。请先核查成员文件和维护 PR，禁止直接重复提交。'}</p>
       <button type="button" onClick={unlockUnknownWrite} disabled={pending}>
         我已核查 GitHub，解除提交锁定并重验权限
       </button>

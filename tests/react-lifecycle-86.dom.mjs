@@ -423,7 +423,7 @@ async function memberJourney(write){
   }
  }}
 }
-const memberSuccess=sha=>Response.json({status:'committed',url:'https://github.com/sample/repo/commit/'+sha,sha,requestedBy:'operator'})
+const memberSuccess=sha=>Response.json({status:'committed',url:'https://github.com/sample/repo/commit/'+sha,sha,requestedBy:'operator'},{status:201})
 
 
 
