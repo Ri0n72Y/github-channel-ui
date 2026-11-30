@@ -8,7 +8,7 @@ Node 22 is the current CI runtime. Install with `npm install --no-audit --no-fun
 
 The real root `/` accepts exact GitHub repository, Issue, Issue-list, new-Issue and supported main-branch configuration-file URLs. Resource routes use real APIs. The formal Topic route is `/topic/:owner/:repo`; it reads a public source repository's activity configuration and project declarations. See [source boundaries and Topic contract](docs/public-source-boundaries.md).
 
-`/playground` lists six explicit Fixture entries; `/playground/:slug` and linked fixture routes use controlled mock services. Fixture routes do not demonstrate production OAuth, real writes or serverless deployment.
+`/playground` lists seven explicit Fixture entries; `/playground/:slug` and linked fixture routes use controlled mock services. Fixture routes do not demonstrate production OAuth, real writes or serverless deployment.
 
 The reusable renderer has no global product Header or Navigator; theme and session controls can be placed through its public exports.
 

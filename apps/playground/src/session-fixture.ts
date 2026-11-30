@@ -13,7 +13,7 @@ export function createSessionFixture(query:URLSearchParams):Readonly<{
       if(mode==='network')return Response.json({error:'受控 Session 网络失败'},{status:503})
       if(!signedIn)return Response.json({authenticated:false})
       return Response.json({authenticated:true,user:{
-        login:'fixture-user',
+        id:42,login:'fixture-user',
         avatarUrl:mode==='avatar-fail'?
           'https://avatars.githubusercontent.com/not-found-fixture.png':
           'https://avatars.githubusercontent.com/u/42?v=4',

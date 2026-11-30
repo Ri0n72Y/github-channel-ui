@@ -43,9 +43,9 @@ export const memberWriteBranch = 'main' as const
 export function displayBranchKey(owner: string, repo: string) {
   return 'labourchain:display-branch:' + owner.toLowerCase() + '/' + repo.toLowerCase()
 }
-export function readDisplayBranch(owner: string, repo: string) {
-  try { return localStorage.getItem(displayBranchKey(owner, repo)) || 'main' }
-  catch { return 'main' }
+export function readDisplayBranch(owner: string, repo: string, fallback='main') {
+  try { return localStorage.getItem(displayBranchKey(owner, repo)) || fallback }
+  catch { return fallback }
 }
 function requiredString(value: unknown, name: string): string {
   if (typeof value !== 'string') throw repoHomeError('仓库响应字段无效：' + name, 502)

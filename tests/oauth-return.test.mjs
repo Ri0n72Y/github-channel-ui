@@ -5,6 +5,9 @@ import { FLOW_COOKIE, newFlow, readFlow, validLoginReturnPath } from '../api/_oa
 
 test('OAuth return targets are explicitly allowlisted', () => {
   assert.equal(validLoginReturnPath('/installation-probe.html'), '/installation-probe.html')
+  assert.equal(validLoginReturnPath('/repository-create'),'/repository-create')
+  assert.equal(validLoginReturnPath('/repository-create/repo'),'/repository-create/repo')
+  for(const path of ['/repository-create/','/repository-create?next=evil','/repository-create#x','/repository%2dcreate','/REPOSITORY-CREATE'])assert.equal(validLoginReturnPath(path),'/')
   for (const path of ['/sample/repo','/sample/repo/members','/sample/repo/members/register',
     '/sample/repo/config','/sample/repo/channels','/sample/repo/issues/28']) {
     assert.equal(validLoginReturnPath(path), path)
@@ -28,6 +31,7 @@ test('OAuth flow seals a validated return target and rejects mismatched state', 
   for (const [input, expected] of [
     [undefined, '/'],
     ['/installation-probe.html', '/installation-probe.html'],
+    ['/repository-create','/repository-create'],
     ['/sample/repo/issues/28', '/sample/repo/issues/28'],
     ['/sample/repo/issues/new?channel=ideas','/sample/repo/issues/new?channel=ideas'],
     ['/OwNeR/RePo/ISSUES/28', '/OwNeR/RePo/issues/28'],

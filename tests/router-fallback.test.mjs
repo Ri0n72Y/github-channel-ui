@@ -10,7 +10,7 @@ const matches = new RegExp(`^${rewrite.source}$`)
 test('SPA routes fall back to the index without changing the URL', () => {
   assert.equal(rewrite.destination, '/index.html')
   for (const path of ['/alice/project', '/alice/project/kanban',
-    '/alice/project/issues/12', '/__route-test/alice/project', '/unknown/route/path',
+    '/alice/project/issues/12', '/repository-create', '/__route-test/alice/project', '/unknown/route/path',
     '/playground', '/playground/', ...PLAYGROUND_PLUGINS.map(p => '/playground/' + p.slug),
     '/playground/repo-home/sample/repo', '/playground/unknown']) {
     assert.equal(matches.test(path), true, path)
@@ -25,9 +25,9 @@ test('reserved API, callback and asset paths are not rewritten', () => {
   }
 })
 
-test('six stable public Playground entry paths and their plugin-owned internal routes', () => {
-  assert.equal(PLAYGROUND_PLUGINS.length, 6)
-  assert.equal(new Set(PLAYGROUND_PLUGINS.map(item => item.slug)).size, 6)
+test('public Playground entry paths and their plugin-owned internal routes', () => {
+  assert.equal(PLAYGROUND_PLUGINS.length, 7)
+  assert.equal(new Set(PLAYGROUND_PLUGINS.map(item => item.slug)).size, 7)
   assert.equal(resolvePlaygroundPath('/').kind, 'home')
   assert.equal(resolvePlaygroundPath('/playground').kind, 'catalog')
   assert.equal(resolvePlaygroundPath('/playground/').kind, 'catalog')

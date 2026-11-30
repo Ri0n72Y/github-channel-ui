@@ -6,6 +6,7 @@ export const PLAYGROUND_PLUGINS = Object.freeze([
   Object.freeze({ slug: 'issue-detail', name: 'Issue 详情', summary: 'Issue 正文、评论与劳动记录', initialPath: '/sample/repo/issues/1' }),
   Object.freeze({ slug: 'channel', name: '频道', summary: '受控频道列表与关联 Issue', initialPath: '/sample/repo/channels' }),
   Object.freeze({ slug: 'topic-page', name: 'Topic 页面', summary: 'Topic 简介、项目列表与分页', initialPath: '/topic/sample/repo' }),
+  Object.freeze({ slug: 'repository-create', name: '创建公开仓库', summary: '个人公开仓库创建与结果核查', initialPath: '/repository-create' }),
 ])
 
 /** @summary Resolve public paths without adding another routing dependency. */

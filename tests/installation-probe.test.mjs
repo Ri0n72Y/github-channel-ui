@@ -175,7 +175,7 @@ test('repository lookup translates real installation evidence to the exact publi
   for(const suffix of ['', '?owner=wrong%2Fname&repo=hello']){
     assert.equal((await endpoint.fetch(new Request(origin+suffix))).status,400)
   }
-  assert.equal((await endpoint.fetch(new Request(origin+'?owner=octocat&repo=hello',{method:'POST'}))).status,405)
+  assert.equal((await endpoint.fetch(new Request(origin+'?owner=octocat&repo=hello',{method:'OPTIONS'}))).status,405)
   assert.deepEqual(m.calls,[])
   const response=await endpoint.fetch(new Request(origin+'?owner=octocat&repo=hello'))
   assert.equal(response.status,200)

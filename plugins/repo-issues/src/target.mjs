@@ -66,7 +66,7 @@ export function validLoginReturnPath(path) {
       return base+'?channel='+match[2]
     return '/'
   }
-  if (path === '/installation-probe.html') return path
+  if (path === '/installation-probe.html' || path === '/repository-create') return path
   if (typeof path !== 'string' || /[\s%\\?#]/u.test(path) || /^\/(?:api|assets|playground)(?:\/|$)/i.test(path)) return '/'
   const bare = path.replace(/\/$/, '')
   const parts = bare.split('/')

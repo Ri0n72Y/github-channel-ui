@@ -47,7 +47,7 @@ export function repoPath(owner, repo) {
 /** User-to-server writes: require an explicit same-origin JSON request and installation membership. */
 const MAX_WRITE_BYTES = 128 * 1024
 
-export async function writeContext(request, { dynamicInstallation = false } = {}) {
+export async function writeRequestBody(request) {
   if (request.method !== 'POST') return { error: json({ error: 'Method not allowed' }, 405) }
   let config
   try { config = oauthConfig() } catch { return { error: json({ error: 'GitHub 登录尚未配置' }, 503) } }
@@ -71,6 +71,13 @@ export async function writeContext(request, { dynamicInstallation = false } = {}
   } catch {
     return { error: json({ error: 'JSON 格式错误' }, 400) }
   }
+  return { body }
+}
+
+export async function writeContext(request, { dynamicInstallation = false } = {}) {
+  const parsed = await writeRequestBody(request)
+  if (parsed.error) return parsed
+  const { body } = parsed
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       !validRepo(body.owner, body.repo)) return { error: json({ error: '仓库参数无效' }, 400) }
 

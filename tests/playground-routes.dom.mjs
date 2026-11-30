@@ -64,17 +64,17 @@ async function expectMasonry(host, label) {
   assert.fail('Topic projects did not finish loading: ' + label)
 }
 
-test('public catalog renders six independent deep links and a working directory return', async () => {
+test('public catalog renders seven independent deep links and a working directory return', async () => {
   const view = await mounted(h(catalog.PlaygroundCatalog))
   try {
     const links = [...view.host.querySelectorAll('a[href^="/playground/"]')]
-    assert.equal(links.length, 6)
+    assert.equal(links.length, 7)
     assert.deepEqual(links.map(link => link.getAttribute('href')),
       PLAYGROUND_PLUGINS.map(plugin => '/playground/' + plugin.slug))
   } finally { await view.close() }
 
   const home = await mounted(h(MemoryRouter,null,h(catalog.PlaygroundLanding,{sessionRequest:async()=>Response.json({authenticated:false})})))
-  try { assert.ok(home.host.querySelector('a[href="/playground"]')) }
+  try { assert.ok(home.host.querySelector('a[href="/playground"]'));assert.equal(home.host.querySelector('a[href="/repository-create"]'),null) }
   finally { await home.close() }
 
   const shell = await mounted(h(catalog.PlaygroundPluginFrame, {
@@ -98,6 +98,7 @@ const expected = {
   'issue-detail': ['/:owner/:repo/issues/:number'],
   'channel': ['/:owner/:repo/channels'],
   'topic-page': ['/topic/:owner/:repo', '/topic/:slug'],
+  'repository-create':['/repository-create'],
 }
 const visible = {
   'repo-panel': /LabourChain/,
@@ -106,6 +107,7 @@ const visible = {
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
   'topic-page': /Topic 样例活动/,
+  'repository-create': /创建公开仓库/,
 }
 
 // Both globals are isolated while the real fixture runtime is mounted.
@@ -167,13 +169,15 @@ async function pluginRuntime(plugin) {
   const {ReactUIService}=await vite.ssrLoadModule('/plugins/react-ui/src/index.tsx')
   const ctx=new Context()
   const core=ctx.plugin(ReactUIService)
-  let fiber
+  const fibers=[]
+  async function dispose(){try{while(fibers.length)await fibers.pop().dispose()}finally{await core.dispose()}}
   try{
     await core
-    fiber=ctx.plugin(plugin)
-    await fiber
-    return {ui:ctx.reactUI,dispose:async()=>{try{await fiber.dispose()}finally{await core.dispose()}}}
-  }catch(error){try{await fiber?.dispose()}finally{await core.dispose()}throw error}
+    for(const entry of Array.isArray(plugin)?plugin:[plugin]){
+      const fiber=ctx.plugin(entry);fibers.push(fiber);await fiber
+    }
+    return {ui:ctx.reactUI,dispose}
+  }catch(error){await dispose();throw error}
 }
 function navigationControls(target){
   return function Controls(){const go=useNavigate();return h('button',{id:'target-nav',onClick:()=>go(target)},'切换仓库')}
@@ -505,3 +509,108 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     assert.ok(view.host.querySelector('a[href="/sample/repo/issues/4"]'))
   }finally{await view?.close();await runtime.dispose()}
 })
+
+test('Repository creation actual route: cancel, conflict, unknown remount, identity isolation and trusted navigation',isolatedFixture(async()=>{
+ const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
+ const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
+ const {readWriteCheck,putWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=42,login='sample',mode='conflict',posts=0,reads=0,sessionWait=null
+ const api=createRepositoryCreateApi(async(address,init={})=>{
+  const url=new URL(address,'https://local.test')
+  if(url.pathname==='/api/github-session'){if(sessionWait)await sessionWait;return Response.json(actor?{authenticated:true,user:{id:actor,login,avatarUrl:null}}:{authenticated:false})}
+  assert.equal(url.pathname,'/api/repos')
+  if(init.method!=='POST'){reads++;return Response.json({state:'repository_unavailable'})}
+  posts++;const body=JSON.parse(init.body)
+  assert.equal(body.actorId,actor);assert.equal(body.expectedLogin,login);assert.equal(body.confirmed,true)
+  assert.equal(init.headers['X-LabourChain-Write'],'1')
+  if(mode==='conflict')return Response.json({error:'该名称已被使用',state:'name_conflict',outcomeUnknown:false},{status:422})
+  if(mode==='unknown')return Response.json({error:'unknown',state:'unknown',outcomeUnknown:true},{status:502})
+  if(typeof mode==='function')return mode()
+  const full=login+'/'+body.name
+  return Response.json({state:'created',repository:{id:77,owner:{id:actor,login,type:'User'},name:body.name,full_name:full,
+    html_url:'https://github.com/'+full,private:false,visibility:'public',has_issues:true,default_branch:'develop'}},{status:201})
+ })
+ const {createRepoHomePlugin}=await vite.ssrLoadModule('/plugins/repo-home/src/index.tsx')
+ const branches=[]
+ const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
+ const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})])
+ const open=(path='/repository-create')=>mounted(h(MemoryRouter,{initialEntries:[path]},h(App,{ui:runtime.ui})))
+ let view
+ const fill=async(id,value)=>act(async()=>{
+  const field=view.host.querySelector(id)
+  const proto=field.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto,'value').set.call(field,value);field.dispatchEvent(new Event('input',{bubbles:true}))
+ })
+ const submit=()=>act(async()=>view.host.querySelector('button[type=submit]').click())
+ const click=label=>act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent===label).click())
+ const scope={actor:42,owner:'sample',repo:'demo',kind:'repository-create'}
+ window.sessionStorage.clear()
+ try{
+  view=await open();await expectLoaded(view.host,/@sample/,'creation actor')
+  await fill('#repository-name','demo');await fill('#repository-description','private draft')
+  const proto=Object.getPrototypeOf(window.sessionStorage),originalSet=proto.setItem
+  try{proto.setItem=function(){throw Error('blocked storage')};await submit();assert.equal(posts,0)}finally{proto.setItem=originalSet}
+  await view.close();view=await open();await expectLoaded(view.host,/@sample/,'storage restored')
+  await fill('#repository-name','demo');await fill('#repository-description','private draft')
+  window.confirm=()=>false;await submit();assert.equal(posts,0)
+  window.confirm=()=>true;await submit();await expectLoaded(view.host,/该名称已被使用/,'conflict')
+  assert.equal(posts,1);assert.equal(readWriteCheck(scope),null)
+  mode='unknown';await submit();await expectLoaded(view.host,/创建结果尚未确认/,'unknown')
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.doesNotMatch(Object.keys(window.sessionStorage).map(k=>window.sessionStorage.getItem(k)).join(' '),/private draft/)
+  await view.close();view=await open();await expectLoaded(view.host,/创建结果尚未确认/,'remount pending')
+  assert.equal(view.host.querySelector('#repository-description').value,'')
+  await fill('#repository-name','demo');assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+  await click('重新检查');assert.equal(reads,1);assert.equal(posts,2);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  actor=43;await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await expectLoaded(view.host,/@sample/,'new actor')
+  assert.doesNotMatch(view.host.textContent,/创建结果尚未确认/);assert.equal(view.host.querySelector('#repository-name').value,'')
+  await fill('#repository-name','demo')
+  mode='success';await submit();await expectLoaded(view.host,/仓库已创建/,'verified receipt')
+  await expectLoaded(view.host,/controlled read failure/,'independent read failure')
+  assert.ok(view.host.querySelector('a[href="https://github.com/sample/demo"]'))
+  assert.match(view.host.textContent,/develop/)
+  assert.deepEqual(branches,[['sample','demo','develop']])
+  assert.deepEqual(readWriteCheck({...scope,actor:43}),{state:'confirmed',source:'https://github.com/sample/demo',defaultBranch:'develop'})
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.equal(posts,3)
+  // A delayed receipt identity cannot stop independent project reads.
+  await view.close();let releaseSession
+  sessionWait=new Promise(resolve=>{releaseSession=resolve})
+  view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'public read before session')
+  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  assert.deepEqual(branches.at(-1),['sample','demo','develop'])
+  await act(async()=>releaseSession());sessionWait=null
+  await expectLoaded(view.host,/仓库已创建/,'same actor receipt')
+  await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'different actor public read')
+  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'anonymous public read')
+  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  // Test definitive and contradictory responses against the real browser decoder and ledger.
+  await view.close();actor=45;view=await open();await expectLoaded(view.host,/@sample/,'third actor')
+  await fill('#repository-name','verify')
+  const verifyScope={...scope,actor:45,repo:'verify'}
+  for(const [status,body] of [[429,{state:'rate_limited',error:'controlled rate limit',outcomeUnknown:false}],[502,{state:'preflight_failed',error:'controlled preflight',outcomeUnknown:false}]]){
+    mode=()=>Response.json(body,{status});const before=posts;await submit()
+    await expectLoaded(view.host,new RegExp(body.error),'definitive rejection')
+    assert.equal(posts,before+1);assert.equal(readWriteCheck(verifyScope),null)
+  }
+  for(const [status,body] of [[502,{state:'preflight_failed',error:'contradiction',outcomeUnknown:true}],[429,{state:'rate_limited',error:'contradiction',outcomeUnknown:true}],[422,{}],[403,{state:'name_conflict',error:'wrong status',outcomeUnknown:false}]]){
+    mode=()=>Response.json(body,{status});const before=posts;await submit()
+    await expectLoaded(view.host,/创建结果尚未确认/,'ambiguous rejection')
+    assert.deepEqual(readWriteCheck(verifyScope),{state:'pending'});assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+    await click('我已核查，允许再次提交');assert.equal(posts,before+1);assert.equal(readWriteCheck(verifyScope),null)
+  }
+  mode='success';let sets=0;const before=posts
+  try{
+    proto.setItem=function(...args){if(++sets===2)throw Error('receipt storage failed');return originalSet.apply(this,args)}
+    await submit();await expectLoaded(view.host,/核查记录保存失败/,'confirmed creation with storage failure')
+    assert.equal(sets,2);assert.equal(posts,before+1)
+    assert.ok(view.host.querySelector('a[href="https://github.com/sample/verify"]'))
+    assert.match(view.host.textContent,/仓库已创建：sample\/verify/)
+    assert.match(view.host.textContent,/develop/)
+    assert.doesNotMatch(view.host.textContent,/创建结果尚未确认/)
+    assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+    assert.deepEqual(readWriteCheck(verifyScope),{state:'pending'})
+  }finally{proto.setItem=originalSet}
+ }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:sample/demo')}
+}))
