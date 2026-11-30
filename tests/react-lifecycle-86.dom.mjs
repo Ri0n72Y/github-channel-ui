@@ -923,10 +923,10 @@ test('quote choose/replace/cancel and tabs preserve current-page input; confirma
 })
 
 test('failed/unknown reply keeps current-page input; duplicate submit is blocked and newer edits survive success',async()=>{
- for(const outcome of ['failure','unknown','success']){
+ for(const [index,outcome] of ['failure','unknown','success'].entries()){
   const pending=deferred()
   let writes=0
-  const svc=issueService({authorized:true,comments:()=>Promise.resolve({items:[replyComment(101,'one'),replyComment(102,'two')],hasMore:false}),
+  const svc=issueService({authorized:true,userId:()=>index+10,comments:()=>Promise.resolve({items:[replyComment(101,'one'),replyComment(102,'two')],hasMore:false}),
    postComment:()=>{writes++;return pending.promise}})
   const app=await issueMount(svc)
   try{
@@ -967,10 +967,10 @@ const labourWork=app=>[...app.host.querySelectorAll('textarea')].find(el=>el.clo
 const labourSend=app=>labourWork(app)?.closest('form')?.querySelector('button[type="submit"]')
 const issueTabs=app=>app.host.querySelectorAll('[role="tab"]')
 test('comment and labour unknown writes keep independent locks and feedback across cross-kind writes',async()=>{
- for(const firstKind of ['comment','labour']){
-  for(const secondOutcome of ['failure','success']){
+ for(const [firstIndex,firstKind] of ['comment','labour'].entries()){
+  for(const [secondIndex,secondOutcome] of ['failure','success'].entries()){
    let writes=0
-   const svc=issueService({authorized:true,postComment:async()=>{
+   const svc=issueService({authorized:true,userId:()=>20+firstIndex*2+secondIndex,postComment:async()=>{
     writes++
     if(writes===1)throw Error('connection lost')
     if(secondOutcome==='failure')throw Object.assign(Error('GitHub rejected'),{status:422})
@@ -1191,7 +1191,7 @@ test('labour advanced fields expand only for their validation errors and preserv
  }finally{await app.close()}
 })
 
-test('unknown write locks reset on Issue remount and verified account/session change',async()=>{
+test('unknown write locks survive same Issue remount and isolate verified account/session changes',async()=>{
  let userId=1,writes=0
  const stored=JSON.stringify({...localStorage})
  const svc=issueService({authorized:true,userId:()=>userId,postComment:async()=>{writes++;throw Error('connection lost')}})
@@ -1209,7 +1209,11 @@ test('unknown write locks reset on Issue remount and verified account/session ch
   await app.go('/sample/repo/issues/1')
   await flush();await flush()
   await act(async()=>input(replyArea(app),'issue one fresh input'))
-  assert.ok(!replySend(app).disabled,'returning to the Issue remounts with fresh page state')
+  assert.ok(replySend(app).disabled,'same verified actor must retain the unknown lock after remount')
+  assert.equal(writes,1)
+  await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次发表评论').click());await flush()
+  assert.equal(writes,1,'explicit reconciliation never replays the POST')
+  assert.ok(!replySend(app).disabled)
   await act(async()=>input(replyArea(app),'new account check'))
   await act(async()=>replySend(app).click())
   await flush()
@@ -1223,7 +1227,7 @@ test('unknown write locks reset on Issue remount and verified account/session ch
   await act(async()=>input(replyArea(app),'new account fresh input'))
   assert.ok(!replySend(app).disabled,'re-verifying a different account clears the prior account page lock')
   assert.equal(writes,2,'session revalidation never replays the uncertain POST')
-  assert.equal(JSON.stringify({...localStorage}),stored,'discussion drafts and uncertainty remain memory-only')
+  assert.equal(JSON.stringify({...localStorage}),stored,'discussion draft bodies and reconciliation records never enter localStorage')
  }finally{await app.close()}
 })
 
