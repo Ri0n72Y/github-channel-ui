@@ -2682,8 +2682,78 @@ test('L01 Topic report 403 invalidates proof, close/reopen and manual check reta
   assert.equal(dialog().querySelector('textarea').value,'retain my edited report')
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();await open()
   assert.equal(dialog().querySelector('textarea').value,'retain my edited report')
+  await act(async()=>input(dialog().querySelector('input'),''))
+  await act(async()=>buttonWith(dialog(),'关闭').click());await open()
+  assert.equal(dialog().querySelector('input').value,'')
   actor='bob';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();await open()
   assert.doesNotMatch(dialog().querySelector('textarea').value,/retain my edited report/)
+  assert.equal(writes,1)
+ }finally{await app.close()}
+})
+
+test('L01 Channel entry uses current push permission and preserves readable discussions across revocation',async()=>{
+ const Channel=(await server.ssrLoadModule('/plugins/channel/src/ChannelPage.tsx')).default
+ let push=false,check=null
+ const api={getChannels:async()=>({repositoryAccess:'installed',branch:'main',state:'ready',channels:[
+  {label:'channel:ideas',name:'ideas',issue:null},
+  {label:'channel:existing',name:'existing',issue:{number:2,title:'Existing channel discussion',createdAt:'2026-11-17T00:00:00Z',comments:1,author:'alice'}}
+ ]})}
+ const issueApi={getSession:async()=>true,verify:async(o,r)=>check?check.promise:verifiedRepo(o,r,push)}
+ const app=await mount('/sample/repo/channels','/:owner/:repo/channels',Channel,{owner:'sample',repo:'repo',api,issueApi})
+ const publish=()=>app.host.querySelector('a[href*="/issues/new?channel="]')
+ try{
+  assert.match(app.host.textContent,/Existing channel discussion/)
+  assert.equal(publish(),null)
+  push=true;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.ok(publish())
+  check=deferred();await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(publish(),null)
+  assert.match(app.host.textContent,/Existing channel discussion/)
+  await act(async()=>check.resolve(verifiedRepo('sample','repo',false)));await flush()
+  assert.equal(publish(),null)
+ }finally{await app.close()}
+})
+
+test('L01 Topic management requires explicit exact capability and rejects stale session results',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const baseline={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
+  readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
+  configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'development',allowedRepositories:[]}
+ const yes={state:'ready',target:'sample/repo',branch:'development',headSha:baseline.headSha,fileSha:baseline.configSha,mode:'commit',canSave:true}
+ let actor='alice',capability='denied',pending=null,checks=0,writes=0
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test'),method=init.method||'GET'
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{login:actor,avatarUrl:null}})
+  if(u.pathname==='/api/topic-page')return Response.json(baseline)
+  if(u.pathname==='/api/topic-projects')return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
+  if(u.pathname==='/api/topic-config'&&method==='GET'){
+   checks++;assert.equal(u.searchParams.get('capability'),'1')
+   if(pending)return pending.promise
+   return capability==='denied'?Response.json({error:'permission denied'},{status:403}):Response.json(capability==='wrong'?{...yes,branch:'main'}:yes)
+  }
+  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json({error:'permission revoked'},{status:403})}
+  throw Error('Unexpected '+address)
+ })
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const field=()=>app.host.querySelector('#topic-config-yaml')
+ const check=async()=>{await act(async()=>buttonWith(app.host,'检查活动管理权限').click());await flush()}
+ try{
+  assert.equal(field(),null);assert.equal(checks,0)
+  await check();assert.equal(field(),null);assert.match(app.host.textContent,/permission denied/)
+  capability='wrong';await check();assert.equal(field(),null)
+  pending=deferred();await check();assert.equal(field(),null)
+  actor='bob';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  await act(async()=>pending.resolve(Response.json(yes)));await flush();pending=null
+  assert.equal(field(),null);assert.equal(writes,0)
+  capability='yes';await check();assert.ok(field())
+  await act(async()=>input(field(),'topic: changed\n'))
+  await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
+  assert.equal(field(),null);assert.match(app.host.textContent,/permission revoked/)
+  assert.match(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/topic: changed/)
+  await check();assert.equal(field().value,'topic: changed\n')
+  actor='alice';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(field(),null);assert.doesNotMatch(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/topic: changed/)
   assert.equal(writes,1)
  }finally{await app.close()}
 })

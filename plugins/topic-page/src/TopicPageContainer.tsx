@@ -15,12 +15,12 @@ type ReadState = {
 // Server proofs expire after ten minutes; stop using them earlier, measured from GET start.
 const REPORT_CLIENT_TTL_MS=9*60*1000
 type ReportState = {
-  open: boolean; title: string; body: string; pending: boolean;
+  open: boolean; initialized:boolean; title: string; body: string; pending: boolean;
   checking: boolean; uncertain: boolean; proof: string; proofDeadline: number;
   message: string; url: string
 }
 const EMPTY_REPORT: ReportState = {
-  open: false, title: '', body: '', pending: false, checking: false,
+  open: false, initialized:false, title: '', body: '', pending: false, checking: false,
   uncertain: false, proof: '', proofDeadline:0, message: '', url: '',
 }
 function asError(value: unknown, stage = 'source'): TopicPageError {
@@ -44,8 +44,9 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const [authenticated, setAuthenticated] = useState(false)
   const [sessionRevision, setSessionRevision] = useState(0)
   const actor=useRef<string|null>(null)
-  const actorDraft=useRef<{actor:string;title:string;body:string;config:string;dirty:boolean}|null>(null)
-  const currentDraft=useRef({title:'',body:'',config:'',dirty:false})
+  const sessionCurrent=useRef(false)
+  const actorDraft=useRef<{actor:string;initialized:boolean;title:string;body:string;config:string;dirty:boolean}|null>(null)
+  const currentDraft=useRef({initialized:false,title:'',body:'',config:'',dirty:false})
   const sourceText=useRef('')
   const capabilityAbort=useRef<AbortController|null>(null)
   const [capability,setCapability]=useState<{scope:string;value:TopicConfigCapability}|null>(null)
@@ -53,6 +54,8 @@ export default function TopicPageContainer({ owner, repo, api }: {
   useEffect(() => subscribeSessionChanged(() => {
     if(actor.current)actorDraft.current={actor:actor.current,...currentDraft.current}
     actor.current=null
+    activeCapabilityScope.current=''
+    sessionCurrent.current=false
     setAuthenticated(false)
     capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
     draftDirty.current=false;setDraft(sourceText.current)
@@ -82,13 +85,13 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const moreLoading = useRef(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   if(state.snapshot)sourceText.current=state.snapshot.configText??''
-  currentDraft.current={title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
+  currentDraft.current={initialized:report.initialized,title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
   const capabilityScope=JSON.stringify([owner,repo,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
   const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
   const canManage=authenticated&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
   async function checkConfigCapability(){
     const snapshot=state.snapshot
-    if(!authenticated||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
+    if(!sessionCurrent.current||!authenticated||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
     capabilityAbort.current?.abort()
     const abort=new AbortController();capabilityAbort.current=abort
     setCapability(null);setCheckingCapability(true);setConfigError('')
@@ -199,11 +202,12 @@ export default function TopicPageContainer({ owner, repo, api }: {
     const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null}))
     void session.then(value => {
       if(abort.signal.aborted)return
+      sessionCurrent.current=value.authenticated
       setAuthenticated(value.authenticated)
       actor.current=value.actor
       const saved=actorDraft.current
       if(value.authenticated&&value.actor&&saved?.actor===value.actor){
-        setReport(prev=>({...prev,title:saved.title,body:saved.body}))
+        setReport(prev=>({...prev,initialized:saved.initialized,title:saved.title,body:saved.body}))
         if(saved.dirty){draftDirty.current=true;setDraft(saved.config)}
         else setDraft(sourceText.current)
       }else if(value.authenticated&&sessionRevision>0)setDraft(sourceText.current)
@@ -223,7 +227,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
 
   async function saveTopicConfig() {
     const snapshot = state.snapshot
-    if (!snapshot || !canManage || activeCapabilityScope.current!==capabilityScope || savingConfig || configAbort.current ||
+    if (!sessionCurrent.current || !snapshot || !canManage || activeCapabilityScope.current!==capabilityScope || savingConfig || configAbort.current ||
         configUncertain || pendingConfigBase.current !== null) return
     try { parseTopicYaml(draft) }
     catch {setConfigError('Topic YAML 字段或值无效：topic、whitelist、cover（安全图片 URL）');return}
@@ -264,7 +268,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   },[report.proof,report.proofDeadline])
 
   async function checkReportTarget() {
-    if(!authenticated||writeAbort.current)return
+    if(!sessionCurrent.current||!authenticated||writeAbort.current)return
     proofAbort.current?.abort()
     const controller = new AbortController()
     proofAbort.current = controller
@@ -286,17 +290,17 @@ export default function TopicPageContainer({ owner, repo, api }: {
     }
   }
   function openReport() {
-    if (!authenticated || !state.error) return
+    if (!sessionCurrent.current || !authenticated || !state.error) return
     const issueError = state.error
     const stage = issueError.stage || 'source'
     setReport(prev => ({
-      open: true, pending: false, checking: true,
+      open: true, initialized:true, pending: false, checking: true,
       uncertain: prev.uncertain, proof: '', proofDeadline:0, url: prev.url,
       message: prev.uncertain ?
         '上次提交结果未知。请先在 GitHub 检查是否已创建，再确认允许重试。' : '',
-      title: prev.title ||
+      title: prev.initialized?prev.title:
         '[TopicPage] ' + stage + ' 失败：' + owner + '/' + repo,
-      body: prev.body ||
+      body: prev.initialized?prev.body:
         '页面：/topic/' + owner + '/' + repo + '\n阶段：' + stage +
         '\nHTTP：' + (issueError.status || 'unknown') +
         '\n说明：' + issueError.message.slice(0, 600) +
@@ -306,7 +310,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   }
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (writeAbort.current || !api.reportAvailable || !authenticated || report.pending || report.checking ||
+    if (!sessionCurrent.current || writeAbort.current || !api.reportAvailable || !authenticated || report.pending || report.checking ||
         report.uncertain || !report.proof || Date.now()>=report.proofDeadline || !report.title.trim() ||
         !report.body.trim()) return
     const controller = new AbortController()

@@ -38,7 +38,7 @@ test('public search excludes private, malformed, mismatched and source candidate
 
 function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
   userPush=true,sha=null,actual='topic: labourchain\nwhitelist: true\n',
-  mismatch=false,prFailure=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false}={}){
+  mismatch=false,prFailure=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main'}={}){
   const calls=[]
   const base=ROOT
   const savedByBranch=new Map()
@@ -63,24 +63,24 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       suspended_at:null})
     if(path==='/user')return reply(200,{id:42,login:'sample'})
     if(path===base&&method==='GET')return reply(200,{
-      id:50,private:false,full_name:'sample/repo',default_branch:'main',owner:{login:'sample',type:'User'},
+      id:50,private:false,full_name:'sample/repo',default_branch:defaultBranch,owner:{login:'sample',type:'User'},
       permissions:{push:userPush}})
-    if(path===base+'/branches/main'){
+    if(path===base+'/branches/'+defaultBranch){
       if(savedByBranch.has('main')&&readbackFailure?.stage==='branch'){
         if(readbackFailure.type==='network')throw Error('timed out')
         if(readbackFailure.type==='json')return new Response('not JSON',{status:200})
         return reply(readbackFailure.status||503,{error:'readback unavailable'},
           readbackFailure.status===429?{'x-ratelimit-remaining':'0'}:{})
       }
-      return reply(200,{name:'main',
+      return reply(200,{name:defaultBranch,
         protected:protectedBranch,commit:{sha:mismatch?'d'.repeat(40):'b'.repeat(40)}})
     }
     if(path.startsWith(base+'/branches/labourchain%2Ftopic-'))return reply(200,{
       name:decodeURIComponent(path.split('/').slice(-1)[0]),
       commit:{sha:'c'.repeat(40)},protected:false})
-    if(path===base+'/rules/branches/main'&&rulesFailure)
+    if(path===base+'/rules/branches/'+defaultBranch&&rulesFailure)
       return reply(403,{error:'Forbidden'})
-    if(path===base+'/rules/branches/main')return reply(200,
+    if(path===base+'/rules/branches/'+defaultBranch)return reply(200,
       protectedBranch?[{type:'pull_request'}]:[])
     if(path.startsWith(base+'/rules/branches/labourchain%2Ftopic-'))
       return reply(200,[])
@@ -326,6 +326,12 @@ test('explicit Topic config capability is read-only, exact target and actual def
   assert.ok(mock.calls.every(c=>c.method==='GET'))
   assert.equal(invalidated.length,0)
  }
+ const alternate=configMock({defaultBranch:'development',protectedBranch:true})
+ const alternateEndpoint=createTopicConfigEndpoint({fetcher:alternate.fetcher})
+ const scoped=await alternateEndpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers:{cookie:http.post('/api/topic-config',{}).headers.get('cookie')}}))
+ assert.equal(scoped.status,200);assert.equal((await scoped.json()).branch,'development')
+ assert.ok(alternate.calls.some(c=>c.path===ROOT+'/rules/branches/development'))
+ assert.ok(alternate.calls.every(c=>c.method==='GET'))
  const mock=configMock()
  const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher})
  assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1'))).status,401)
