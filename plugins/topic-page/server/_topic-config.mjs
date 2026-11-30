@@ -85,7 +85,7 @@ async function sourceState(fetcher, base, branch, token) {
     catch { throw error('现有 Topic YAML 包含不支持字段，拒绝覆盖', 409) }
     file = { sha, text }
   }
-  return { headSha, file, protected: branchData.protected === true }
+  return { headSha, file, protected: branchData.protected === true, protectionKnown:typeof branchData.protected==='boolean' }
 }
 async function effectiveRules(fetcher, base, branch, token) {
   const rules = await requestGitHub(fetcher,
@@ -281,6 +281,7 @@ async function readCapability(request,fetcher,installationResolver){
     if(!member)throw error('当前用户不在目标 App 安装授权范围内',403)
     const current=await sourceState(fetcher,base,branch,session.token)
     const rules=await effectiveRules(fetcher,base,branch,session.token)
+    if(!current.protectionKnown)throw error('默认分支保护状态无法确认',409)
     const protectedBranch=current.protected||rules.length>0
     if(protectedBranch&&appPermissions.pull_requests!=='write')throw error('App Installation 尚无 Pull requests:write 授权',403)
     return reply({state:'ready',target:owner+'/'+repo,branch,headSha:current.headSha,fileSha:current.file?.sha??null,mode:protectedBranch?'pr':'commit',canSave:true})

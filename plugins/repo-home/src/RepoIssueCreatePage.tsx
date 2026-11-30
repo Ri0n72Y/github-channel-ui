@@ -214,7 +214,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}
-    {!canEdit && (unsavedDraft||status==='error'||status==='anonymous') && (title || description) && !created &&
+    {!canEdit && (unsavedDraft||(!created&&(status==='error'||status==='anonymous'))) && (title || description) &&
       <section className={styles.form} aria-labelledby="unsaved-issue-heading">
         <h2 id="unsaved-issue-heading">{unsavedDraft?'未保存的本机草稿':'保留的本机草稿'}</h2>
         <p>当前无法编辑或提交，请在离开页面前选择并复制需要保留的内容。</p>

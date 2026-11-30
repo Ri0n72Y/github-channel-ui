@@ -81,7 +81,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const moreAbort = useRef<AbortController | null>(null)
   const moreLoading = useRef(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
-  sourceText.current=state.snapshot?.configText??sourceText.current
+  if(state.snapshot)sourceText.current=state.snapshot.configText??''
   currentDraft.current={title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
   const capabilityScope=JSON.stringify([owner,repo,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
   const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
