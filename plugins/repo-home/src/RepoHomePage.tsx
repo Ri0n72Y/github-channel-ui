@@ -78,7 +78,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
-  const readInstalled=!accessReason&&values.home==='installed'
+  const readInstalled=!accessReason&&values.home==='installed'&&!readOnly&&values.feed!=='unknown'
   const readUncertain=Object.values(values).includes('unknown')
   const participation=useRepositoryParticipation(issueApi,owner,repo,owner+'/'+repo+'/'+branch+'/'+generation,readInstalled)
   const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,data?.venture?.state==='ready'&&readInstalled&&participation.session==='authenticated')
@@ -197,7 +197,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
     </section>}
     </div>
     <VentureUpdates owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-      feed={feed} loading={feedLoading} error={feedError} onReload={()=>setGeneration(n=>n+1)}/>
+      feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setGeneration(n=>n+1)}/>
     </div>
   </section>
 }

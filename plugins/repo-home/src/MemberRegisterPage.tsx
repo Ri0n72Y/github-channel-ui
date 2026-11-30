@@ -100,7 +100,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     if(!writes.actor){setAuthStatus(401);return()=>controller.abort()}
     void api.getCapability(owner,repo,'',controller.signal).then(value=>{
       if(controller.signal.aborted)return
-      if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验');return}
+      if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验，已拒绝提交');return}
       setCapability(value)
     }).catch(e=>{if(!controller.signal.aborted){setAuthStatus(repoHomeStatus(e));if(!report(e))setError(e instanceof Error?e.message:'权限验证失败')}})
     return()=>controller.abort()

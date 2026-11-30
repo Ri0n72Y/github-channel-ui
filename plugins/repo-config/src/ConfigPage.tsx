@@ -14,26 +14,25 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const [snapshot,setSnapshot]=useState<ConfigSnapshot|null>(null),[draft,setDraft]=useState(''),[loading,setLoading]=useState(true)
   const [error,setError]=useState(''),[result,setResult]=useState<ConfigActionResult|null>(null),[revision,setRevision]=useState(0)
   const [confirmed,setConfirmed]=useState(false),[issue,setIssue]=useState(''),[imported,setImported]=useState<ConfigSnapshot|null>(null),[importLoading,setImportLoading]=useState(false)
-  const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false)
+  const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false),discardOnSuccess=useRef(false),draftBase=useRef<{head?:string;file?:string|null;branch?:string}|null>(null)
   const live=useRef({draft,snapshot});live.current={draft,snapshot}
   const savedDraft=useRef<{actor:number;text:string;head?:string;file?:string|null}|null>(null)
   const writes=useVentureWrites(api.getSessionActor,owner,repo,kinds,fixture,actor=>{
-    if(actor&&dirty.current)savedDraft.current={actor,text:live.current.draft,head:live.current.snapshot?.headSha,file:live.current.snapshot?.fileSha}
-    dirty.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
+    if(actor&&dirty.current)savedDraft.current={actor,text:live.current.draft,head:draftBase.current?.head,file:draftBase.current?.file}
+    dirty.current=false;discardOnSuccess.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
   })
   useEffect(()=>{
-    if(writes.checking)return
     const abort=new AbortController();readAbort.current=abort
     setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
     void api.get(owner,repo,abort.signal).then(value=>{
       if(abort.signal.aborted)return
       setSnapshot(value)
       const previous=savedDraft.current
-      if(previous&&previous.actor===writes.actor){
-        setDraft(previous.text);dirty.current=true
-        if(previous.head!==value.headSha||previous.file!==value.fileSha){setError('草稿基线已变化。请复制草稿后重新读取，不可覆盖新版本。');setSnapshot({...value,capability:undefined})}
-      }else if(!dirty.current)setDraft(value.configText??'')
+      if(writes.checking){if(!dirty.current&&!previous)setDraft(value.configText??'');return}
+      if(previous&&previous.actor===writes.actor){setDraft(previous.text);dirty.current=true;draftBase.current={head:previous.head,file:previous.file,branch:draftBase.current?.branch}}
       savedDraft.current=null
+      if(discardOnSuccess.current||!dirty.current){setDraft(value.configText??'');dirty.current=false;discardOnSuccess.current=false;draftBase.current={head:value.headSha,file:value.fileSha,branch:value.branch}}
+      else if(draftBase.current?.head!==value.headSha||draftBase.current?.file!==value.fileSha||draftBase.current?.branch!==value.branch){setError('GitHub 配置版本已变化。请复制草稿后重新读取，不可覆盖新版本。');setSnapshot({...value,capability:undefined})}
     }).catch(e=>{if(!abort.signal.aborted)setError(message(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
     return ()=>abort.abort()
   },[api,owner,repo,writes.actor,writes.checking,writes.revision,revision])
@@ -51,7 +50,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   function reload(discard=false){
     if(writes.pending||loading)return
     if(discard&&dirty.current&&!window.confirm('重新读取将放弃当前草稿，继续？'))return
-    if(discard){dirty.current=false;savedDraft.current=null;setDraft('')}
+    if(discard)discardOnSuccess.current=true
     setError('');setRevision(n=>n+1)
   }
   async function previewImport(){
@@ -90,7 +89,8 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         source:next.prUrl??next.branchUrl??(next.commitSha?github+'/commit/'+next.commitSha:next.issueUrl??initial.source),
         ...(operation?{operation}:{}),...((next.issueNumber??issueNumber)?{issueNumber:next.issueNumber??issueNumber}:{})}
       writes.persist(job,record);setResult(next)
-      if(next.state!=='partial_failure'){dirty.current=false;setRevision(n=>n+1)}
+      if(next.state==='partial_failure'){setSnapshot(s=>s?{...s,capability:undefined}:s)}
+      else if(next.state!=='awaiting_pr_merge'){dirty.current=false;setRevision(n=>n+1)}
     }catch(e){
       if(writes.isCurrent(job)){
         if(definitiveVentureRejection(e)&&!resume)writes.clear(kind,job)
@@ -100,16 +100,16 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   }
   return <main className={styles.page}>
     <nav className={styles.breadcrumb}><Link to={base}>项目</Link><Link to={base+'/config'}>Config</Link><span>Venture</span></nav>
-    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>Venture 配置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置说明</a>}</header>
+    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>Venture 配置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel}><div className={styles.panelHead}><h2>配置状态</h2><button disabled={loading||writes.pending} onClick={()=>reload(true)}>重新读取</button></div>
     {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
     {writes.actor===null&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
     {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}</p>}
     {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
-    {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'等待核查':record.state==='pending_pr'?'等待 PR 合并或核查':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
+    {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'写入结果未知，等待核查':record.state==='pending_pr'?'等待 GitHub 审核与合并':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
     {record.operation&&<p>初始化操作标识：<code>{record.operation}</code>{record.issueNumber&&' · Issue #'+record.issueNumber}</p>}
-    {locked(record)&&!(kind==='venture-init'&&record.state==='pending'&&snapshot?.state==='config_missing')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定</button>}</div>})}
+    {locked(record)&&!(kind==='venture-init'&&record.state==='pending'&&snapshot?.state==='config_missing')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
     {result&&<p role="status">{result.state}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看 PR</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看运营 Issue</a>}</p>}
     </section>
     {snapshot?.state==='config_missing'&&<section className={styles.panel}><h2>初始化 Venture</h2><p>初始化将显式读取 main 的旧团队与 Channel 配置；不会迁移 status 或覆盖 LabourChain 配置。运营 Issue 必须锁定后才能提交配置。</p>
@@ -120,7 +120,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>venture.config.yaml</h2>
       <label htmlFor="repo-config-source">YAML 配置</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
       {validation.state==='invalid_config'&&<p role="alert">{validation.error}</p>}
-      <button disabled={!canSave} onClick={()=>void execute('venture-config')}>提交 Config 变更</button>
+      <button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>提交 Config 变更</button>
     </section>}
     {snapshot&&snapshot.state!=='config_missing'&&<section className={styles.panel}><h2>Channel Label 同步</h2>
       {!plan?<p>没有可执行的 Channel 同步计划。</p>:<><p>创建 {plan.impact.definitions} 个标签；移除 {plan.impact.removals} 个 Issue 关联。保留标签定义及其他命名空间。</p><ul>{plan.createLabels.map(x=><li key={x.name}>创建 {x.name}</li>)}{plan.removeIssueLabels.map(x=><li key={x.number}>#{x.number}：移除 {x.labels.join('、')}</li>)}</ul>
