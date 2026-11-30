@@ -36,7 +36,7 @@ export interface TopicPageApi {
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean): Promise<TopicSnapshot>
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
   getSession(signal: AbortSignal): Promise<boolean>
-  getSessionActor?(signal:AbortSignal):Promise<{authenticated:boolean;actor:string|null}>
+  getSessionActor?(signal:AbortSignal):Promise<{authenticated:boolean;actor:number|null}>
   getConfigCapability?(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>
   getReportTarget(route: TopicRoute, signal: AbortSignal): Promise<string>
   submitReport(route: TopicRoute, report: ReportIssue, proof: string, signal: AbortSignal): Promise<string>
@@ -195,8 +195,8 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   async function getSessionActor(signal:AbortSignal){
     const body=responseObject(await readSessionPayload(signal,request))
     if(typeof body.authenticated!=='boolean')throw topicError('Session 响应无效',502)
-    const user=record(body.user),login=user?.login
-    return {authenticated:body.authenticated,actor:body.authenticated&&typeof login==='string'&&/^[a-z\\d-]{1,39}$/i.test(login)?login.toLowerCase():null}
+    const user=record(body.user),id=user?.id
+    return {authenticated:body.authenticated,actor:body.authenticated&&typeof id==='number'&&Number.isSafeInteger(id)&&id>0?id:null}
   }
   async function getConfigCapability(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>{
     const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1',signal))
