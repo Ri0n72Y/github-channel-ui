@@ -62,7 +62,7 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
           <textarea required rows={8} maxLength={20000} value={props.body} readOnly={props.pending}
             onChange={e => { if (!props.pending) props.onBodyChange(e.target.value) }}/>
         </label>
-        <p className={styles.note}>请检查报告内容是否包含个人信息。系统不会主动加入令牌、Cookie 或服务端配置。</p>
+        <p className={styles.note}>请检查报告内容是否包含个人信息。离开页面或重新登录前请复制未提交草稿。系统不会主动加入令牌、Cookie 或服务端配置。</p>
         <div className={styles.errorActions}>
           <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
           <button type="submit" disabled={props.pending}>{props.pending?'提交中…':'确认提交 Issue'}</button>
@@ -88,7 +88,7 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
             我已在 GitHub 核查，允许再次提交
           </button>
         </div>}
-        <p className={styles.note}>请检查报告内容是否包含个人信息。系统不会主动加入令牌、Cookie 或服务端配置。</p>
+        <p className={styles.note}>请检查报告内容是否包含个人信息。离开页面或重新登录前请复制未提交草稿。系统不会主动加入令牌、Cookie 或服务端配置。</p>
         <div className={styles.errorActions}>
           <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
           {!props.writeEnabled && !props.checking && !props.uncertain &&

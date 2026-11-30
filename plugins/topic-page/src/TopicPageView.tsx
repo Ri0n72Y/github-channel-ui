@@ -15,6 +15,7 @@ export type TopicPageViewProps = {
   sentinelRef?: RefObject<HTMLDivElement | null>; onLoadMore?: () => void;
   draft?: string; authenticated?: boolean; configPending?: boolean; configAllowed?:boolean; configChecking?:boolean; onConfigCheck?:()=>void;
   configError?: string; configResult?: TopicConfigResult | null; configUncertain?: boolean;
+  configReceipt?:string;writeCheckError?:string;
   configAwaitingMerge?: boolean; onConfigRecheck?: () => void;
   onDraftChange?: (value: string) => void; onConfigSave?: () => void;
   onConfirmConfigUnknown?: () => void;
@@ -69,6 +70,9 @@ export default function TopicPageView(props: TopicPageViewProps) {
         </button>
       </div>}
     </section>
+    {props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
+    {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">打开已创建 Issue</a></p>}
+    {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
     {props.snapshot && <details className={styles.configDisclosure}>
       <summary>{props.authenticated?'活动管理 · 项目配置':'活动配置预览'}</summary>
       {props.snapshot && <TopicConfigEditor
@@ -77,7 +81,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         pending={props.configPending === true} uncertain={props.configUncertain === true}
         awaitingMerge={props.configAwaitingMerge === true}
         onRecheck={props.onConfigRecheck ?? (()=>{})}
-        error={props.configError ?? ''} result={props.configResult ?? null}
+        error={props.configError ?? ''} result={props.configResult ?? null} receipt={props.configReceipt}
         loginUrl={login} onChange={props.onDraftChange ?? (() => {})}
         onSave={props.onConfigSave ?? (() => {})}
         onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>}

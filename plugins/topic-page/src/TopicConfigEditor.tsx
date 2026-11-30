@@ -3,13 +3,13 @@ import styles from './topic-page.module.css'
 
 /** @summary Keep missing Topic YAML editable but never write before user confirmation. */
 export default function TopicConfigEditor({snapshot, draft, authenticated, allowed, checking, onCheck, pending,
-  uncertain, awaitingMerge, error, result, loginUrl,
+  uncertain, awaitingMerge, error, result, receipt, loginUrl,
   onChange, onSave, onConfirmUnknown, onRecheck}:{
   readonly snapshot:TopicSnapshot;readonly draft:string;readonly authenticated:boolean
   readonly allowed:boolean;readonly checking:boolean;readonly onCheck:()=>void;
   readonly pending:boolean;readonly uncertain:boolean;readonly awaitingMerge:boolean
   readonly error:string
-  readonly result:TopicConfigResult|null;readonly loginUrl:string
+  readonly result:TopicConfigResult|null;readonly receipt?:string;readonly loginUrl:string
   readonly onChange:(value:string)=>void;readonly onSave:()=>void
   readonly onConfirmUnknown:()=>void;readonly onRecheck:()=>void
 }){
@@ -26,6 +26,7 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, allow
     <textarea id="topic-config-yaml" className={styles.configEditor}
       spellCheck={false} rows={5} value={draft}
       onChange={event=>onChange(event.target.value)} disabled={pending}/></>}
+    {allowed&&<p className={styles.note}>离开页面或重新登录前请复制尚未提交的 YAML 草稿。</p>}
     <div className={styles.configActions}>
       {allowed?<button type="button" disabled={pending||uncertain||awaitingMerge}
         onClick={onSave}>{pending?'正在提交…':'确认提交配置'}</button>:
@@ -33,9 +34,10 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, allow
       {awaitingMerge&&<button type="button" disabled={pending} onClick={onRecheck}>
         重新检查默认分支配置
       </button>}
-      {uncertain&&<button type="button" onClick={onConfirmUnknown}>
+      {(uncertain||awaitingMerge)&&<button type="button" onClick={onConfirmUnknown}>
         我已在 GitHub 核查，允许再次提交</button>}
     </div>
+    {receipt&&<p role="status"><a href={receipt} target="_blank" rel="noopener noreferrer">查看上次已确认的维护结果</a></p>}
     {error&&<p className={styles.errorText} role="alert">{error}</p>}
     {result?.state==='committed'&&<p role="status">配置已提交并从默认分支回读。</p>}
     {result?.state==='unchanged'&&<p role="status">配置没有变化。</p>}
