@@ -6,8 +6,8 @@ export default {
     if (request.method !== 'GET') return reply({ error: 'Method not allowed' }, 405)
     try {
       const { owner, repo, branch } = paramsFor(request)
-      const result = await capabilityFromRequest(request, owner, repo, branch)
-      return reply({ user: result.user, branch, protected: result.protectedBranch,
+      const result = await capabilityFromRequest(request, owner, repo,new URL(request.url).searchParams.has('branch')?branch:undefined)
+      return reply({ user: result.user, branch:result.branch,headSha:result.branchHead,fileSha:result.fileSha, protected: result.protectedBranch,
         mode: result.protectedBranch ? 'pr' : 'commit' })
     } catch (error) { return issueError(error) }
   },

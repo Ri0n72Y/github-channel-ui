@@ -18,7 +18,9 @@ export async function readVentureSource(access,owner,repo,{read=readRepo,metadat
   const target=metadata??(await read(access,base)).data
   if(target?.private!==false||!same(target.full_name,owner+'/'+repo)||!validVentureBranch(target.default_branch))invalid('Venture 仓库元数据无效')
   const branch=target.default_branch
-  const selected=(await read(access,base+'/branches/'+encodeURIComponent(branch))).data
+  let selected
+  try{selected=(await read(access,base+'/branches/'+encodeURIComponent(branch))).data}
+  catch(error){if(error?.status===404)return {branch,headSha:null,fileSha:null,state:'sync_branch_missing',configText:null};throw error}
   if(selected?.name!==branch||typeof selected.commit?.sha!=='string'||!SHA.test(selected.commit.sha))invalid('Venture 默认分支无法核验')
   const headSha=selected.commit.sha
   const result=await read(access,base+'/contents/'+VENTURE_FILE+'?ref='+headSha,true)

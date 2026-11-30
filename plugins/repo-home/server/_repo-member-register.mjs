@@ -8,7 +8,7 @@ export default {
     try { context = await writeContext(request, { dynamicInstallation: true }) }
     catch { return reply({ error: 'OAuth 会话检查失败' }, 503) }
     if (context.error) return context.error
-    const { owner, repo, branch, member } = context.body
+    const { owner, repo, branch, member, actorId } = context.body
     try {
       const query = new URL('https://example.invalid/?owner=' + encodeURIComponent(owner) +
         '&repo=' + encodeURIComponent(repo) + '&branch=' + encodeURIComponent(branch || ''))
@@ -17,6 +17,7 @@ export default {
       const capability = await memberWriteCapability({
         owner, repo, branch, userToken: context.token,
       })
+      if(!Number.isSafeInteger(actorId)||actorId!==capability.user.id)return reply({error:'当前 GitHub 操作者已变化'},403)
       const result = await registerMember(capability, branch, member)
       return reply({ ...result, requestedBy: capability.user.login }, result.status === 'pending_pr' ? 202 : 201)
     } catch (error) { return issueError(error) }

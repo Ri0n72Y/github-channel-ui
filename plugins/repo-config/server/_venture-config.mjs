@@ -27,7 +27,7 @@ function deny(message, status = 400, state = 'error') {
 }
 
 /** @summary Send a bounded GitHub request and retain rate-limit and uncertain-write metadata. */
-async function githubRequest(fetcher, token, path, init = {}, missing = false) {
+export async function githubRequest(fetcher, token, path, init = {}, missing = false) {
   const method = (init.method || 'GET').toUpperCase()
   if (!token && method !== 'GET') {
     throw new IssueAccessError('GitHub write requires authenticated OAuth credentials', 401)
@@ -82,7 +82,7 @@ async function githubRequest(fetcher, token, path, init = {}, missing = false) {
 }
 
 /** @summary Resolve the OAuth actor, target repository role and actual App Installation permissions. */
-async function inspectActor({ owner, repo, token, fetcher, resolve = resolveInstalledRepository }) {
+export async function inspectActor({ owner, repo, token, fetcher, resolve = resolveInstalledRepository }) {
   const installed = await resolve({ owner, repo, fetcher })
   const user = (await githubRequest(fetcher, token, '/user')).data
   if (!Number.isSafeInteger(user?.id) || user.id<=0 || !/^[a-z\d-]{1,39}$/i.test(user.login || '')) {
@@ -173,7 +173,7 @@ async function targetState({owner,repo,token,fetcher,actor}){
   return target
 }
 const userRead=(fetcher,token)=>(_access,path,missing=false)=>githubRequest(fetcher,token,path,{},missing)
-async function currentSource(args){
+export async function currentSource(args){
   const target=await targetState(args)
   return readVentureSource({},args.owner,args.repo,{metadata:target,read:userRead(args.fetcher,args.token)})
 }
@@ -182,7 +182,7 @@ function assertBase(body,current){
     body.expectedHeadSha!==current.headSha||body.expectedFileSha!==current.fileSha)
     deny('默认分支或 Venture 配置已变化，请重新读取',409,'stale_preview')
 }
-async function capability(args,actor,current){
+export async function capability(args,actor,current){
   const selected=(await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/branches/'+encodeURIComponent(current.branch))).data
   if(selected?.name!==current.branch||selected.commit?.sha!==current.headSha||typeof selected.protected!=='boolean')
     deny('默认分支保护状态或 HEAD 无法核验',409,'protection_unknown')
@@ -200,7 +200,7 @@ async function inspectIssue(args,number){
   const raw=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+number,{},true)
   return raw?{raw:raw.data,issue:sourceIssue(raw.data,args.owner,args.repo,number)}:null
 }
-async function requireSourceIssue(args,number,{open=false}={}){
+export async function requireSourceIssue(args,number,{open=false}={}){
   const found=await inspectIssue(args,number)
   if(!found?.issue?.locked||open&&found.issue.state!=='open')
     deny('运营 Issue 不存在、未锁定或不可发布',409,'source_invalid')
@@ -239,10 +239,11 @@ async function readWorkFile(args,branch){
   if(text===null||parseVentureConfig(text,args.owner,args.repo).state!=='ready')deny('维护配置无法核验',409)
   return {headSha:selected.commit.sha,fileSha:file.data.sha,text}
 }
-async function putVenture(args,branch,current,text){
-  const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+CONFIG_PATH,
-    jsonInit('PUT',{message:'chore(venture): maintain venture.config.yaml',branch,
-      content:Buffer.from(text,'utf8').toString('base64'),...(current.fileSha?{sha:current.fileSha}:{})}))
+async function putVenture(args,branch,current,text,{writeToken=args.token,message='chore(venture): maintain venture.config.yaml'}={}){
+  let result
+  try{result=await githubRequest(args.fetcher,writeToken,pathFor(args.owner,args.repo)+CONFIG_PATH,
+    jsonInit('PUT',{message,branch,content:Buffer.from(text,'utf8').toString('base64'),...(current.fileSha?{sha:current.fileSha}:{})}))}
+  catch(error){if(error.status===409)error.definiteConflict=true;throw error}
   if(!SHA.test(result.data?.commit?.sha||'')||!SHA.test(result.data?.content?.sha||''))
     throw Error('Venture Commit 来源无法核验')
   const written=await readWorkFile(args,branch)
@@ -260,7 +261,7 @@ async function existingPR(args,branch,work){
     result.data.length&&!safePR(result.data[0],args,branch,work))deny('已有维护 PR 无法核验',409)
   return result.data[0]||null
 }
-async function saveVenture(args,actor,cap,current,text){
+export async function saveVenture(args,actor,cap,current,text,{writeToken=args.token,message}={}){
   if(!cap.canSaveConfig)deny('缺少 Venture 配置维护权限',403,'permission_denied')
   const parsed=parseVentureConfig(text,args.owner,args.repo)
   if(parsed.state!=='ready')deny('Venture 配置无效：'+parsed.error,422,'invalid_config')
@@ -274,11 +275,11 @@ async function saveVenture(args,actor,cap,current,text){
   const base=pathFor(args.owner,args.repo)
   if(!checked.protectedBranch){
     try{
-      const saved=await putVenture(args,current.branch,current,text)
+      const saved=await putVenture(args,current.branch,current,text,{writeToken,message})
       const verified=await currentSource({...args,actor})
       if(verified.branch!==current.branch||verified.fileSha!==saved.fileSha||verified.configText!==text)throw Error('默认分支回读不一致')
       return {state:'sync_pending',...saved,branch:current.branch,headSha:verified.headSha,requestedBy:actor.user.login}
-    }catch(error){return {state:'partial_failure',error:error.message, outcomeUnknown:true}}
+    }catch(error){if(error.definiteConflict)deny('Venture 文件 SHA 冲突，请重新读取',409,'stale_preview');return {state:'partial_failure',error:error.message, outcomeUnknown:true}}
   }
   const work='labourchain/venture-'+digest([args.owner.toLowerCase(),args.repo.toLowerCase(),current.branch,current.headSha,current.fileSha,text]).slice(0,24)
   const branchUrl='https://github.com/'+args.owner+'/'+args.repo+'/tree/'+work
@@ -292,7 +293,7 @@ async function saveVenture(args,actor,cap,current,text){
     }
     let ref=await githubRequest(args.fetcher,args.token,base+'/git/ref/heads/'+encodeURIComponent(work),{},true)
     if(!ref){
-      await githubRequest(args.fetcher,args.token,base+'/git/refs',jsonInit('POST',{ref:'refs/heads/'+work,sha:current.headSha}))
+      await githubRequest(args.fetcher,writeToken,base+'/git/refs',jsonInit('POST',{ref:'refs/heads/'+work,sha:current.headSha}))
       ref=await githubRequest(args.fetcher,args.token,base+'/git/ref/heads/'+encodeURIComponent(work))
     }
     if(ref.data?.ref!=='refs/heads/'+work||!SHA.test(ref.data?.object?.sha||''))deny('维护分支来源未知',409)
@@ -311,11 +312,11 @@ async function saveVenture(args,actor,cap,current,text){
       if(rules.length||branchData.protected!==false||branchData.commit?.sha!==current.headSha)deny('维护分支规则或 HEAD 不允许写入',409)
       const now=await currentSource({...args,actor})
       if(now.branch!==current.branch||now.headSha!==current.headSha||now.fileSha!==current.fileSha)deny('默认分支已经变化',409)
-      saved=await putVenture(args,work,current,text)
+      saved=await putVenture(args,work,current,text,{writeToken,message})
     }
     const now=await currentSource({...args,actor})
     if(now.branch!==current.branch||now.headSha!==current.headSha||now.fileSha!==current.fileSha)deny('默认分支已变化，禁止创建 PR',409)
-    const result=await githubRequest(args.fetcher,args.token,base+'/pulls',jsonInit('POST',{
+    const result=await githubRequest(args.fetcher,writeToken,base+'/pulls',jsonInit('POST',{
       title:'chore(venture): maintain configuration',head:work,base:current.branch,
       body:'Requested by @'+actor.user.login+'. Review venture.config.yaml before merging. Channel Label synchronization is separate.'}))
     pr=result.data
@@ -467,7 +468,8 @@ async function summary(args,access,read){
       if(!file)return {implemented,state:'config_missing'}
       const text=file.data?.path===name&&!file.data.target&&!file.data.submodule_git_url?decodeConfigFile(file.data):null
       if(text===null)return {implemented,state:'invalid_config'}
-      const result=parse(text)
+      let result
+      try{result=parse(text)}catch{return {implemented,state:'invalid_config'}}
       return {implemented,state:result?.state==='invalid_config'?'invalid_config':'ready'}
     }catch(error){return {implemented,state:'error',error:error.message}}
   }
@@ -522,7 +524,8 @@ export function createVentureConfigHandler(deps={}){
       const context=await contextFn(request,{dynamicInstallation:true})
       if(context.error)return context.error
       const {body,token}=context
-      if(!['save_config','sync_labels','initialize','resume_initialize','publish_update'].includes(body.action))deny('未知 Venture 操作')
+      const actions=deps.publication?['publish_update']:['save_config','sync_labels','initialize','resume_initialize']
+      if(!actions.includes(body.action))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve}
       const actor=await inspectActor(args);scope(body,actor)
       const current=await currentSource({...args,actor});assertBase(body,current)
