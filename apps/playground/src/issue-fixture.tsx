@@ -50,7 +50,7 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
       if (number === 6) throw issueRequestError('Fixture upstream unavailable', 502)
       if (number === 7) throw issueRequestError('Fixture access denied', 403)
       const issue: GithubIssue = {
-        number, title: '受控 Issue #' + number,
+        repositoryAccess: 'installed', number, title: '受控 Issue #' + number,
         body: '这是一份完整的模拟 GitHub Issue 正文。',
         state: number === 2 ? 'closed' : 'open',
         html_url: 'https://github.com/' + owner + '/' + repo + '/issues/' + number,
@@ -81,7 +81,7 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
         throw issueRequestError('Fixture 404', 404)
       }
       const items = data(owner, repo, number).slice((page - 1) * 100, page * 100)
-      return { items, hasMore: page * 100 < data(owner, repo, number).length }
+      return { repositoryAccess:'installed' as const, items, hasMore: page * 100 < data(owner, repo, number).length }
     },
     async getSession(signal) { await wait(signal); return loggedIn },
     async verify(owner, repo, signal) {

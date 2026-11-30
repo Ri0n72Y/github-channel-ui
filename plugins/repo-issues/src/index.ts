@@ -54,14 +54,15 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
         availability:'invalid_target',actionUrl:null,targetUrl:''})
       return
     }
-    publish({...snapshot,repos:[],selected:'',issues:[],loading:true,error:'',
+    const sameTarget=snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
+    publish({...snapshot,...(sameTarget?{}:{repos:[],selected:'',issues:[]}),loading:true,error:'',
       availability:'checking',actionUrl:null,targetUrl:target.url})
     try{
       const issues=await api.getIssues(target.owner,target.name,request.signal)
       if(!current(request))return
       const repo={owner:target.owner,name:target.name,full_name:target.full_name}
       publish({...snapshot,repos:[repo],selected:repo.full_name,issues,
-        loading:false,error:'',availability:'connected',actionUrl:null})
+        loading:false,error:'',availability:issues.repositoryAccess==='installed'?'connected':issues.repositoryAccess==='unconfirmed'?'read_only':'read_unknown',actionUrl:null})
     }catch(error){
       if(!current(request))return
       const issue=error as Partial<RepoLookupError>

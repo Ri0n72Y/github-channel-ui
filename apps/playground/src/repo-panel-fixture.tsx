@@ -1,3 +1,4 @@
+import { withRepositoryAccess } from '../../../plugins/github-access/src/repository-access'
 import type { Context } from '@deepseek-ai/cordis'
 import { RepoPanel } from '../../../plugins/repo-panel/src/index'
 import { createRepoIssuesStore } from '../../../plugins/repo-issues/src/index'
@@ -44,7 +45,7 @@ return Object.freeze<RepoIssuesApi>({
   },
   async getIssues(_owner: string, name: string, signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    return [...(issues[name] || [])]
+    return withRepositoryAccess([...(issues[name] || [])],query.get('fixtureCase')==='unconfirmed'?'unconfirmed':'installed')
   },
   async getSession(signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')

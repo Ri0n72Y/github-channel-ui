@@ -187,7 +187,7 @@ function LabourHistoryView({ model, actions }: Props) {
 }
 
 /** @summary Render Issue identity, conversation and labour forms from typed props, without business dependencies. */
-export default function IssueDetailView({ model, actions, accessNotice, paginationBlocked=false }: Props & {accessNotice?:ReactNode;paginationBlocked?:boolean}) {
+export default function IssueDetailView({ model, actions, accessNotice, accessBlocked=false, paginationBlocked=false }: Props & {accessNotice?:ReactNode;accessBlocked?:boolean;paginationBlocked?:boolean}) {
   const [tab, setTab] = useState<IssueTab>('discussion')
   const [canScrollDown,setCanScrollDown]=useState(false)
   const [compact,setCompact]=useState(false)
@@ -298,7 +298,7 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
   }
   const publication=model.publication && <section className={styles.publicationReceipt} role="status" aria-live="polite">
     <strong>动态已发布 · #{model.publication.number}</strong>
-    {model.load.phase==='error'&&model.load.statusCode===404&&!accessNotice&&
+    {model.load.phase==='error'&&model.load.statusCode===404&&!accessBlocked&&
       <p>动态已发布，内容暂未加载，请稍候再刷新页面。</p>}
     {model.publication.channelMessage&&<p>{model.publication.channelMessage}</p>}
     {model.publication.draftClearFailed&&<p>已发布，但无法清除本机草稿，旧内容可能仍会恢复。</p>}
@@ -315,7 +315,7 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
     {!ready && publication}
     {!ready && accessNotice}
     {model.load.phase === 'loading' && <p role="status">正在读取讨论与相关记录…</p>}
-    {model.load.phase === 'error' && !accessNotice && <section className={styles.errorPanel}>
+    {model.load.phase === 'error' && !accessBlocked && <section className={styles.errorPanel}>
       <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'404 · Issue 不存在' : 'Issue 无法加载'}</h1>
       <p role="alert">{model.load.error}（HTTP {model.load.statusCode}）</p>
       <button type="button" onClick={actions.onRetry}>重试读取</button>
@@ -341,8 +341,8 @@ export default function IssueDetailView({ model, actions, accessNotice, paginati
       {accessNotice}
       {model.issue.pagination.warnings.length>0&&<ul className={styles.warnings}>{model.issue.pagination.warnings.map(message=><li key={message}>{message}</li>)}</ul>}
       {model.form.refreshing&&<p role="status" className={styles.meta}>正在重新读取讨论，暂保留上次读取内容。</p>}
-      {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessNotice&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}
-      {!accessNotice&&(model.load.error||!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore)&&<div>
+      {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessBlocked&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}
+      {!accessBlocked&&(model.load.error||!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore)&&<div>
         {model.load.error&&<p className={styles.error} role="alert">重新读取失败：{model.load.error}。</p>}
         <button type="button" onClick={actions.onRetry} disabled={model.form.pending||model.form.refreshing}>重新读取讨论</button>
       </div>}

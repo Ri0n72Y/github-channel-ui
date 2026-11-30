@@ -1,7 +1,7 @@
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { readPublicationReceipt, publicationChannelMessage } from '../../repo-issues/src/publication-receipt'
 import { loginHref } from '../../github-access/src/access'
-import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
+import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useHref, useLocation, useParams } from 'react-router'
@@ -27,7 +27,7 @@ const empty: Load = { key: '', loading: true, refreshing: false, issue: null, co
   fetchingMore: false, lastRead: '', error: null, pageError: '' }
 type Auth = {
   key: string; status: 'checking' | 'anonymous' | 'authorized' | 'denied' | 'error'; message: string
-  userId?: number; epoch?: number
+  userId?: number; epoch?: number; readEpoch?:number
 }
 
 function safeGitHubUrl(value: unknown): string | null {
@@ -73,8 +73,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     if(publishedRefresh.current){
       publishedRefresh.current=null
       controller.current?.abort()
-      setReload(n=>n+1)
     }
+    setReload(n=>n+1)
     lastUserId.current=null
     writeInFlight.current?.abort.abort()
     writeInFlight.current=null
@@ -104,7 +104,10 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const homeHref=useHref('/')
   const repositoryHref=useHref(resourcePath(owner||'',repo||'')||'/')
   const routeKey = target + '/issues/' + (number || '')
-  const {reason:accessReason,report}=useRepoAccess(routeKey+'/'+reload)
+  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(routeKey+'/'+reload)
+
+  const readInstalled=values.detail==='installed'&&values.comments==='installed'&&!accessReason
+  const readUncertain=Object.values(values).includes('unknown')
 
   useEffect(() => {
     const current = ++revision.current
@@ -131,6 +134,9 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
         const loaded = await loadIssueContent(service, owner, repo, numberValue, abort.signal)
         if (!loaded) throw issueRequestError('该地址不是有效的 GitHub Issue', 404)
         const { issue, first } = loaded
+        if (current !== revision.current || abort.signal.aborted) return
+        observe('detail',issue.repositoryAccess)
+        observe('comments',first.repositoryAccess)
         let page = 1, hasMore = first.hasMore
         const comments = [...first.items]
         while (page < pageLimit && hasMore) {
@@ -138,6 +144,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
           const next = await service.getComments(owner, repo, numberValue, page + 1, abort.signal)
           abort.signal.throwIfAborted()
           if (current !== revision.current) return
+          observe('comments',next.repositoryAccess)
           comments.push(...next.items)
           page++
           hasMore = next.hasMore
@@ -152,6 +159,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
           lastRead: new Date().toISOString(), error: null, pageError: '' })
       } catch (error) {
         if (current !== revision.current || abort.signal.aborted) return
+        observe('detail',undefined)
         report(error)
         if(published && publishedRefresh.current===published){setNotices(previous=>{
           const current=previous[published.kind]
@@ -164,34 +172,34 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       }
     })()
     return () => { abort.abort(); writeInFlight.current?.abort.abort(); revision.current++ }
-  }, [service, owner, repo, number, valid, numberValue, routeKey, reload, report])
+  }, [service, owner, repo, number, valid, numberValue, routeKey, reload, report, observe])
 
   useEffect(() => {
     const abort = new AbortController()
-    setAuth({ key: routeKey, status: 'checking', message: '',epoch:authRevision })
-    if (!valid || !owner || !repo) return () => abort.abort()
+    setAuth({ key: routeKey, status: 'checking', message: '',epoch:authRevision,readEpoch:reload })
+    if (!valid || !owner || !repo || !readInstalled) return () => abort.abort()
     void (async () => {
       try {
         if (!await service.getSession(abort.signal)) {
-          if (!abort.signal.aborted) setAuth({ key: routeKey, status: 'anonymous', message: '',epoch:authRevision })
+          if (!abort.signal.aborted) setAuth({ key: routeKey, status: 'anonymous', message: '',epoch:authRevision,readEpoch:reload })
           return
         }
         const verified = await service.verify(owner, repo, abort.signal)
         if (!abort.signal.aborted) setAuth(verified.repository.accessible &&
           Number.isSafeInteger(verified.user?.id) && verified.user.id>0 &&
           verified.repository.full_name?.toLowerCase()===target.toLowerCase()
-          ? { key: routeKey, status: 'authorized',userId:verified.user.id,epoch:authRevision,
+          ? { key: routeKey, status: 'authorized',userId:verified.user.id,epoch:authRevision,readEpoch:reload,
             message: '当前账号身份与项目访问权限已确认。' }
-          : { key: routeKey, status: 'denied',epoch:authRevision,
+          : { key: routeKey, status: 'denied',epoch:authRevision,readEpoch:reload,
             message: '当前账号身份或项目访问权限无法确认。' })
       } catch (error) {
         if (!abort.signal.aborted) setAuth({
-          key: routeKey, status: 'error', message: asIssueError(error).message,epoch:authRevision,
+          key: routeKey, status: 'error', message: asIssueError(error).message,epoch:authRevision,readEpoch:reload,
         })
       }
     })()
     return () => abort.abort()
-  }, [service, owner, repo, valid, routeKey, authRevision])
+  }, [service, owner, repo, valid, routeKey, authRevision, reload, readInstalled])
 
   const issue = state.key === routeKey && !state.loading ? state.issue : null
   const completePages = Boolean(issue && !state.refreshing && !state.hasMore && !state.pageError && !state.error && !accessReason &&
@@ -199,7 +207,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const summary = useMemo(() => summarizeIssueComments(
     state.key === routeKey ? state.comments : [], completePages),
   [state.key, state.comments, routeKey, completePages])
-  const authStatus = auth.key === routeKey && auth.epoch===authRevision ? auth.status : 'checking'
+  const authStatus = auth.key === routeKey && auth.epoch===authRevision && auth.readEpoch===reload ? auth.status : 'checking'
   const identity = authStatus==='authorized' && auth.userId && valid && owner && repo && resourcePath(owner,repo,'issue',numberValue)
     ? {owner,repo,number:numberValue,userId:auth.userId} : null
   if(identity)lastUserId.current=identity.userId
@@ -207,7 +215,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const commentBody=buildCommentReply(draft,quote)
   const loginUrl = loginHref(location.pathname)
   const canWrite = authStatus === 'authorized' && Boolean(identity) && Boolean(issue) &&
-    !state.refreshing && !accessReason && !state.error
+    readInstalled && !state.refreshing && !accessReason && !state.error && !state.pageError
   useEffect(()=>{
     activeScope.current=scope
     setDraft('')
@@ -220,9 +228,9 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   },[scope])
 
   const permission: PermissionView = {
-    state: authStatus,
+    state: readOnly||readUncertain?'denied':authStatus,
     allowed: canWrite,
-    reason: accessReason ? '仓库访问授权需要恢复；已读内容暂时保留，禁止提交。'
+    reason: readOnly||readUncertain ? '当前仅可阅读，暂不能提交。' : accessReason ? '仓库访问授权需要恢复；已读内容暂时保留，禁止提交。'
       : state.error && issue ? '重新读取失败；已读内容可能过时，暂不能提交。'
       : authStatus === 'checking' ? '正在检查登录和提交权限。'
       : authStatus === 'anonymous' ? '登录 GitHub 后可参与讨论或登记劳动，提交仍需要相应项目权限。'
@@ -230,8 +238,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       : authStatus === 'error' ? '无法确认写入权限：' + auth.message + '。'
       : state.refreshing ? '正在刷新讨论，暂不能提交。'
       : canWrite ? '' : '讨论尚未成功加载，暂不能提交。',
-    loginHref: authStatus === 'anonymous' || authStatus === 'denied' ||
-      authStatus === 'error' ? loginUrl : null,
+    loginHref: readInstalled&&(authStatus === 'anonymous' || authStatus === 'denied' ||
+      authStatus === 'error') ? loginUrl : null,
     loginText: authStatus === 'anonymous' ? 'GitHub 登录' : '重新授权',
   }
 
@@ -245,7 +253,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     try {
       const next = await service.getComments(owner, repo, numberValue, page,
         controller.current?.signal || new AbortController().signal)
-      if (current !== revision.current) return
+      if (current !== revision.current || controller.current?.signal.aborted) return
+      observe('comments',next.repositoryAccess)
       setState(previous => previous.key !== routeKey || previous.page !== page - 1
         ? previous : ({ ...previous, fetchingMore: false, page,
           comments: uniqueComments([...previous.comments, ...next.items]),
@@ -253,6 +262,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     } catch (error) {
       if (current === revision.current) {
         if (pageInFlight.current === page) pageInFlight.current = null
+        observe('comments',undefined)
         report(error)
         setState(previous => ({
           ...previous, fetchingMore: false, pageError: asIssueError(error).message,
@@ -434,7 +444,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     onSubmitLabour: submitLabour,
   }
   const accessNotice=accessReason&&owner&&repo?<RepoAccessNotice owner={owner} repo={repo}
-    reason={accessReason} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:null
+    reason={accessReason} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:
+    owner&&repo&&(readOnly||readUncertain)&&issue?<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:null
   return <IssueDetailView key={routeKey} model={model} actions={actions} accessNotice={accessNotice}
-    paginationBlocked={Boolean(accessReason||state.error)}/>
+    accessBlocked={Boolean(accessReason)} paginationBlocked={Boolean(accessReason||state.error)}/>
 }

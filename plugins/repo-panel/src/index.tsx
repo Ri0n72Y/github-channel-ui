@@ -1,6 +1,6 @@
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl, resourcePath } from '../../repo-issues/src/target.mjs'
-import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
+import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { repoAccessReason, loginHref } from '../../github-access/src/access'
 import { useParams, useLocation, useNavigate } from 'react-router'
 import type { Context } from '@deepseek-ai/cordis'
@@ -24,7 +24,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     ? {...snapshot,repos:[],selected:'',issues:[],error:'',availability:'checking',actionUrl:null,targetUrl:'',loading:true}:snapshot
   // Only the verified current repository supplies list and publication navigation.
   const workspaceTarget=parseGitHubRepositoryUrl(s.targetUrl)
-  const workspaceAvailable=Boolean(workspaceTarget&&!s.loading&&s.availability==='connected'&&
+  const workspaceAvailable=Boolean(workspaceTarget&&['connected','read_only','read_unknown','checking'].includes(s.availability)&&
     s.repos.some(item=>item.full_name.toLowerCase()===workspaceTarget.full_name.toLowerCase()&&
       item.full_name===s.selected))
   const accessReason=repoAccessReason(Object.assign(new Error(s.error),{state:s.availability}))
@@ -37,7 +37,8 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   const [inputError,setInputError]=useState('')
   useEffect(()=>subscribeSessionChanged(()=>{
     setSession('checking');setSessionRevision(n=>n+1);setVerification({status:'idle'})
-  }),[])
+    void store.refresh()
+  }),[store])
 
   function submitRepository(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -57,7 +58,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
 
   async function verifyUserAndRepo() {
     const repo = s.repos.find(item => item.full_name === s.selected)
-    if (!repo || session !== 'connected') return
+    if (!repo || session !== 'connected' || s.availability!=='connected') return
     const revision = ++verifyRevision.current
     verifyAbort.current?.abort()
     const controller=new AbortController()
@@ -120,7 +121,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     {s.availability === 'checking' && <p role="status">正在读取项目…</p>}
     {s.actionUrl && !accessReason && <p><a href={s.actionUrl} target="_blank" rel="noopener noreferrer">
       前往 GitHub 安装或管理授权</a></p>}
-    {session === 'connected' && <details className={styles.verification}>
+    {session === 'connected' && s.availability==='connected' && <details className={styles.verification}>
       <summary>高级：检查账号与仓库权限</summary>
       <button type="button" disabled={!s.selected || verification.status === 'loading'}
         onClick={() => void verifyUserAndRepo()}>验证 GitHub 身份与仓库权限</button>
@@ -140,14 +141,15 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     </details>}
     {s.loading && s.availability === 'connected' && <p role="status">正在读取讨论…</p>}
     {accessReason&&s.targetUrl&&<RepoAccessNotice owner={s.targetUrl.split('/')[3]} repo={s.targetUrl.split('/')[4]} reason={accessReason} onRetry={refreshRepository} retryDisabled={s.loading}/>}
+    {workspaceTarget&&['read_only','read_unknown'].includes(s.availability)&&<RepositoryReadNotice owner={workspaceTarget.owner} repo={workspaceTarget.name} access={s.availability==='read_only'?'unconfirmed':'unknown'} onRetry={refreshRepository} retryDisabled={s.loading}/>}
     {s.error && !accessReason && <p role="alert">{s.error}</p>}
     {workspaceTarget && <IssueWorkspace
         key={workspaceTarget.full_name.toLowerCase()}
         repo={workspaceTarget}
         available={workspaceAvailable}
         issues={workspaceAvailable?s.issues:[]}
-        loggedIn={session === 'connected'} />}
-    <footer>可阅读已授权的公开项目；发布和回复需要登录并通过权限检查。</footer>
+        loggedIn={session === 'connected'} interactionBlocked={s.availability!=='connected'||s.loading} />}
+    <footer>可阅读公开项目；发布和回复需要项目授权、登录并通过权限检查。</footer>
   </div>
 }
 
