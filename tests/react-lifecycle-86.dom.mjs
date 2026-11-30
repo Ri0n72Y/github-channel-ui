@@ -109,6 +109,7 @@ function issueService(opts={}){
    const o=url.searchParams.get('owner'),r=url.searchParams.get('repo'),n=Number(url.searchParams.get('number'))
    if(url.pathname==='/api/github-verify'&&method==='GET'){
     assert.equal(o,'sample');assert.equal(r,'repo')
+    if(opts.verify)await opts.verify()
     return Response.json({user:{id:opts.userId?opts.userId():1,login:'fixture-user'},
      repository:{accessible:true,full_name:o+'/'+r,permissions:null}})
    }
@@ -2372,10 +2373,10 @@ test('committed member result explains a non-main reading preference without cha
 })
 
 test('unconfirmed comment page dominates installed Issue evidence, retains draft and recovers only through fresh read and capability',async()=>{
- let access='installed'
- const svc=issueService({authorized:true,
+ let access='installed',verification=null
+ const svc=issueService({authorized:true,verify:()=>verification?.promise,
    commentHeaders:page=>({'X-LabourChain-Repository-Access':page===2?access:'installed'}),
-   comments:async(_n,page)=>({items:[comment(page)],hasMore:page===1})})
+   comments:async(_n,page)=>({items:[comment(page)],hasMore:page<3})})
  const app=await mount('/sample/repo/issues/1','/:owner/:repo/issues/:number',Issue,{service:svc})
  try{
   await flush()
@@ -2390,8 +2391,15 @@ test('unconfirmed comment page dominates installed Issue evidence, retains draft
   assert.equal(replySend(app).disabled,true)
   await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
   assert.deepEqual(svc.writes,[])
-  access='installed'
+  await act(async()=>buttonWith(app.host,'加载下一页评论').click())
+  await flush()
+  assert.equal(replySend(app).disabled,true)
+  assert.equal(app.host.querySelectorAll('[aria-label="仓库只读访问"]').length,1)
+  access='installed';verification=deferred()
   await act(async()=>buttonWith(app.host,'重新核验并读取').click())
+  await flush()
+  assert.equal(replySend(app).disabled,true)
+  verification.resolve();await flush()
   await flush()
   assert.equal(app.host.querySelector('[aria-label="仓库只读访问"]'),null)
   assert.equal(replyArea(app).value,'keep my draft')
@@ -2461,4 +2469,27 @@ test('project home keeps public data while conflicting read evidence blocks inte
   assert.ok(calls.includes('/api/repo-member-permission'))
   assert.ok(calls.every(path=>['/api/repo-home','/api/repo-feed','/api/repo-member-permission'].includes(path)))
  }finally{await app.close()}
+})
+
+test('Members isolates a changed display branch before reads settle but retains same-branch data',async()=>{
+ const key='labourchain:display-branch:sample/repo',old=localStorage.getItem(key)
+ let pending=null,app
+ const data=branch=>({repositoryAccess:'installed',repository:{name:'repo',full_name:'sample/repo'},branch,
+   team:{state:'ready',members:[{id:branch,name:'Member '+branch}]},readme:{state:'missing'}})
+ const api={getHome:async(_o,_r,branch)=>pending?pending.promise:data(branch),getCapability:async()=>({user:{id:1,login:'operator'},mode:'commit',branch:'main'})}
+ try{
+  localStorage.setItem(key,'main')
+  app=await mount('/sample/repo/members','/:owner/:repo/members',Members,{api})
+  assert.match(app.host.textContent,/Member main/)
+  pending=deferred()
+  localStorage.setItem(key,'feature/docs')
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  assert.doesNotMatch(app.host.textContent,/Member main/)
+  pending.resolve(data('feature/docs'));await flush()
+  assert.match(app.host.textContent,/Member feature\/docs/)
+  pending=deferred()
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  assert.match(app.host.textContent,/Member feature\/docs/)
+  pending.resolve(data('feature/docs'));await flush()
+ }finally{await app?.close();if(old===null)localStorage.removeItem(key);else localStorage.setItem(key,old)}
 })

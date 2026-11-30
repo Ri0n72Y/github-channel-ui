@@ -1,6 +1,8 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { repoIssuesApi, type Repo, type Issue, type RepoIssuesApi,
   type RepoLookupError } from './api'
+import { repoAccessReason } from '../../github-access/src/access'
+import { requestStatus } from '../../shared/src/browser-http'
 import { parseGitHubRepositoryUrl } from './target.mjs'
 export type { Repo, Issue } from './api'
 
@@ -66,9 +68,12 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
     }catch(error){
       if(!current(request))return
       const issue=error as Partial<RepoLookupError>
-      publish({...snapshot,repos:[],selected:'',issues:[],loading:false,
+      const status=requestStatus(error)
+      const retain=sameTarget&&Boolean(snapshot.selected)&&!repoAccessReason(error)&&
+        (status===408||status===429||status>=500)
+      publish({...snapshot,...(retain?{}:{repos:[],selected:'',issues:[]}),loading:false,
         error:error instanceof Error?error.message:'仓库安装授权核验失败',
-        availability:typeof issue.state==='string'?issue.state:'verification_error',
+        availability:retain?'stale':typeof issue.state==='string'?issue.state:'verification_error',
         actionUrl:typeof issue.actionUrl==='string'?issue.actionUrl:null})
     }
   }

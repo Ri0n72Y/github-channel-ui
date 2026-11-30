@@ -24,7 +24,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     ? {...snapshot,repos:[],selected:'',issues:[],error:'',availability:'checking',actionUrl:null,targetUrl:'',loading:true}:snapshot
   // Only the verified current repository supplies list and publication navigation.
   const workspaceTarget=parseGitHubRepositoryUrl(s.targetUrl)
-  const workspaceAvailable=Boolean(workspaceTarget&&['connected','read_only','read_unknown','checking'].includes(s.availability)&&
+  const workspaceAvailable=Boolean(workspaceTarget&&['connected','read_only','read_unknown','checking','stale'].includes(s.availability)&&
     s.repos.some(item=>item.full_name.toLowerCase()===workspaceTarget.full_name.toLowerCase()&&
       item.full_name===s.selected))
   const accessReason=repoAccessReason(Object.assign(new Error(s.error),{state:s.availability}))
@@ -142,6 +142,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     {s.loading && s.availability === 'connected' && <p role="status">正在读取讨论…</p>}
     {accessReason&&s.targetUrl&&<RepoAccessNotice owner={s.targetUrl.split('/')[3]} repo={s.targetUrl.split('/')[4]} reason={accessReason} onRetry={refreshRepository} retryDisabled={s.loading}/>}
     {workspaceTarget&&['read_only','read_unknown'].includes(s.availability)&&<RepositoryReadNotice owner={workspaceTarget.owner} repo={workspaceTarget.name} access={s.availability==='read_only'?'unconfirmed':'unknown'} onRetry={refreshRepository} retryDisabled={s.loading}/>}
+    {s.availability==='stale'&&<p role="status">重新读取失败，当前显示上次读取的讨论，暂不能参与互动。请重新核验。</p>}
     {s.error && !accessReason && <p role="alert">{s.error}</p>}
     {workspaceTarget && <IssueWorkspace
         key={workspaceTarget.full_name.toLowerCase()}

@@ -27,7 +27,7 @@ const response = (status, data, extra = {}) => new Response(JSON.stringify(data)
 })
 function makeGitHubMock(options = {}) {
   const calls = [], writes = []
-  let conflicted = false
+  let conflicted = false, installationChecks=0
   const fetcher = observeHttp(async (url, init = {}) => {
     const u = new URL(url)
     assert.equal(u.host, 'api.github.com', 'all upstream GitHub calls are absolute API endpoints')
@@ -35,8 +35,11 @@ function makeGitHubMock(options = {}) {
     calls.push({ method, path, query: u.search, auth: init.headers?.Authorization })
     if (['PUT','POST','PATCH','DELETE'].includes(method)) writes.push({ method, path, auth: init.headers?.Authorization, body: init.body ? JSON.parse(init.body) : undefined })
     if (method === 'GET' && path === '/repos/octocat/hello') return response(200, repo)
-    if (method === 'GET' && path === '/repos/octocat/hello/installation') return response(200,
-      { id: 17, account: { login: 'octocat' }, suspended_at: null })
+    if (method === 'GET' && path === '/repos/octocat/hello/installation') {
+      installationChecks++
+      if(options.revokeSecond&&installationChecks===2)return response(404,{message:'Not Found'})
+      return response(200,{ id: 17, account: { login: 'octocat' }, suspended_at: null })
+    }
     if (method === 'POST' && path === '/app/installations/17/access_tokens') return response(201,
       { token: method + '-installation-token' })
     if (method === 'GET' && path === '/repos/octocat/hello/branches/main') return response(200,
@@ -242,4 +245,20 @@ test('non-conflict PUT failures retain their status without retrying or inventin
       assert.deepEqual(mutations(mock).map(w=>[w.method,w.body.branch]),[['PUT','main']])
     })
   }
+})
+
+test('member permission and registration reject revocation at the second strict installation lookup',async()=>{
+ for(const operation of [permission,submit]){
+  await mocked({revokeSecond:true},async mock=>{
+   const result=await operation()
+   assert.equal(result.status,403)
+   assert.equal((await result.json()).state,'repo_access_required')
+   assert.deepEqual(mock.calls.map(c=>c.path),[
+    '/repos/octocat/hello','/repos/octocat/hello/installation','/user',
+    '/user/installations/17/repositories','/repos/octocat/hello','/repos/octocat/hello/installation'
+   ])
+   assert.equal(mock.calls[2].auth,'Bearer user-token')
+   assert.deepEqual(mock.writes,[])
+  })
+ }
 })

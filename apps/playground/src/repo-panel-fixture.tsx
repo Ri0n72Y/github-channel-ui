@@ -1,3 +1,4 @@
+import { requestFailure } from '../../../plugins/shared/src/browser-http'
 import { withRepositoryAccess } from '../../../plugins/github-access/src/repository-access'
 import type { Context } from '@deepseek-ai/cordis'
 import { RepoPanel } from '../../../plugins/repo-panel/src/index'
@@ -38,14 +39,17 @@ const issues: Record<string, Issue[]> = {
     html_url: 'https://github.com/sample/repo/issues/3' }],
 }
 const authorized = query.get('fixtureAuth') === '1'
+const unconfirmed=query.get('fixtureCase')==='unconfirmed'
+const requireInstallation=()=>{if(unconfirmed)throw requestFailure('项目尚未授权 GitHub App',403,{state:'repo_access_required'})}
 return Object.freeze<RepoIssuesApi>({
   async getRepositories(signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    requireInstallation()
     return repos
   },
   async getIssues(_owner: string, name: string, signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    return withRepositoryAccess([...(issues[name] || [])],query.get('fixtureCase')==='unconfirmed'?'unconfirmed':'installed')
+    return withRepositoryAccess([...(issues[name] || [])],unconfirmed?'unconfirmed':'installed')
   },
   async getSession(signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -53,6 +57,7 @@ return Object.freeze<RepoIssuesApi>({
   },
   async verify(owner: string, name: string, signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    requireInstallation()
     return { user: { id: 1, login: 'fixture-user' },
       repository: { full_name: owner + '/' + name, accessible: true,
         permissions: { admin: false, maintain: false, push: false,
@@ -60,6 +65,7 @@ return Object.freeze<RepoIssuesApi>({
   },
   async createIssue(target: Repo, title: string, _body: string, signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    requireInstallation()
     if (!authorized) throw new Error('Fixture 未授权，不能创建 Issue')
     const list = issues[target.name] || (issues[target.name] = [])
     const number = list.reduce((max, item) => Math.max(max, item.number), 0) + 1

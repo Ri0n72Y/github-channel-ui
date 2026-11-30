@@ -12,10 +12,12 @@ import { useMemberWriteAccess } from './useMemberWriteAccess'
 export default function MembersPage({ api }: { api: RepoHomeApi }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   const [revision, setRevision] = useState(0)
-  const [data, setData] = useState<RepoHomeData | null>(null)
+  const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const branch = readDisplayBranch(owner, repo)
+  const scope=JSON.stringify([owner,repo,branch])
+  const data=loaded?.scope===scope?loaded.data:null
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const readInstalled=values.home==='installed'&&!accessReason
@@ -25,11 +27,11 @@ export default function MembersPage({ api }: { api: RepoHomeApi }) {
     const controller = new AbortController()
     setLoading(true); setError('')
     void api.getHome(owner, repo, branch, controller.signal).then(result => {
-      if (!controller.signal.aborted) {observe('home',result.repositoryAccess);setData(result)}
+      if (!controller.signal.aborted) {observe('home',result.repositoryAccess);setLoaded({scope,data:result})}
     }).catch(e => { if (!controller.signal.aborted) {observe('home',undefined);if(!report(e))setError(e instanceof Error ? e.message : String(e))} })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [api, owner, repo, branch, revision, report, observe])
+  }, [api, owner, repo, branch, scope, revision, report, observe])
   return <section className={[styles.page, styles.membersPage].join(' ')}>
     <nav className={styles.membersBreadcrumb} aria-label="成员页面导航">
       <Link to={base}>项目主页</Link><span aria-hidden="true"> / </span><span>团队成员</span>

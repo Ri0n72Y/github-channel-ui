@@ -169,3 +169,36 @@ test('unconfirmed and missing read headers remain readable without claiming inst
   assert.equal(store.getSnapshot().availability,'connected')
  }finally{store.dispose()}
 })
+
+test('same-target transient failures retain only the previous list and never grant interaction',async()=>{
+ let status=200
+ const api=createRepoIssuesApi(async()=>status===200?Response.json({issues:[issue]},
+   {headers:{'X-LabourChain-Repository-Access':'installed'}}):Response.json({error:'controlled '+status},{status}))
+ const store=createRepoIssuesStore(api)
+ try{
+  await store.connect('https://github.com/sample/repo')
+  for(const failure of [429,503]){
+   status=failure;await store.refresh()
+   assert.equal(store.getSnapshot().availability,'stale')
+   assert.deepEqual(store.getSnapshot().issues,[issue])
+   assert.equal(store.getSnapshot().error,'controlled '+failure)
+  }
+  status=200;await store.refresh()
+  assert.equal(store.getSnapshot().availability,'connected')
+  status=403;await store.refresh()
+  assert.deepEqual(store.getSnapshot().issues,[])
+  status=503;await store.connect('https://github.com/sample/other')
+  assert.deepEqual(store.getSnapshot().issues,[])
+ }finally{store.dispose()}
+})
+test('logged-in unconfirmed fixture permits reading but denies strict lookup, verification and creation',async()=>{
+ const {createRepoPanelFixtureApi}=await vite.ssrLoadModule('/apps/playground/src/repo-panel-fixture.tsx')
+ const api=createRepoPanelFixtureApi(new URLSearchParams('fixtureCase=unconfirmed&fixtureAuth=1'))
+ assert.equal(await api.getSession(signal()),true)
+ const before=await api.getIssues('sample','repo',signal())
+ assert.equal(before.repositoryAccess,'unconfirmed')
+ await assert.rejects(api.getRepositories(signal(),repo),{status:403,state:'repo_access_required'})
+ await assert.rejects(api.verify('sample','repo',signal()),{status:403,state:'repo_access_required'})
+ await assert.rejects(api.createIssue(repo,'Forbidden','',signal()),{status:403,state:'repo_access_required'})
+ assert.deepEqual(await api.getIssues('sample','repo',signal()),before)
+})
