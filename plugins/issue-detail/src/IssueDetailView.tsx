@@ -18,19 +18,13 @@ export function issueTabForKey(current: IssueTab, key: string): IssueTab | null 
 }
 
 function PermissionHint({ permission }: { permission: PermissionView }) {
-  if (permission.allowed) return <p className={styles.permission}>以 GitHub 身份公开提交，以确认结果为准。</p>
+  if (permission.allowed) return <p className={styles.permission}>以 GitHub 身份公开提交，以确认结果为准。离开页面或重新登录前请复制未提交草稿。</p>
   return <p className={styles.permission} role={permission.state === 'error' ? 'alert' : 'status'}>
     {permission.reason}
     {permission.loginHref && <> · <a href={permission.loginHref}>{permission.loginText}</a></>}
   </p>
 }
 
-function LoginComposer({permission,kind,hidden=false}:{permission:PermissionView;kind:'comment'|'labour';hidden?:boolean}){
-  return <div hidden={hidden} className={styles.loginComposer}>
-    <p role="status" className={styles.permission}>{permission.reason}</p>
-    {permission.loginHref&&<a href={permission.loginHref}>{kind==='comment'?'登录 GitHub 参与讨论':'登录 GitHub 登记劳动'}</a>}
-  </div>
-}
 function FormFeedback({ notice, kind }: { notice: FormNotice | null; kind: 'comment' | 'labour' }) {
   if (!notice || notice.kind !== kind) return null
   return <p className={notice.tone === 'error' ? styles.error : styles.success}
@@ -73,7 +67,11 @@ function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRe
   const form = model.form
   const tooLong = form.commentLength > 20000
   const preview = Array.from((form.quote?.excerpt || '').replace(/\s+/g, ' '))
-  if(form.permission.state==='anonymous')return <LoginComposer permission={form.permission} kind="comment" hidden={hidden}/>
+  if(!form.permission.allowed)return <div hidden={hidden}>
+    {form.draft&&<section aria-label="保留的评论草稿"><p>当前不可提交，已保留评论草稿。</p><pre>{form.draft}</pre></section>}
+    {form.quote&&<p>保留的引用：{form.quote.author} · {form.quote.excerpt}</p>}
+    <FormFeedback notice={form.notices.comment} kind="comment"/>
+  </div>
   return <form hidden={hidden} tabIndex={0} className={[styles.composer, styles.commentComposer].join(' ')} aria-label="参与讨论"
     onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); actions.onSubmitComment() }}>
     {form.quote && <div className={styles.quotePreview} aria-label="当前引用">
@@ -88,6 +86,7 @@ function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRe
       <PermissionHint permission={form.permission}/>
       {form.pending && form.pendingKind === 'comment' && <p role="status" className={styles.meta}>正在提交评论，请勿重复操作。</p>}
       <FormFeedback notice={form.notices.comment} kind="comment"/>
+      {form.unknownKinds.includes('comment')&&<button type="button" disabled={form.pending} onClick={()=>actions.onConfirmUnknown?.('comment')}>我已在 GitHub 核查，允许再次发表评论</button>}
 
     </div>
     <div className={styles.commentComposerRow}>
@@ -138,7 +137,10 @@ function LabourHistoryView({ model, actions }: Props) {
     {issue.labour.invalidCount > 0 && <p className={styles.warning} role="status">
       {issue.labour.invalidCount} 条候选劳动评论格式无效，仍保留在普通讨论中；统计不能视为完整。
     </p>}
-    {form.permission.state==='anonymous'?<LoginComposer permission={form.permission} kind="labour"/>:<form className={styles.composer} onSubmit={(event: FormEvent<HTMLFormElement>) => {
+    {!form.permission.allowed?<>
+      {(form.labour.hours!=='0.5'||form.labour.work||form.labour.outcome||form.labour.commits||form.labour.start||form.labour.end)&&<section aria-label="保留的劳动草稿"><p>当前不可提交，已保留劳动草稿。</p><pre>{Object.entries(form.labour).map(([key,value])=>key+': '+value).join('\n')}</pre></section>}
+      <FormFeedback notice={form.notices.labour} kind="labour"/>
+    </>:<form className={styles.composer} onSubmit={(event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
       actions.onSubmitLabour()
     }}>
@@ -181,6 +183,7 @@ function LabourHistoryView({ model, actions }: Props) {
       </div>
       <PermissionHint permission={form.permission}/>
       <FormFeedback notice={form.notices.labour} kind="labour"/>
+      {form.unknownKinds.includes('labour')&&<button type="button" disabled={form.pending} onClick={()=>actions.onConfirmUnknown?.('labour')}>我已在 GitHub 核查，允许再次登记劳动</button>}
 
     </form>}
   </>
@@ -339,6 +342,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
 
       </header>
       {accessNotice}
+      {!model.form.permission.allowed&&!accessNotice&&<><PermissionHint permission={model.form.permission}/>{['denied','error','anonymous'].includes(model.form.permission.state)&&<button type="button" disabled={model.form.pending||model.form.refreshing} onClick={actions.onRetry}>重新核验写入权限</button>}</>}
       {model.issue.pagination.warnings.length>0&&<ul className={styles.warnings}>{model.issue.pagination.warnings.map(message=><li key={message}>{message}</li>)}</ul>}
       {model.form.refreshing&&<p role="status" className={styles.meta}>正在重新读取讨论，暂保留上次读取内容。</p>}
       {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessBlocked&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}
@@ -407,7 +411,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
         </p>}
       </section>
       </div>
-      <div ref={dockRef} className={styles.composerDock} hidden={tab!=='discussion'}>
+      <div ref={dockRef} className={styles.composerDock} hidden={tab!=='discussion'||(!model.form.permission.allowed&&!model.form.draft&&!model.form.quote&&!model.form.notices.comment&&!canScrollDown)}>
         {ready&&tab==='discussion'&&canScrollDown&&<button type="button" className={styles.scrollBottom}
           aria-label="滚动到底部" title="滚动到底部" onClick={scrollToBottom}>↓</button>}
         <CommentComposer model={model} actions={actions} inputRef={inputRef} hidden={tab !== 'discussion'}/>

@@ -1,0 +1,43 @@
+import {useEffect,useState} from 'react'
+import {type RepoIssuesApi,type Verification} from '../../repo-issues/src/api'
+
+export type SessionApi=Pick<RepoIssuesApi,'getSession'>
+export type ParticipationApi=Pick<RepoIssuesApi,'getSession'|'verify'>
+type SessionState='checking'|'anonymous'|'authenticated'|'error'
+type ParticipationState='checking'|'anonymous'|'allowed'|'denied'|'error'
+/** The caller owns the route/read generation. No capability is retained across it. */
+export function useSessionStatus(api:SessionApi,scope:string,enabled:boolean):SessionState {
+  const [result,setResult]=useState<{scope:string;api:SessionApi;state:SessionState}|null>(null)
+  useEffect(()=>{
+    const controller=new AbortController()
+    setResult(null)
+    if(enabled)void api.getSession(controller.signal).then(value=>{
+      if(!controller.signal.aborted)setResult({scope,api,state:value?'authenticated':'anonymous'})
+    }).catch(()=>{
+      if(!controller.signal.aborted)setResult({scope,api,state:'error'})
+    })
+    return ()=>controller.abort()
+  },[api,scope,enabled])
+  return enabled&&result?.scope===scope&&result.api===api?result.state:'checking'
+}
+export function verifiedParticipation(value:Verification,owner:string,repo:string,channel=false):boolean {
+  return value.repository.accessible===true && Number.isSafeInteger(value.user.id)&&value.user.id>0 &&
+    value.repository.full_name.toLowerCase()===(owner+'/'+repo).toLowerCase() &&
+    (!channel||value.repository.permissions?.push===true)
+}
+export function useRepositoryParticipation(api:ParticipationApi,owner:string,repo:string,scope:string,enabled:boolean,channel=false){
+  const session=useSessionStatus(api,scope,enabled)
+  const [result,setResult]=useState<{scope:string;api:ParticipationApi;state:ParticipationState;error:string}|null>(null)
+  useEffect(()=>{
+    const controller=new AbortController()
+    setResult(null)
+    if(enabled&&session==='authenticated')void api.verify(owner,repo,controller.signal).then(value=>{
+      if(!controller.signal.aborted)setResult({scope,api,state:verifiedParticipation(value,owner,repo,channel)?'allowed':'denied',error:''})
+    }).catch(error=>{
+      if(!controller.signal.aborted)setResult({scope,api,state:'error',error:error instanceof Error?error.message:'权限检查失败'})
+    })
+    return ()=>controller.abort()
+  },[api,owner,repo,scope,enabled,session,channel])
+  const current=enabled&&session==='authenticated'&&result?.scope===scope&&result.api===api?result:null
+  return {session,state:session==='anonymous'?'anonymous':session==='error'?'error':current?.state??'checking',error:current?.error??''} as const
+}

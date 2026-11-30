@@ -1,3 +1,4 @@
+import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, WRITE_CHECK_ERROR, type WriteCheckScope } from '../../shared/src/write-check'
 import { mergeRepositoryAccess } from '../../github-access/src/repository-access'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { readPublicationReceipt, publicationChannelMessage } from '../../repo-issues/src/publication-receipt'
@@ -13,7 +14,7 @@ import { issueRequestError, issueRequestStatus, type GithubComment, type GithubI
   type IssueDetailApi } from './service'
 import IssueDetailView from './IssueDetailView'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult } from '../../shared/src/browser-http'
+import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
 import type { FormNotice, IssueDetailViewActions, IssueDetailViewModel,
   LabourDraft, LabourField, PermissionView, QuoteReply } from './view-model'
 
@@ -65,19 +66,39 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const [quote,setQuote]=useState<QuoteReply|null>(null)
   const [labour,setLabour]=useState<LabourDraft>({...initialLabour})
   const activeScope=useRef('')
+  const [restoredScope,setRestoredScope]=useState('')
+  const [storageError,setStorageError]=useState('')
+  const detachedDraft=useRef<{scope:string;draft:string;quote:QuoteReply|null;labour:LabourDraft}|null>(null)
+  const currentDraft=useRef({draft,quote,labour})
+  currentDraft.current={draft,quote,labour}
   const lastUserId=useRef<number|null>(null)
-  const writeInFlight=useRef<{kind:FormKind;abort:AbortController}|null>(null)
+  const authAbort=useRef<AbortController|null>(null)
+  const writeInFlight=useRef<{kind:FormKind;abort:AbortController;scope:string}|null>(null)
+  const transactions=useRef(new Map<string,{unknown:FormKind[];notices:Partial<Record<FormKind,FormNotice>>}>())
+  function rememberTransaction(scope:string,kind:FormKind,notice:FormNotice|null,unknown=false){
+    const old=transactions.current.get(scope)??{unknown:[],notices:{}}
+    const next={unknown:unknown?[...new Set([...old.unknown,kind])]:old.unknown,notices:{...old.notices}}
+    if(notice)next.notices[kind]=notice;else delete next.notices[kind]
+    transactions.current.set(scope,next)
+  }
   const [pendingKind,setPendingKind]=useState<FormKind|null>(null)
   const [unknownKinds,setUnknownKinds]=useState<FormKind[]>([])
   useEffect(()=>subscribeSessionChanged(()=>{
+    if(lastUserId.current&&activeScope.current)detachedDraft.current={scope:activeScope.current,...currentDraft.current}
     activeScope.current=''
+    authAbort.current?.abort()
+    setRestoredScope('');setStorageError('')
     if(publishedRefresh.current){
       publishedRefresh.current=null
       controller.current?.abort()
     }
     setReload(n=>n+1)
     lastUserId.current=null
-    writeInFlight.current?.abort.abort()
+    const flight=writeInFlight.current
+    if(flight){
+      rememberTransaction(flight.scope,flight.kind,{kind:flight.kind,tone:'error',message:'会话已变化，提交状态未知，请先在 GitHub 检查，避免重复发表。'},true)
+      flight.abort.abort()
+    }
     writeInFlight.current=null
     setPendingKind(null)
     setUnknownKinds([])
@@ -178,6 +199,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
 
   useEffect(() => {
     const abort = new AbortController()
+    authAbort.current=abort
     setAuth({ key: routeKey, status: 'checking', message: '',epoch:authRevision,readEpoch:reload })
     if (!valid || !owner || !repo || !readInstalled) return () => abort.abort()
     void (async () => {
@@ -213,19 +235,38 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const identity = authStatus==='authorized' && auth.userId && valid && owner && repo && resourcePath(owner,repo,'issue',numberValue)
     ? {owner,repo,number:numberValue,userId:auth.userId} : null
   if(identity)lastUserId.current=identity.userId
-  const scope=routeKey+':'+(identity?.userId??lastUserId.current??'pending')
+  const scope=routeKey.toLowerCase()+':'+(identity?.userId??lastUserId.current??'pending')
+  function checkScope(kind:FormKind):WriteCheckScope|null{
+    return identity?{actor:identity.userId,owner:identity.owner,repo:identity.repo,kind,issue:numberValue}:null
+  }
   const commentBody=buildCommentReply(draft,quote)
   const loginUrl = loginHref(location.pathname)
   const canWrite = authStatus === 'authorized' && Boolean(identity) && Boolean(issue) &&
-    readInstalled && !state.refreshing && !accessReason && !state.error && !state.pageError
+    restoredScope===scope&&!storageError&&readInstalled && !state.refreshing && !accessReason && !state.error && !state.pageError
   useEffect(()=>{
     activeScope.current=scope
     setDraft('')
     setQuote(null)
     setLabour({...initialLabour})
     setPendingKind(null)
-    setUnknownKinds([])
-    setNotices({comment:null,labour:null})
+    setRestoredScope('');setStorageError('')
+    const saved=transactions.current.get(scope)
+    const detached=detachedDraft.current
+    if(identity&&detached?.scope===scope){setDraft(detached.draft);setQuote(detached.quote);setLabour(detached.labour)}
+    if(identity)detachedDraft.current=null
+    const unknown=new Set<FormKind>(saved?.unknown??[])
+    const next:Record<FormKind,FormNotice|null>={comment:saved?.notices.comment??null,labour:saved?.notices.labour??null}
+    if(identity){
+      try{
+        for(const kind of ['comment','labour'] as const){
+          const record=readWriteCheck({actor:identity.userId,owner:identity.owner,repo:identity.repo,issue:identity.number,kind})
+          if(record?.state==='pending'){unknown.add(kind);next[kind]={kind,tone:'error',message:'上次提交状态未知，请先在 GitHub 检查，避免重复发表。'}}
+          else if(record?.state==='confirmed'&&record.source){next[kind]={kind,tone:'success',message:'GitHub 已确认发表。',url:record.source}}
+        }
+        setRestoredScope(scope)
+      }catch{setStorageError(WRITE_CHECK_ERROR)}
+    }
+    setUnknownKinds([...unknown]);setNotices(next)
     return ()=>{if(activeScope.current===scope)activeScope.current=''}
   },[scope])
 
@@ -236,10 +277,10 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       : state.error && issue ? '重新读取失败；已读内容可能过时，暂不能提交。'
       : authStatus === 'checking' ? '正在检查登录和提交权限。'
       : authStatus === 'anonymous' ? '登录 GitHub 后可参与讨论或登记劳动，提交仍需要相应项目权限。'
-      : authStatus === 'denied' ? '当前账号没有此项目的访问授权，不能提交。'
+      : authStatus === 'denied' ? (auth.message||'当前账号没有此项目的访问授权，不能提交。')
       : authStatus === 'error' ? '无法确认写入权限：' + auth.message + '。'
       : state.refreshing ? '正在刷新讨论，暂不能提交。'
-      : canWrite ? '' : '讨论尚未成功加载，暂不能提交。',
+      : storageError|| (canWrite ? '' : '讨论尚未成功加载，暂不能提交。'),
     loginHref: readInstalled&&(authStatus === 'anonymous' || authStatus === 'denied' ||
       authStatus === 'error') ? loginUrl : null,
     loginText: authStatus === 'anonymous' ? 'GitHub 登录' : '重新授权',
@@ -278,7 +319,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   }
 
   async function submit(body: string, kind: FormKind) {
-    if (!canWrite || pendingKind || writeInFlight.current || unknownKinds.includes(kind) ||
+    if (!canWrite || pendingKind || writeInFlight.current || unknownKinds.includes(kind) || transactions.current.get(scope)?.unknown.includes(kind) ||
         !owner || !repo || !valid || !body.trim() || !scope || activeScope.current!==scope) return
     if (body.length > COMMENT_LIMIT) {
       setNotices(previous=>({...previous,[kind]:{kind,tone:'error',message:'提交内容（含引用）超过 20000 字符，请缩短后重试。'}}))
@@ -286,14 +327,22 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     }
     if (!window.confirm('确认以当前 GitHub 身份在 ' + target + ' #' + numberValue + ' 公开发表这条' +
       (kind === 'labour' ? '劳动记录' : '评论') + '？')) return
+    const ledger=checkScope(kind)
+    if(!ledger)return
+    try{beginWriteCheck(ledger)}catch(error){
+      setNotices(previous=>({...previous,[kind]:{kind,tone:'error',message:asIssueError(error).message}}))
+      try{if(readWriteCheck(ledger)?.state==='pending')setUnknownKinds(previous=>[...new Set([...previous,kind])]);else setStorageError(WRITE_CHECK_ERROR)}catch{setStorageError(WRITE_CHECK_ERROR)}
+      return
+    }
     const submittedDraft=draft
     const submittedQuote=quote
     const submittedLabour={...labour}
     const current=revision.current
     const abort=new AbortController()
-    const flight={kind,abort}
+    const flight={kind,abort,scope}
     writeInFlight.current=flight
     setPendingKind(kind)
+    rememberTransaction(scope,kind,null)
     setNotices(previous=>({...previous,[kind]:null}))
     const active=()=>writeInFlight.current===flight&&!abort.signal.aborted&&
       current===revision.current&&activeScope.current===scope
@@ -311,15 +360,25 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       }
       publishedRefresh.current={kind,url:permalink,routeKey}
       setState(previous=>previous.key===routeKey?{...previous,refreshing:true}:previous)
-      setNotices(previous=>({...previous,[kind]:{kind,tone:'success',message:'GitHub 已确认发表：评论 #'+response.id+'。',url:permalink}}))
+      const confirmed:FormNotice={kind,tone:'success',message:'GitHub 已确认发表：评论 #'+response.id+'。',url:permalink}
+      try{putWriteCheck(ledger,{state:'confirmed',source:permalink})}catch{setStorageError(WRITE_CHECK_ERROR)}
+      rememberTransaction(scope,kind,confirmed)
+      setNotices(previous=>({...previous,[kind]:confirmed}))
       setReload(value=>value+1)
     } catch(error) {
       if(!active())return
       const unknown=uncertainWriteResult(error)
       if(unknown)setUnknownKinds(previous=>previous.includes(kind)?previous:[...previous,kind])
-      setNotices(previous=>({...previous,[kind]:{kind,tone:'error',message:asIssueError(error).message+(unknown
+      const notice:FormNotice={kind,tone:'error',message:asIssueError(error).message+(unknown
         ? '。提交状态未知，请先在 GitHub 检查，避免重复发表。'
-        : '。提交未成功，请修正内容后重试。')}}))
+        : '。提交未成功，请修正内容后重试。')}
+      if(unknown)rememberTransaction(scope,kind,notice,true)
+      else try{clearWriteCheck(ledger)}catch{setStorageError(WRITE_CHECK_ERROR)}
+      setNotices(previous=>({...previous,[kind]:notice}))
+      if(writePermissionDenied(error)){
+        setAuth({key:routeKey,status:requestStatus(error)===401?'anonymous':'denied',message:asIssueError(error).message,epoch:authRevision,readEpoch:reload})
+        report(error)
+      }
     } finally {
       if(writeInFlight.current===flight){writeInFlight.current=null;setPendingKind(null)}
     }
@@ -415,9 +474,9 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
         invalidCount: summary.invalidCandidates.length,
       },
     } : null,
-    form: { draft, quote, commentLength: commentBody.length, refreshing: state.refreshing,
-      labour, pending: Boolean(pendingKind), pendingKind,
-      notices, permission, unknownKinds },
+    form: { draft:activeScope.current===scope?draft:'', quote:activeScope.current===scope?quote:null, commentLength: commentBody.length, refreshing: state.refreshing,
+      labour:activeScope.current===scope?labour:initialLabour, pending: Boolean(pendingKind), pendingKind,
+      notices:activeScope.current===scope?notices:{comment:null,labour:null}, permission, unknownKinds:activeScope.current===scope?unknownKinds:[] },
   }
 
   function retryRead(){
@@ -426,7 +485,18 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     if(accessReason||state.error){setAuth({key:routeKey,status:'checking',message:''});setAuthRevision(n=>n+1)}
     setReload(n=>n+1)
   }
+  function acknowledgeWrite(kind:FormKind){
+    const ledger=checkScope(kind)
+    if(!ledger||!canWrite||pendingKind||writeInFlight.current||activeScope.current!==scope)return
+    if(!window.confirm('已在 GitHub 核查当前操作结果，确认允许再次提交？'))return
+    try{clearWriteCheck(ledger)}catch{setStorageError(WRITE_CHECK_ERROR);return}
+    const saved=transactions.current.get(scope)
+    if(saved)transactions.current.set(scope,{unknown:saved.unknown.filter(k=>k!==kind),notices:{...saved.notices,[kind]:undefined}})
+    setUnknownKinds(previous=>previous.filter(k=>k!==kind));setNotices(previous=>({...previous,[kind]:null}))
+    retryRead()
+  }
   const actions: IssueDetailViewActions = {
+    onConfirmUnknown:acknowledgeWrite,
     onRetry: retryRead,
     onRefresh: retryRead,
     onLoadMore: () => { void loadMore() },

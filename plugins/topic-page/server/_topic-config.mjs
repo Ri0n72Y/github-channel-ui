@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { oauthConfig,readSession } from '../../github-access/server/_oauth.mjs'
+import { validTopicRepository } from '../src/domain.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
 import { resolveInstalledRepository, ProbeError, isGitHubRateLimited } from '../../github-access/server/_installation-probe.mjs'
 import { parseTopicYaml } from '../src/domain.mjs'
@@ -83,7 +85,7 @@ async function sourceState(fetcher, base, branch, token) {
     catch { throw error('现有 Topic YAML 包含不支持字段，拒绝覆盖', 409) }
     file = { sha, text }
   }
-  return { headSha, file, protected: branchData.protected === true }
+  return { headSha, file, protected: branchData.protected === true, protectionKnown:typeof branchData.protected==='boolean' }
 }
 async function effectiveRules(fetcher, base, branch, token) {
   const rules = await requestGitHub(fetcher,
@@ -117,7 +119,7 @@ async function verifyActor(fetcher, owner, repo, token, installationResolver) {
       !BRANCH.test(target.default_branch) || target.default_branch.startsWith('/') ||
       target.default_branch.includes('..') || target.default_branch.endsWith('/'))
     throw error('仓库默认分支无效', 502)
-  return { base, branch: target.default_branch, appPermissions:app.permissions }
+  return { base, branch: target.default_branch, appPermissions:app.permissions, installed }
 }
 async function putYaml(fetcher, base, branch, text, token, oldFile) {
   const payload = { branch, content: Buffer.from(text, 'utf8').toString('base64'),
@@ -257,6 +259,37 @@ async function save({ body, token, fetcher, installationResolver }) {
       outcomeUnknown:branchCreated || Boolean(caught?.outcomeUnknown) }
   }
 }
+async function readCapability(request,fetcher,installationResolver){
+  const url=new URL(request.url)
+  const owner=url.searchParams.get('owner'),repo=url.searchParams.get('repo')
+  if(url.searchParams.get('capability')!=='1')return reply({error:'Method not allowed'},405)
+  if(!validTopicRepository(owner,repo))return reply({state:'rejected',error:'仓库参数无效'},400)
+  let config
+  try{config=oauthConfig()}catch{return reply({state:'rejected',error:'GitHub 登录尚未配置'},503)}
+  if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site'||(request.headers.has('origin')&&request.headers.get('origin')!==config.origin))return reply({state:'rejected',error:'请求来源校验失败'},403)
+  try{
+    const session=readSession(request)
+    if(!session)return reply({state:'rejected',error:'请先登录 GitHub'},401)
+    const {base,branch,appPermissions,installed}=await verifyActor(fetcher,owner,repo,session.token,installationResolver)
+    let member=false
+    for(let page=1;page<=5;page++){
+      const result=await requestGitHub(fetcher,'/user/installations/'+installed.installationId+'/repositories?per_page=100&page='+page,session.token)
+      if(!Array.isArray(result?.repositories))throw error('用户安装仓库响应无效')
+      if(result.repositories.some(item=>item.id===installed.repositoryId&&item.private===false&&item.full_name?.toLowerCase()===(owner+'/'+repo).toLowerCase())){member=true;break}
+      if(result.repositories.length<100)break
+    }
+    if(!member)throw error('当前用户不在目标 App 安装授权范围内',403)
+    const current=await sourceState(fetcher,base,branch,session.token)
+    const rules=await effectiveRules(fetcher,base,branch,session.token)
+    if(!current.protectionKnown)throw error('默认分支保护状态无法确认',409)
+    const protectedBranch=current.protected||rules.length>0
+    if(protectedBranch&&appPermissions.pull_requests!=='write')throw error('App Installation 尚无 Pull requests:write 授权',403)
+    return reply({state:'ready',target:owner+'/'+repo,branch,headSha:current.headSha,fileSha:current.file?.sha??null,mode:protectedBranch?'pr':'commit',canSave:true})
+  }catch(caught){
+    const status=Number.isSafeInteger(caught?.status)&&caught.status>=400&&caught.status<=599?caught.status:502
+    return reply({state:'rejected',error:caught instanceof Error?caught.message:'Topic 管理权限无法确认'},status)
+  }
+}
 /** @summary Reuse one grouped Function and existing user OAuth installation checks. */
 export function createTopicConfigEndpoint({
   fetcher = fetch, installationResolver = resolveInstalledRepository,
@@ -265,6 +298,7 @@ export function createTopicConfigEndpoint({
 } = {}) {
   return Object.freeze({
     async fetch(request) {
+      if(request.method==='GET')return readCapability(request,fetcher,installationResolver)
       if (request.method !== 'POST')
         return reply({ error:'Method not allowed' }, 405)
       const context = await writeContextFn(request, {dynamicInstallation:true})

@@ -31,7 +31,11 @@ function exchange(replies){
     assert.deepEqual(calls.map(({path,query,method,write,body})=>({path,query,method,write,body})),
       expected.map(({path,query={},method='GET',write,body})=>({path,query,method,write,body})))
     for(const call of calls){
-      assert.equal(call.signal,signal)
+      if(call.path==='/api/github-session') {
+        assert.ok(call.signal instanceof AbortSignal)
+        assert.notEqual(call.signal,signal)
+        assert.equal(call.signal.aborted,false)
+      }else assert.equal(call.signal,signal)
       assert.equal(call.credentials,'same-origin')
       assert.equal(call.cache,'no-store')
       assert.equal(call.receiver,undefined)

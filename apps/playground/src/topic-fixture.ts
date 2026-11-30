@@ -15,9 +15,9 @@ const wait = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
 })
 
 /** @summary Exercise Topic pagination, whitelist, search-window and report failures entirely in memory. */
-export function createTopicFixtureService(query: URLSearchParams): TopicPageApi {
+export function createTopicFixtureService(query: URLSearchParams,isAuthenticated=()=>query.get('fixtureAuth')==='1'): TopicPageApi {
   const mode = query.get('topicCase') || 'ready'
-  const authenticated = query.get('fixtureAuth') === '1'
+
   const routeCheck = (route: TopicRoute) => {
     if (route.owner !== 'sample' || route.repo !== 'repo') throw Object.assign(
       new Error('Fixture repository not found'), { status: 404, stage: 'repository' })
@@ -84,7 +84,7 @@ export function createTopicFixtureService(query: URLSearchParams): TopicPageApi 
     },
     async saveConfig(route, content, headSha, configSha, signal) {
       await wait(signal); routeCheck(route)
-      if (!authenticated) throw Object.assign(new Error('请先登录 GitHub'), {
+      if (!isAuthenticated()) throw Object.assign(new Error('请先登录 GitHub'), {
         status:401,stage:'config-write',
       })
       if(headSha!=='b'.repeat(40) ||
@@ -103,10 +103,15 @@ export function createTopicFixtureService(query: URLSearchParams): TopicPageApi 
       return {state:'committed' as const,effective:true,branch:'main',
         commitSha:'c'.repeat(40)}
     },
-    async getSession(signal) { await wait(signal); return authenticated },
+    async getConfigCapability(route,signal){await wait(signal);routeCheck(route)
+      if(!isAuthenticated()||mode==='config-denied')throw Object.assign(Error('Fixture 管理权限不足'),{status:403})
+      return {target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:mode==='config-missing'?null:'a'.repeat(40),mode:mode==='config-pr'?'pr':'commit',canSave:true}
+    },
+    async getSessionActor(signal){await wait(signal);return {authenticated:isAuthenticated(),actor:isAuthenticated()?1:null}},
+    async getSession(signal) { await wait(signal); return isAuthenticated() },
     async getReportTarget(route: TopicRoute, signal: AbortSignal) {
       await wait(signal); routeCheck(route)
-      if (!authenticated) throw Object.assign(new Error('Fixture: 请先登录'), {
+      if (!isAuthenticated()) throw Object.assign(new Error('Fixture: 请先登录'), {
         status: 401, stage: 'permission',
       })
       return 'fixture-target-proof'
@@ -114,7 +119,7 @@ export function createTopicFixtureService(query: URLSearchParams): TopicPageApi 
     async submitReport(route: TopicRoute, _report: ReportIssue,
       proof: string, signal: AbortSignal) {
       await wait(signal); routeCheck(route)
-      if (!authenticated || proof !== 'fixture-target-proof') throw Object.assign(
+      if (!isAuthenticated() || proof !== 'fixture-target-proof') throw Object.assign(
         new Error('Fixture: 权限或目标凭证不足'), { status: 403, stage: 'report' })
       if (mode === 'report-fail') throw Object.assign(
         new Error('Fixture 403：提交失败，请检查仓库权限'), { status: 403, stage: 'report' })

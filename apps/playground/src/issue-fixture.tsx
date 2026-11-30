@@ -39,7 +39,7 @@ const wait = (signal: AbortSignal, ms = 25) => new Promise<void>((resolve, rejec
 })
 
 /** @summary Provide an entirely local, abortable issue API without any GitHub or Vercel requests. */
-export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
+export function createIssueFixtureService(loggedIn: boolean|(()=>boolean)): IssueDetailApi {
   return {
     async getIssue(owner, repo, number, signal) {
       await wait(signal, number === 11 ? 400 : 25)
@@ -83,11 +83,11 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
       const items = data(owner, repo, number).slice((page - 1) * 100, page * 100)
       return { repositoryAccess:owner==='sample-unconfirmed'?'unconfirmed' as const:'installed' as const, items, hasMore: page * 100 < data(owner, repo, number).length }
     },
-    async getSession(signal) { await wait(signal); return loggedIn },
+    async getSession(signal) { await wait(signal); return typeof loggedIn==='function'?loggedIn():loggedIn },
     async verify(owner, repo, signal) {
       await wait(signal)
       if (owner==='sample-unconfirmed') throw issueRequestError('Fixture repository is not authorized',403)
-      if (!loggedIn) throw issueRequestError('Fixture OAuth required', 401, true)
+      if (!(typeof loggedIn==='function'?loggedIn():loggedIn)) throw issueRequestError('Fixture OAuth required', 401, true)
       return { user: { id: 1, login: 'fixture-user' },
         repository: { full_name: owner + '/' + repo, accessible: true,
           permissions: { admin: false, maintain: false, push: false, triage: false, pull: true } } }
@@ -95,7 +95,7 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
     async postComment(owner, repo, number, body, signal) {
       await wait(signal)
       if (owner==='sample-unconfirmed') throw issueRequestError('Fixture repository is not authorized',403)
-      if (!loggedIn) throw issueRequestError('Fixture OAuth required', 401, true)
+      if (!(typeof loggedIn==='function'?loggedIn():loggedIn)) throw issueRequestError('Fixture OAuth required', 401, true)
       if (body.includes('FAIL_POST')) throw issueRequestError('Fixture write rejected', 403)
       const item = comment(9000 + data(owner, repo, number).length, body,
         owner, repo, number)

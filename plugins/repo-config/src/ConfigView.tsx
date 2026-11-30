@@ -59,6 +59,9 @@ export default function ConfigView(props: Props) {
   const capability = props.interactionBlocked?undefined:snapshot?.capability
   const plan = snapshot?.plan || null
   const state = snapshot?.state || 'loading'
+  const editPermitted=Boolean(capability?.canSaveConfig&&!loading)
+  const syncPermitted=Boolean(!loading&&plan?.hasChanges&&
+    (!plan.createLabels.length||capability?.canCreateLabels)&&(!plan.removeIssueLabels.length||capability?.canRemoveLabels))
   return <section className={styles.page}>
     <nav className={styles.breadcrumb} aria-label="面包屑">
       <Link to={base}>项目主页</Link><span aria-hidden="true">/</span><span>仓库配置</span>
@@ -131,8 +134,8 @@ export default function ConfigView(props: Props) {
 
     {snapshot && editorEnabled && <section className={[styles.panel, styles.editorPanel].join(' ')} aria-labelledby="config-editor-heading">
       <h2 id="config-editor-heading"><span className={styles.step} aria-hidden="true">01</span> Config YAML</h2>
-      <p>{props.interactionBlocked?'当前为只读配置预览。':snapshot.state==="config_missing"?"参考下方示例编辑配置，校验后初始化；如需审核，先合并维护 PR，再检查 Labels。":"编辑后校验并提交到 main 或维护 PR。"}</p>
-      <form onSubmit={onSave}>
+      <p>{!editPermitted?'当前为只读配置预览。':snapshot.state==="config_missing"?"参考下方示例编辑配置，校验后初始化；如需审核，先合并维护 PR，再检查 Labels。":"编辑后校验并提交到 main 或维护 PR。"}</p>
+      {!editPermitted?<pre className={styles.raw} aria-label="Config YAML 只读预览">{content}</pre>:<form onSubmit={onSave}>
         <label className={styles.editorLabel} htmlFor="repo-config-source">Config YAML · labourchain.config.yaml</label>
         <textarea id="repo-config-source" className={styles.editor}
           value={content} onChange={event => onContentChange(event.target.value)}
@@ -150,7 +153,7 @@ export default function ConfigView(props: Props) {
           {snapshot.state === 'config_missing' && <span>默认配置仅为编辑建议，不会自动写入。</span>}
           {snapshot.state !== 'config_missing' && !dirty && <span>配置没有未提交的本地修改。</span>}
         </div>
-      </form>
+      </form>}
     </section>}
 
     {snapshot?.state === 'sync_pending' && plan && <section className={[styles.panel, styles.syncPanel].join(' ')} aria-labelledby="label-sync-heading">
@@ -171,22 +174,22 @@ export default function ConfigView(props: Props) {
         <ul>{plan.removeIssueLabels.map(item => <li key={item.number}>
           <strong>Issue #{item.number}</strong> — {item.labels.map(name => <code key={name}>{name}</code>)}
         </li>)}</ul>
-        <label className={styles.confirm}>
+        {syncPermitted&&<label className={styles.confirm}>
           <input type="checkbox" checked={confirmRemovals}
             onChange={event => onConfirmRemovalsChange(event.target.checked)} disabled={busy || props.interactionBlocked} />
           我已检查上述清理清单，确认移除这些普通 Issue 标签关联。
-        </label>
+        </label>}
       </div>}
       {!props.interactionBlocked && !capability?.canCreateLabels && plan.createLabels.length > 0 &&
         <p>当前 OAuth 用户或 App Installation 不具备创建仓库 Label 定义的权限。</p>}
       {!props.interactionBlocked && !capability?.canRemoveLabels && plan.removeIssueLabels.length > 0 &&
         <p>当前 OAuth 用户或 App Installation 不具备清理 Issue 标签关联的权限。</p>}
-      <div className={styles.actions}>
+      {syncPermitted&&<div className={styles.actions}>
         <button type="button" onClick={onSync} disabled={!canSync || busy}>
           {busy ? '正在同步…' : '确认并执行 Label 同步'}
         </button>
         <span>执行前会重新读取 main、Config SHA、Labels 和 Issues；快照变化时要求重新确认。</span>
-      </div>
+      </div>}
     </section>}
 
     {snapshot?.state === 'ready' && <section className={styles.panel}>

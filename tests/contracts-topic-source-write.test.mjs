@@ -38,7 +38,7 @@ test('public search excludes private, malformed, mismatched and source candidate
 
 function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
   userPush=true,sha=null,actual='topic: labourchain\nwhitelist: true\n',
-  mismatch=false,prFailure=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false}={}){
+  mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main'}={}){
   const calls=[]
   const base=ROOT
   const savedByBranch=new Map()
@@ -63,24 +63,24 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       suspended_at:null})
     if(path==='/user')return reply(200,{id:42,login:'sample'})
     if(path===base&&method==='GET')return reply(200,{
-      id:50,private:false,full_name:'sample/repo',default_branch:'main',owner:{login:'sample',type:'User'},
+      id:50,private:false,full_name:'sample/repo',default_branch:defaultBranch,owner:{login:'sample',type:'User'},
       permissions:{push:userPush}})
-    if(path===base+'/branches/main'){
+    if(path===base+'/branches/'+defaultBranch){
       if(savedByBranch.has('main')&&readbackFailure?.stage==='branch'){
         if(readbackFailure.type==='network')throw Error('timed out')
         if(readbackFailure.type==='json')return new Response('not JSON',{status:200})
         return reply(readbackFailure.status||503,{error:'readback unavailable'},
           readbackFailure.status===429?{'x-ratelimit-remaining':'0'}:{})
       }
-      return reply(200,{name:'main',
+      return reply(200,{name:defaultBranch,
         protected:protectedBranch,commit:{sha:mismatch?'d'.repeat(40):'b'.repeat(40)}})
     }
     if(path.startsWith(base+'/branches/labourchain%2Ftopic-'))return reply(200,{
       name:decodeURIComponent(path.split('/').slice(-1)[0]),
       commit:{sha:'c'.repeat(40)},protected:false})
-    if(path===base+'/rules/branches/main'&&rulesFailure)
+    if(path===base+'/rules/branches/'+defaultBranch&&rulesFailure)
       return reply(403,{error:'Forbidden'})
-    if(path===base+'/rules/branches/main')return reply(200,
+    if(path===base+'/rules/branches/'+defaultBranch)return reply(200,
       protectedBranch?[{type:'pull_request'}]:[])
     if(path.startsWith(base+'/rules/branches/labourchain%2Ftopic-'))
       return reply(200,[])
@@ -97,7 +97,7 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       return reply(200,file(saved?.text||actual,saved?.sha||sha))
     }
     if(path===base+'/git/refs'&&method==='POST')
-      return reply(201,{ref:req.body.ref})
+      return refDenied?reply(403,{message:'permission revoked'}):reply(201,{ref:req.body.ref})
     if(path===base+'/contents/topics.config.yaml'&&method==='PUT'){
       const saved={sha:'e'.repeat(40),text:Buffer.from(req.body.content,'base64').toString()}
       savedByBranch.set(req.body.branch,saved)
@@ -312,4 +312,40 @@ test('protected Topic edits remain pending, reuse the same open PR, and isolate 
   assert.deepEqual(invalidated,[])
   assert.equal(mutations().length,6)
   assert.ok(mutations().every(c=>c.auth==='Bearer user-token'))
+})
+
+test('explicit Topic config capability is read-only, exact target and actual default branch, and fails closed',async()=>{
+ for(const [args,status,mode] of [[{},200,'commit'],[{protectedBranch:true},200,'pr'],[{protectedBranch:true,appPrWrite:false},403],[{appWrite:false},403],[{userPush:false},403],[{notMember:true},403],[{revoked:true},403],[{rulesFailure:true},403]]){
+  const mock=configMock(args),invalidated=[]
+  const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher,invalidate:(...args)=>invalidated.push(args)})
+  const headers=new Headers({cookie:http.post('/api/topic-config',{}).headers.get('cookie')})
+  const response=await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers}))
+  assert.equal(response.status,status,JSON.stringify(args))
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  if(status===200)assert.deepEqual(await response.json(),{state:'ready',target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:null,mode,canSave:true})
+  assert.ok(mock.calls.every(c=>c.method==='GET'))
+  assert.equal(invalidated.length,0)
+ }
+ const alternate=configMock({defaultBranch:'development',protectedBranch:true})
+ const alternateEndpoint=createTopicConfigEndpoint({fetcher:alternate.fetcher})
+ const scoped=await alternateEndpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers:{cookie:http.post('/api/topic-config',{}).headers.get('cookie')}}))
+ assert.equal(scoped.status,200);assert.equal((await scoped.json()).branch,'development')
+ assert.ok(alternate.calls.some(c=>c.path===ROOT+'/rules/branches/development'))
+ assert.ok(alternate.calls.every(c=>c.method==='GET'))
+ const mock=configMock()
+ const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher})
+ assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1'))).status,401)
+ assert.deepEqual(mock.calls,[])
+})
+
+test('maintenance ref permission revocation remains a known HTTP 200 partial failure, without further writes',async()=>{
+ const mock=configMock({protectedBranch:true,refDenied:true})
+ const response=await createTopicConfigEndpoint({fetcher:mock.fetcher}).fetch(post())
+ assert.equal(response.status,200)
+ const body=await response.json()
+ assert.equal(body.state,'partial_failure')
+ assert.equal(body.effective,false)
+ assert.equal(body.outcomeUnknown,false)
+ assert.match(body.branchUrl,/^https:\/\/github\.com\/sample\/repo\/tree\/labourchain\/topic-/)
+ assert.deepEqual(mock.calls.filter(c=>c.method!=='GET').map(c=>[c.method,c.path]),[['POST',ROOT+'/git/refs']])
 })

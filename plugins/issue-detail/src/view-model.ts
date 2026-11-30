@@ -54,4 +54,5 @@ export type IssueDetailViewActions = {
   onQuoteComment(id: number): void; onCancelQuote(): void
   onLabourChange(field: LabourField, value: string): void
   onSubmitComment(): void; onSubmitLabour(): void
+  onConfirmUnknown?(kind:'comment'|'labour'):void
 }

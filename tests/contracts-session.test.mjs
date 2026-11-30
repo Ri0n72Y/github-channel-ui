@@ -21,7 +21,7 @@ test('#76 GitHub session never returns OAuth token and validates real public ide
   const response = await handler.fetch(req('/api/github-session'))
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { authenticated: true,
-    user: { login: 'Ri0n72Y',
+    user: { login: 'Ri0n72Y', id:1234,
       avatarUrl: 'https://avatars.githubusercontent.com/u/16500109?v=4' } })
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.equal(response.headers.get('set-cookie'), null)
@@ -86,4 +86,11 @@ test('#76 logout requires explicit same-origin POST and clears only local secure
     assert.match(cookie,/SameSite=Lax/)
   }
   assert.equal(response.headers.get('cache-control'),'no-store')
+})
+
+test('session adds only a positive safe integer GitHub ID, retaining legacy profile compatibility',()=>{
+ for(const id of [undefined,0,-1,1.5,Number.MAX_SAFE_INTEGER+1,'42',null]){
+  assert.deepEqual(publicGitHubProfile({login:'octocat',id}),{login:'octocat',avatarUrl:null})
+ }
+ assert.deepEqual(publicGitHubProfile({login:'renamed',id:42,token:'secret'}),{login:'renamed',avatarUrl:null,id:42})
 })

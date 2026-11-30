@@ -1,3 +1,6 @@
+import { repoIssuesApi } from '../../repo-issues/src/api'
+import { useRepositoryParticipation, type ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
+import { loginHref } from '../../github-access/src/access'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
@@ -53,11 +56,11 @@ function ReadmeDetails({content}:{content:string}) {
 }
 
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
-export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
+export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi }) {
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
   return <RepoHomeContent key={owner+'/'+repo+'/'+readDisplayBranch(owner,repo)} {...props}/>
 }
-function RepoHomeContent({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
+function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner, repo)
@@ -72,7 +75,8 @@ function RepoHomeContent({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: R
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
   const readInstalled=!accessReason&&values.home==='installed'&&values.feed==='installed'
   const readUncertain=Object.values(values).includes('unknown')
-  const memberWrite=useMemberWriteAccess(api,owner,repo,memberWriteBranch,generation,Boolean(data)&&readInstalled)
+  const participation=useRepositoryParticipation(issueApi,owner,repo,owner+'/'+repo+'/'+branch+'/'+generation,readInstalled)
+  const memberWrite=useMemberWriteAccess(api,owner,repo,memberWriteBranch,generation,Boolean(data)&&readInstalled&&participation.session==='authenticated')
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const nextPage = useRef(1), pendingPage = useRef<AbortController | null>(null), stopped = useRef(false)
   const controllers = useRef<Set<AbortController>>(new Set())
@@ -232,8 +236,10 @@ function RepoHomeContent({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: R
     </div>
     {(!accessReason||items.length>0)&&<section className={[styles.section, styles.feedSection].join(' ')} aria-labelledby="feed-heading">
       <div className={styles.sectionHead}><h2 id="feed-heading" tabIndex={-1}>项目动态</h2>
-        {readInstalled&&<Link to={base + '/issues/new'}>发布动态</Link>}
+        {readInstalled&&participation.state==='allowed'&&<Link to={base + '/issues/new'}>发布动态</Link>}
         </div>
+      {readInstalled&&participation.state==='anonymous'&&<p><a href={loginHref(base)}>登录 GitHub 参与项目互动</a></p>}
+      {readInstalled&&participation.state==='error'&&<p role="status">互动权限暂无法确认。 <button type="button" onClick={()=>setGeneration(n=>n+1)}>重新核验</button></p>}
       <div className={styles.feed}>{items.map(issue => <RepoIssueActivityCard
         key={issue.id} issue={issue} base={base} />)}</div>
       {items.length === 0 && !feedLoading && !feedError && !hasMore && <p>暂无项目动态。</p>}

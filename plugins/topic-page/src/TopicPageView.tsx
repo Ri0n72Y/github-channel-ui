@@ -13,8 +13,9 @@ export type TopicPageViewProps = {
   error: TopicPageError | null; windowExhausted: boolean;
   canLoadMore?: boolean; loadingMore?: boolean; moreError?: TopicPageError | null;
   sentinelRef?: RefObject<HTMLDivElement | null>; onLoadMore?: () => void;
-  draft?: string; authenticated?: boolean; configPending?: boolean;
+  draft?: string; authenticated?: boolean; configPending?: boolean; configAllowed?:boolean; configChecking?:boolean; onConfigCheck?:()=>void;
   configError?: string; configResult?: TopicConfigResult | null; configUncertain?: boolean;
+  configReceipt?:string;writeCheckError?:string;
   configAwaitingMerge?: boolean; onConfigRecheck?: () => void;
   onDraftChange?: (value: string) => void; onConfigSave?: () => void;
   onConfirmConfigUnknown?: () => void;
@@ -22,7 +23,7 @@ export type TopicPageViewProps = {
     checking: boolean; uncertain: boolean; message: string; url: string };
   writeEnabled: boolean; canReport: boolean;
   onRetry(): void; onOpenReport(): void; onCloseReport(): void;
-  onConfirmUnknown(): void;
+  onConfirmUnknown(): void; onRecheckReport?():void;
   onReportTitleChange(value: string): void; onReportBodyChange(value: string): void;
   onSubmitReport(event: FormEvent<HTMLFormElement>): void;
 }
@@ -54,7 +55,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         loginUrl={login}/>
       {props.snapshot?.configState === 'missing' ?
         <div className={styles.empty} role="status">
-          活动项目尚未初始化。请联系活动管理者，或在下方“活动管理”完成配置后再加载项目。
+          活动项目尚未初始化。请联系活动管理者。
         </div> :
         !props.loading && !props.error && props.projects.length === 0 &&
         <div className={styles.empty}>当前可访问搜索范围没有符合配置的项目。</div>}
@@ -69,15 +70,18 @@ export default function TopicPageView(props: TopicPageViewProps) {
         </button>
       </div>}
     </section>
+    {props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
+    {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">打开已创建 Issue</a></p>}
+    {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
     {props.snapshot && <details className={styles.configDisclosure}>
-      <summary>活动管理 · 项目配置</summary>
+      <summary>{props.authenticated?'活动管理 · 项目配置':'活动配置预览'}</summary>
       {props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
-        authenticated={props.authenticated === true}
+        authenticated={props.authenticated === true} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
         pending={props.configPending === true} uncertain={props.configUncertain === true}
         awaitingMerge={props.configAwaitingMerge === true}
         onRecheck={props.onConfigRecheck ?? (()=>{})}
-        error={props.configError ?? ''} result={props.configResult ?? null}
+        error={props.configError ?? ''} result={props.configResult ?? null} receipt={props.configReceipt}
         loginUrl={login} onChange={props.onDraftChange ?? (() => {})}
         onSave={props.onConfigSave ?? (() => {})}
         onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>}
@@ -90,7 +94,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       writeEnabled={props.writeEnabled} githubNewIssueUrl={base}
       githubIssuesUrl={githubIssuesUrl} loginUrl={login}
       onTitleChange={props.onReportTitleChange} onBodyChange={props.onReportBodyChange}
-      onCancel={props.onCloseReport} onConfirmUnknown={props.onConfirmUnknown}
+      onCancel={props.onCloseReport} onConfirmUnknown={props.onConfirmUnknown} onRecheck={props.onRecheckReport}
       onSubmit={props.onSubmitReport}/>}
   </div>
 }

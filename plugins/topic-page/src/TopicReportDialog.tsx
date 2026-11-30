@@ -7,7 +7,7 @@ export type TopicReportDialogProps = {
   uncertain: boolean; message: string;
   writeEnabled: boolean; githubNewIssueUrl: string; githubIssuesUrl: string; loginUrl: string;
   onTitleChange(value: string): void; onBodyChange(value: string): void;
-  onCancel(): void; onConfirmUnknown(): void;
+  onCancel(): void; onConfirmUnknown(): void; onRecheck?():void;
   onSubmit(event: FormEvent<HTMLFormElement>): void;
 }
 
@@ -53,7 +53,7 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
     <section ref={dialogRef} tabIndex={-1} className={styles.dialog} role="dialog" aria-modal="true"
       aria-labelledby="topic-report-heading">
       <h2 id="topic-report-heading">向当前仓库提交错误报告</h2>
-      <form onSubmit={props.onSubmit}>
+      {props.writeEnabled?<form onSubmit={props.onSubmit}>
         <label>标题
           <input required maxLength={256} value={props.title} readOnly={props.pending}
             onChange={e => { if (!props.pending) props.onTitleChange(e.target.value) }}/>
@@ -62,6 +62,15 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
           <textarea required rows={8} maxLength={20000} value={props.body} readOnly={props.pending}
             onChange={e => { if (!props.pending) props.onBodyChange(e.target.value) }}/>
         </label>
+        <p className={styles.note}>请检查报告内容是否包含个人信息。离开页面或重新登录前请复制未提交草稿。系统不会主动加入令牌、Cookie 或服务端配置。</p>
+        <div className={styles.errorActions}>
+          <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
+          <button type="submit" disabled={props.pending}>{props.pending?'提交中…':'确认提交 Issue'}</button>
+          <a href={props.githubNewIssueUrl} target="_blank" rel="noopener noreferrer">在 GitHub 手动提交</a>
+        </div>
+        {props.message&&<p role="alert" className={styles.errorText}>{props.message}</p>}
+      </form>:<div>
+        <p>保留的报告草稿</p><pre>{props.title}</pre><pre>{props.body}</pre>
         {props.message && <p role="alert" className={styles.errorText}>{props.message}</p>}
         {props.checking && <p role="status" className={styles.reportWarning}>
           正在以当前 GitHub 登录身份核查公开仓库与 Issues 创建权限…
@@ -79,19 +88,16 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
             我已在 GitHub 核查，允许再次提交
           </button>
         </div>}
-        <p className={styles.note}>请检查报告内容是否包含个人信息。系统不会主动加入令牌、Cookie 或服务端配置。</p>
+        <p className={styles.note}>请检查报告内容是否包含个人信息。离开页面或重新登录前请复制未提交草稿。系统不会主动加入令牌、Cookie 或服务端配置。</p>
         <div className={styles.errorActions}>
           <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
-          <button type="submit" disabled={props.pending || !props.writeEnabled}>
-            {props.pending ? '提交中…' : '确认提交 Issue'}
-          </button>
           {!props.writeEnabled && !props.checking && !props.uncertain &&
-            <a href={props.loginUrl}>重新登录 GitHub</a>}
+            <><button type="button" onClick={props.onRecheck} disabled={!props.onRecheck||props.pending}>重新核验报告权限</button><a href={props.loginUrl}>重新登录 GitHub</a></>}
           <a href={props.githubNewIssueUrl} target="_blank" rel="noopener noreferrer">
             在 GitHub 手动提交
           </a>
         </div>
-      </form>
+      </div>}
     </section>
   </div>
 }

@@ -151,7 +151,7 @@ for (const plugin of PLAYGROUND_PLUGINS) {
           assert.equal(main.length,1)
           assert.equal(cards[0].querySelectorAll('a').length,1,'one discussion action per channel')
           assert.equal(main[0].getAttribute('href'),'/playground/channel'+'/sample/repo/issues/1')
-          assert.equal(cards[1].querySelector('a')?.getAttribute('href'),'/playground/channel/sample/repo/issues/new?channel=wishlist')
+          assert.equal(cards[1].querySelector('a'),null,'anonymous channel must not show a publication link')
           assert.match(cards[0].textContent,/fixture-author/)
           assert.match(cards[1].textContent,/暂无进行中的讨论/)
         }
@@ -196,7 +196,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     assert.equal(repo,'beta')
     return Response.json(snapshot(22,'Beta discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
   const Controls=navigationControls('/sample/beta/channels')
   let view
   try{
@@ -274,7 +274,8 @@ test('Topic registered source route clears old draft and aborts previous metadat
     defaultBranch:'main',allowedRepositories:[]})
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
-  const api={reportAvailable:false,getSession:async()=>false,
+  const api={reportAvailable:false,getSession:async()=>true,getSessionActor:async()=>({authenticated:true,actor:1}),
+    getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),mode:'commit',canSave:true}),
     getSnapshot(route,signal,refresh){
       assert.equal(route.owner,'sample')
       if(route.repo==='alpha'&&refresh){oldSignal=signal;return pending}
@@ -287,6 +288,7 @@ test('Topic registered source route clears old draft and aborts previous metadat
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/alpha']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/当前可访问搜索范围没有符合配置的项目/,'alpha loaded')
+    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())
     const field=view.host.querySelector('textarea')
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'topic: local-alpha\n')
@@ -297,10 +299,12 @@ test('Topic registered source route clears old draft and aborts previous metadat
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/beta activity/,'beta loaded')
     assert.equal(oldSignal.aborted,true)
-    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,snapshot('beta').configText)
     await act(async()=>resolveOld(snapshot('alpha')))
     assert.doesNotMatch(view.host.textContent,/alpha activity/)
-    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,snapshot('beta').configText)
   }finally{await view?.close();await runtime.dispose()}
 })
 
@@ -486,7 +490,7 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     return Response.json({state:'ready',branch:'main',channels:[{name:'discussion',label:'channel:discussion',
       issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/channels']},h(App,{ui:runtime.ui})))

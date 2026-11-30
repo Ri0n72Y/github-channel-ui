@@ -15,7 +15,8 @@ export function publicGitHubProfile(value) {
           !url.username && !url.password) avatarUrl = url.href
     } catch { /* Absent or unsafe avatars get a text fallback. */ }
   }
-  return { login: value.login, avatarUrl }
+  return { login: value.login, avatarUrl,
+    ...(Number.isSafeInteger(value.id)&&value.id>0?{id:value.id}:{}) }
 }
 
 /** @summary Report server-verified GitHub session identity without exposing a token. */
