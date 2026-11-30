@@ -1,4 +1,4 @@
-import { issueReadAccess, issueGitHubGet, issueQuery, issueResponse, issueError } from '../../github-access/server/_issue-access.mjs'
+import { publicIssueReadAccess, issueGitHubGet, issueQuery, issueResponse, issueError } from '../../github-access/server/_issue-access.mjs'
 
 /** @summary Return an unmodified GitHub Issue for the URL-selected public repository. */
 export default {
@@ -6,14 +6,14 @@ export default {
     if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405 })
     try {
       const { owner, repo, number } = issueQuery(request, { number: true })
-      const access = await issueReadAccess({ owner, repo, permissions: ['issues'] })
+      const access = await publicIssueReadAccess({ owner, repo, permissions: ['issues'] })
       const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) +
         '/issues/' + number
       const { data } = await issueGitHubGet(access, path)
       if (!data || data.pull_request || data.number !== number) {
         return Response.json({ error: 'Issue not found' }, { status: 404 })
       }
-      return issueResponse(data)
+      return issueResponse(data, '', access)
     } catch (error) { return issueError(error) }
   },
 }

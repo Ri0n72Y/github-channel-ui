@@ -1,4 +1,4 @@
-import { issueReadAccess, IssueAccessError, issueError, readAuthorizationHeaders } from './_issue-access.mjs'
+import { issueReadAccess, publicIssueReadAccess, repositoryAccessHeaders, IssueAccessError, issueError, readAuthorizationHeaders } from './_issue-access.mjs'
 import { validRepository, isGitHubRateLimited } from './_installation-probe.mjs'
 export { issueError }
 export const pathFor = (owner, repo) => '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
@@ -15,6 +15,7 @@ export function paramsFor(request, pagination = false) {
   return { owner, repo, branch, page: pagination ? Number(raw) : 1 }
 }
 export const accessFor = (owner, repo, permissions) => issueReadAccess({ owner, repo, permissions })
+export const publicAccessFor = (owner, repo, permissions) => publicIssueReadAccess({ owner, repo, permissions })
 export async function repoFetch(fetcher, token, path, init = {}, missing = false) {
   let response
   try {
@@ -49,6 +50,9 @@ export async function repoFetch(fetcher, token, path, init = {}, missing = false
 }
 export async function readRepo(access, path, missing = false) {
   const headers = readAuthorizationHeaders(access, path)
+  if (access.repositoryAccess === 'unconfirmed' && path === pathFor(access.owner, access.repo)) {
+    return { data: access.repository, link: '' }
+  }
   return repoFetch(access.fetcher, access.token, path, { headers }, missing)
 }
 export async function readText(access, path, {completeUtf8=false}={}) {
@@ -69,6 +73,6 @@ export async function readText(access, path, {completeUtf8=false}={}) {
   }
   return { text: bytes.toString('utf8'), path: d.path, sha: d.sha }
 }
-export function reply(data, status = 200) {
-  return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
+export function reply(data, status = 200, access) {
+  return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...repositoryAccessHeaders(access) } })
 }

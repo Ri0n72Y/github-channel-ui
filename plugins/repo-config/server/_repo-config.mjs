@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readSession } from '../../github-access/server/_oauth.mjs'
 import { resolveInstalledRepository, isGitHubRateLimited, ProbeError } from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
-import { IssueAccessError, issueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
+import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
 import { paramsFor, pathFor, reply } from '../../github-access/server/_repository-access.mjs'
 import { readRepoConfigPreview, decodeConfigFile } from './_repo-config-preview.mjs'
 import { parseConfigNamespaces } from '../src/domain.mjs'
@@ -728,21 +728,31 @@ export function createRepoConfigHandler(deps = {}) {
   const readSessionFn = deps.readSession || readSession
   const writeContextFn = deps.writeContext || writeContext
   const previewAccessFactory = deps.previewAccessFactory ||
-    (args => issueReadAccess({ ...args, fetcher }))
-  const previewRead = deps.previewRead || (async (access, path, missing = false) =>
-    githubRequest(fetcher, access.token, path,
-      { headers: readAuthorizationHeaders(access, path) }, missing))
+    (args => publicIssueReadAccess({ ...args, fetcher }))
+  const previewRead = deps.previewRead || (async (access, path, missing = false) => {
+    const headers = readAuthorizationHeaders(access, path)
+    if (access.repositoryAccess === 'unconfirmed' && path === pathFor(access.owner, access.repo)) {
+      return { data: access.repository, link: '' }
+    }
+    return githubRequest(fetcher, access.token, path, { headers }, missing)
+  })
 
   async function get(request) {
     const { owner, repo } = mainTarget(request)
+    let readAccess
     const snapshot = await readRepoConfigPreview({
       owner, repo, syncBranch: 'main', maxPages: 10,
-      accessFactory: previewAccessFactory, read: previewRead,
+      accessFactory: async args => (readAccess = await previewAccessFactory(args)), read: previewRead,
     })
     let capability = { state: 'unauthenticated', canSaveConfig: false,
       canCreateLabels: false, canRemoveLabels: false }
     let session = null
-    try { session = readSessionFn(request) } catch { /* Public preview remains available. */ }
+    if (readAccess?.repositoryAccess === 'unconfirmed') {
+      capability = { state: 'repo_access_required', canSaveConfig: false,
+        canCreateLabels: false, canRemoveLabels: false }
+    } else {
+      try { session = readSessionFn(request) } catch { /* Public preview remains available. */ }
+    }
     if (session?.token) {
       try {
         capability = await inspectConfigCapability({
@@ -755,7 +765,7 @@ export function createRepoConfigHandler(deps = {}) {
     }
     const state = snapshot.state === 'changes' ? 'sync_pending' :
       snapshot.state === 'no_changes' ? 'ready' : snapshot.state
-    return reply({ ...snapshot, state, capability })
+    return reply({ ...snapshot, state, capability }, 200, readAccess)
   }
 
   async function post(request) {

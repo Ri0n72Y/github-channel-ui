@@ -1,4 +1,4 @@
-import { ProbeError, resolveInstalledRepository, validRepository, isGitHubRateLimited } from './_installation-probe.mjs'
+import { ProbeError, resolveInstalledRepository, resolvePublicReadRepository, validRepository, isGitHubRateLimited } from './_installation-probe.mjs'
 
 const GH = 'https://api.github.com'
 const HEADERS = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
@@ -90,12 +90,37 @@ export function readAuthorizationHeaders(access, path) {
   const base = '/repos/' + encodeURIComponent(access.owner) + '/' +
     encodeURIComponent(access.repo)
   const suffix = uri.pathname.startsWith(base) ? uri.pathname.slice(base.length) : null
+  const rawPath = path.split('?')[0]
+  const branchMatch = /^\/branches\/([^/]+)$/.exec(suffix || '')
+  const validBranch = value => typeof value === 'string' && value.length <= 180 &&
+    /^[a-z\d][a-z\d._/-]*$/i.test(value) && !value.includes('..') &&
+    !value.includes('//') && !value.endsWith('/') && !value.endsWith('.lock') &&
+    value.split('/').every(part => part && part !== '.' && part !== '..')
+  let branchAllowed = false
+  try { branchAllowed = Boolean(branchMatch && validBranch(decodeURIComponent(branchMatch[1]))) }
+  catch { /* Invalid percent encoding is not an allowed resource. */ }
   const allowed = suffix === '' || suffix === '/readme' || suffix === '/issues' ||
-    suffix === '/labels' ||
-    /^\/branches\/[^/]+$/.test(suffix || '') ||
-    /^\/contents\/[a-z\d._/%-]+$/i.test(suffix || '') ||
+    suffix === '/labels' || branchAllowed ||
+    suffix === '/contents/team-member.json' || suffix === '/contents/labourchain.config.yaml' ||
     /^\/issues\/[1-9]\d*(?:\/comments)?$/.test(suffix || '')
-  if (!allowed || uri.origin !== GH || uri.hash || uri.username || uri.password) {
+  const keys = suffix === '/issues' ? ['state', 'sort', 'direction', 'per_page', 'page', 'labels'] :
+    suffix === '/labels' || /^\/issues\/[1-9]\d*\/comments$/.test(suffix || '') ? ['per_page', 'page'] :
+    suffix === '/readme' || suffix?.startsWith('/contents/') ? ['ref'] : []
+  const seen = new Set()
+  const validQuery = [...uri.searchParams].every(([key, value]) => {
+    if (!keys.includes(key) || seen.has(key)) return false
+    seen.add(key)
+    if (key === 'ref') return validBranch(value)
+    if (key === 'page') return /^[1-9]\d*$/.test(value) && Number(value) <= 100000
+    if (key === 'per_page') return /^[1-9]\d*$/.test(value) && Number(value) <= 100
+    if (key === 'state') return ['all', 'open', 'closed'].includes(value)
+    if (key === 'sort') return ['updated', 'created'].includes(value)
+    if (key === 'direction') return ['asc', 'desc'].includes(value)
+    return key === 'labels' && value.split(',').length <= 10 &&
+      value.split(',').every(label => label.trim() && label.length <= 50)
+  })
+  if (!allowed || !validQuery || rawPath !== uri.pathname ||
+      uri.origin !== GH || uri.hash || uri.username || uri.password) {
     throw new IssueAccessError('Public read path is outside the verified repository', 403)
   }
   return {}
@@ -117,21 +142,25 @@ async function token422Reason(response) {
 }
 
 /** @summary Read an installed public repository with minimal token grants or safe public GET. */
-export async function issueReadAccess({
+async function readAccess({
   owner, repo, env = process.env, fetcher = fetch,
   permissions = ['issues', 'contents'],
-}) {
+}, allowUnconfirmed) {
   if (!Array.isArray(permissions) || permissions.length < 1 ||
       permissions.some(p => p !== 'issues' && p !== 'contents') ||
       new Set(permissions).size !== permissions.length) {
     throw new IssueAccessError('Invalid public read permission selection', 400)
   }
-  const resolved = await resolveInstalledRepository({ owner, repo, env, fetcher })
+  const resolve = allowUnconfirmed ? resolvePublicReadRepository : resolveInstalledRepository
+  const resolved = await resolve({ owner, repo, env, fetcher })
+  if (resolved.repositoryAccess === 'unconfirmed') {
+    return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'unconfirmed', repository: resolved.repository }
+  }
   const grants = await inspectInstallationReadGrants(fetcher, resolved, owner)
   // No App permission downgrade or blind token retry: publicly readable GitHub
   // resources can be fetched anonymously after the exact installation check.
   if (permissions.some(p => !['read', 'write'].includes(grants[p]))) {
-    return { token: null, anonymous: true, owner, repo, fetcher }
+    return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'installed' }
   }
   const response = await makeRequest(fetcher,
     GH + '/app/installations/' + resolved.installationId + '/access_tokens', {
@@ -159,7 +188,16 @@ export async function issueReadAccess({
         result.repositories[0]?.id !== resolved.repositoryId)) {
     throw new IssueAccessError('Installation token repository scope mismatch', 502)
   }
-  return { token: result.token, fetcher }
+  return { token: result.token, fetcher, repositoryAccess: 'installed' }
+}
+
+export function issueReadAccess(options) { return readAccess(options, false) }
+export function publicIssueReadAccess(options) { return readAccess(options, true) }
+
+export function repositoryAccessHeaders(access) {
+  const value = access?.repositoryAccess
+  return value === 'installed' || value === 'unconfirmed' ?
+    { 'X-LabourChain-Repository-Access': value } : {}
 }
 
 /** @summary Relay the unchanged GitHub resource and pagination headers through the trusted Function. */
@@ -194,8 +232,8 @@ export function issueQuery(request, { number = false, pagination = false } = {})
   return { owner, repo, number: Number(n), page }
 }
 
-export function issueResponse(data, link = '') {
-  const headers = new Headers({ 'Cache-Control': 'no-store' })
+export function issueResponse(data, link = '', access) {
+  const headers = new Headers({ 'Cache-Control': 'no-store', ...repositoryAccessHeaders(access) })
   if (link) headers.set('Link', link)
   return Response.json(data, { headers })
 }
