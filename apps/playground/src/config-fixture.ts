@@ -1,97 +1,48 @@
-import type { ConfigActionResult, ConfigSnapshot, RepoConfigApi } from
-  '../../../plugins/repo-config/src/service'
-import { configError } from '../../../plugins/repo-config/src/service'
-
-const CONFIG = 'namespaces:\n  status:\n    - todo\n    - doing\n    - review\n    - done\n    - archived\n  channel: [wishlist]\n'
-const DEFAULT = 'namespaces:\n  status:\n    - todo\n    - doing\n    - review\n    - done\n    - archived\n  channel:\n    - wishlist\n'
-const plan = {
-  createLabels: [{ name: 'status:review' }],
-  removeIssueLabels: [{ number: 12, labels: ['status:obsolete'] }],
-  impact: { definitions: 1, issues: 1, removals: 1 },
-  hasChanges: true,
-  requiresConfirmation: true,
-}
-const capability = (denied: boolean) => ({
-  state: 'ready',
-  user: { login: 'fixture-operator', id: 123 },
-  userPermissions: { pull: true, triage: true, push: !denied, maintain: false, admin: false },
-  appPermissions: { contents: 'write', issues: 'write', pull_requests: 'write' },
-  protectedBranch: true,
-  canSaveConfig: !denied,
-  canCreateLabels: !denied,
-  canRemoveLabels: true,
-})
-
-/** @summary Exercise Config states, PR handoff, confirmation and partial recovery without GitHub writes. */
-export function createRepoConfigFixtureService(query: URLSearchParams,isAuthenticated=()=>true): RepoConfigApi {
-  const mode = query.get('configCase') || 'changes'
-  let content = mode === 'missing' ? null : mode === 'invalid' ?
-    'namespaces:\n  status: [todo\n' : CONFIG
-  let synced = mode === 'no-changes'
-  return {
-    async get(_owner, _repo, signal): Promise<ConfigSnapshot> {
-      if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-      const denied = mode === 'denied'||mode==='unconfirmed'
-      const access=isAuthenticated()?{...capability(denied),canRemoveLabels:mode!=='unconfirmed'}:
-        {...capability(true),state:'unauthenticated',user:undefined,canRemoveLabels:false}
-      if (mode === 'missing' && content === null) return {
-        repositoryAccess: 'installed', state: 'config_missing', branch: 'main', headSha: 'a'.repeat(40),
-        fileSha: null, configText: null,
-        config: { state: 'config_missing', defaultPreview: DEFAULT },
-        capability: access,
-      }
-      if (mode === 'invalid') return {
-        repositoryAccess: 'installed', state: 'invalid_config', branch: 'main', headSha: 'a'.repeat(40),
-        fileSha: 'b'.repeat(40), configText: content,
-        config: { state: 'invalid_config', error: '受控无效 YAML' },
-        capability: access,
-      }
-      return {
-        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state: synced ? 'ready' : 'sync_pending',
-        branch: 'main', headSha: 'a'.repeat(40),
-        fileSha: 'b'.repeat(40), configText: content || CONFIG,
-        config: { state: 'ready', namespaces: { status: ['status:todo'] } },
-        snapshotId: 'c'.repeat(64),
-        counts: { labels: 4, issueObjects: 24 },
-        plan: synced ? {
-          createLabels: [], removeIssueLabels: [],
-          impact: { definitions: 0, issues: 0, removals: 0 },
-          hasChanges: false, requiresConfirmation: false,
-        } : plan,
-        capability: access,
-      }
-    },
-    async save(_owner, _repo, next, _head, _file, signal): Promise<ConfigActionResult> {
-      if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-      if(!isAuthenticated())throw configError('请先登录 GitHub',401,'unauthenticated')
-      if (mode === 'denied'||mode==='unconfirmed') throw configError('模拟：当前用户没有仓库写权限', 403, 'user_permission_missing')
-      if (mode === 'pr') return {
-        state: 'awaiting_pr_merge',
-        prUrl: 'https://github.com/octocat/Hello-World/pull/88',
-        prNumber: 88,
-        branch: 'labourchain/config-fixture',
-        commitSha: 'd'.repeat(40),
-      }
-      content = next
-      return { state: 'sync_pending', commitSha: 'd'.repeat(40), fileSha: 'e'.repeat(40) }
-    },
-    async sync(_owner, _repo, _previewId, confirmed, signal): Promise<ConfigActionResult> {
-      if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-      if(!isAuthenticated())throw configError('请先登录 GitHub',401,'unauthenticated')
-      if(mode==='unconfirmed')throw configError('项目尚未授权 GitHub App',403,'repo_access_required')
-      if(mode==='denied'&&plan.createLabels.length)throw configError('模拟：当前用户不能创建 Label',403,'user_permission_missing')
-      if (plan.requiresConfirmation && !confirmed) {
-        throw configError('请先确认清理清单', 400, 'confirmation_required')
-      }
-      if (mode === 'partial') return {
-        state: 'partial_failure',
-        createdLabels: ['status:review'],
-        removedAssociations: [],
-        failed: [{ kind: 'remove_issue_label', number: 12, label: 'status:obsolete',
-          error: '模拟：GitHub API 限流', retryAfter: '60' }],
-      }
-      synced = true
-      return { state: 'ready', createdLabels: ['status:review'], removedAssociations: 1 }
-    },
-  }
+import type {ConfigActionResult,ConfigSnapshot,RepoConfigApi} from '../../../plugins/repo-config/src/service'
+import {configError} from '../../../plugins/repo-config/src/service'
+const CONFIG='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [wishlist]\n'
+const plan={createLabels:[{name:'channel:wishlist'}],removeIssueLabels:[{number:12,labels:['channel:obsolete']}],impact:{definitions:1,issues:1,removals:1},hasChanges:true,requiresConfirmation:true}
+export function createRepoConfigFixtureService(query:URLSearchParams,isAuthenticated=()=>true):RepoConfigApi{
+ const mode=query.get('configCase')||'changes',branch=query.get('fixtureBranch')||'main'
+ let content:string|null=mode==='missing'?null:mode==='invalid'?'version: [':CONFIG
+ let synced=mode==='no-changes',issueNumber=12
+ const authorized=()=>isAuthenticated()&&mode!=='denied'&&mode!=='unconfirmed'
+ const capability=()=>({state:isAuthenticated()?'ready':'unauthenticated',user:isAuthenticated()?{id:42,login:'fixture-operator'}:undefined,
+  protectedBranch:mode==='pr',canSaveConfig:authorized(),canInitialize:authorized(),canPublish:authorized(),canCreateLabels:authorized(),canRemoveLabels:authorized()})
+ function check(signal:AbortSignal){if(signal.aborted)throw new DOMException('Aborted','AbortError')}
+ function write(signal:AbortSignal){check(signal);if(!authorized())throw configError('受控权限拒绝',403,'permission_denied')}
+ return {
+  async getSessionActor(signal){check(signal);return isAuthenticated()?42:null},
+  async getSummary(_owner,_repo,signal){check(signal);return {repositoryAccess:mode==='unconfirmed'?'unconfirmed':'installed',branch,
+    modules:{venture:{implemented:true,state:content===null?'config_missing':mode==='invalid'?'invalid_config':'ready'},labourchain:{implemented:false,state:'ready'},topic:{implemented:true,state:'config_missing'}}}},
+  async get(_owner,_repo,signal,view):Promise<ConfigSnapshot>{
+    check(signal)
+    const common={repositoryAccess:mode==='unconfirmed'?'unconfirmed' as const:'installed' as const,branch,headSha:'a'.repeat(40),fileSha:content===null?null:'b'.repeat(40),configText:content,capability:capability()}
+    if(content===null)return {...common,state:'config_missing',...(view==='import'&&authorized()?{importPreview:{data:{team:[],namespaces:{channel:['wishlist']}},importId:'c'.repeat(64),source:'main'}}:{})}
+    if(mode==='invalid')return {...common,state:'invalid_config'}
+    return {...common,state:synced?'ready':'sync_pending',config:{state:'ready',namespaces:{channel:['channel:wishlist']}},snapshotId:'c'.repeat(64),plan:synced?{createLabels:[],removeIssueLabels:[],impact:{definitions:0,issues:0,removals:0},hasChanges:false,requiresConfirmation:false}:plan}
+  },
+  async save(owner,repo,next,_head,_file,signal):Promise<ConfigActionResult>{
+    write(signal)
+    if(mode==='pr')return {state:'awaiting_pr_merge',prUrl:'https://github.com/'+owner+'/'+repo+'/pull/88',prNumber:88,branch:'labourchain/venture-fixture',commitSha:'d'.repeat(40)}
+    content=next;return {state:'sync_pending',commitSha:'d'.repeat(40),fileSha:'e'.repeat(40)}
+  },
+  async sync(_owner,_repo,_previewId,confirmed,signal){
+    write(signal);if(!confirmed)throw configError('请先确认清理清单',400,'confirmation_required')
+    if(mode==='partial')return {state:'partial_failure',createdLabels:['channel:wishlist'],removedAssociations:[],outcomeUnknown:true,error:'受控限流'}
+    synced=true;return {state:'ready',createdLabels:['channel:wishlist'],removedAssociations:[{number:12,label:'channel:obsolete'}]}
+  },
+  async initialize(owner,repo,operation,_importId,number,signal){
+    write(signal);issueNumber=number??12
+    const common={operation,issueNumber,issueUrl:'https://github.com/'+owner+'/'+repo+'/issues/'+issueNumber}
+    if(query.get('initCase')==='partial'&&!number)return {...common,state:'partial_failure',outcomeUnknown:true,error:'受控锁定失败'}
+    content=CONFIG.replace('updates: 12','updates: '+issueNumber);return {...common,state:'sync_pending',commitSha:'d'.repeat(40)}
+  },
+  async publish(owner,repo,number,body,signal){
+    write(signal)
+    if(query.get('publishCase')==='unknown')return {state:'partial_failure',outcomeUnknown:true,error:'受控发布未知'}
+    const now=new Date().toISOString()
+    return {state:'published',comment:{id:12345,body,createdAt:now,updatedAt:now,author:'fixture-operator',url:'https://github.com/'+owner+'/'+repo+'/issues/'+number+'#issuecomment-12345'}}
+  },
+ }
 }
