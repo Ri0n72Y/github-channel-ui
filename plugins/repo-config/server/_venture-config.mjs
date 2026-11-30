@@ -340,13 +340,18 @@ function receiptFor(args,actor,issue,operation){
 }
 function validateInitIssue(found,args,actor,operation){
   if(!found?.issue||found.raw.user?.id!==actor.user.id||typeof found.raw.body!=='string'||
-    !found.raw.body.split(/\r?\n/).includes(marker(operation))||!found.raw.body.split(/\r?\n/).includes(branchMarker(args.branch)))deny('无法确认此 Issue 属于当前账号的初始化操作',409,'source_invalid')
+    found.raw.body.split(/\r?\n/).filter(line=>line===marker(operation)).length!==1||found.raw.body.split(/\r?\n/).filter(line=>line===branchMarker(args.branch)).length!==1)deny('无法确认此 Issue 属于当前账号的初始化操作',409,'source_invalid')
   if(found.issue.state!=='open')deny('运营 Issue 已关闭，不自动重新开启',409,'source_invalid')
   return found.issue
 }
 async function findOperation(args,actor,operation){
   const base=pathFor(args.owner,args.repo)
-  const pages=await readPages({},base+'/issues','?state=all',userRead(args.fetcher,args.token),10)
+  const read=userRead(args.fetcher,args.token),seen=new Set()
+  const pages=await readPages({},base+'/issues','?state=all',async(...params)=>{
+    const page=await read(...params)
+    if(!Array.isArray(page.data)||page.data.length>100||page.data.some(item=>!positive(item?.id)||!positive(item?.number)||item.body!==null&&typeof item.body!=='string'||seen.has(item.id)||!seen.add(item.id)))deny('初始化核查列表不完整或异常',409,'snapshot_incomplete')
+    return page
+  },10)
   if(!pages.complete)deny('初始化核查超过上限，请人工检查已有 Issue',409,'snapshot_incomplete')
   const found=pages.items.filter(item=>typeof item?.body==='string'&&item.body.split(/\r?\n/).includes(marker(operation)))
   if(found.length>1)deny('发现多个相同初始化标识，需人工核查',409)
@@ -384,7 +389,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     }
   }else{
     const existing=await findOperation(args,actor,operation)
-    if(existing)return {state:'partial_failure',issueNumber:existing.number,issueUrl:existing.url,receipt:receiptFor(args,actor,existing,operation),operation,error:'已找到此操作的 Issue，请继续原初始化',outcomeUnknown:false}
+    if(existing)return {state:'partial_failure',issueNumber:existing.number,issueUrl:existing.url,operation,error:'已找到此操作的 Issue，请继续原初始化',outcomeUnknown:false}
     const now=await currentSource({...args,actor});assertBase(body,now)
     const fresh=await capability(args,actor,now)
     const verified=await inspectActor(args)

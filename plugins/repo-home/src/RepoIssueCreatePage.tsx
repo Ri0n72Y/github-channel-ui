@@ -137,7 +137,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     const body = description
     if (!verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
         created || unknown || channel===null || !name || name.length > 256 || description.length > 20000 ||
-        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发布此动态'+(channel?'并关联 '+channel:'')+'？')) return
+        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开创建此 Issue'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
     if (!controller) return
     setMessage('')
@@ -147,7 +147,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       const url = trustedCreatedIssueUrl(result.html_url, result.number, verified)
       if (!url) {
         gate.markUnknown(controller)
-        setUnknownMessage('GitHub 返回的发布链接无法确认；请先在目标仓库核实动态（Issue），禁止直接重试。')
+        setUnknownMessage('GitHub 返回的发布链接无法确认；请先在目标仓库核实 Issue，禁止直接重试。')
         return
       }
       if(draftRef.current.title===submittedTitle&&draftRef.current.description===body){
@@ -189,7 +189,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   return <section className={styles.page}>
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 新建 Issue</nav>
     <h1>{channel?'发起频道讨论':'新建 Issue'}</h1>
-    <p>发布到 <strong>{owner}/{repo}</strong>，动态公开可见。</p>
+    <p>发布到 <strong>{owner}/{repo}</strong>，Issue 公开可见。</p>
     {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验实际默认分支 配置、标签及当前账号的标签权限。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
     {storageWarning && <p role="status">{storageWarning}</p>}
@@ -206,7 +206,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         在 GitHub 核查目标仓库 Issues（新标签）</a>}
     </section>}
     {created && <section className={styles.success} role="status" aria-live="polite">
-      <h2 ref={resultHeading} tabIndex={-1}>动态已发布 · #{created.number}</h2>
+      <h2 ref={resultHeading} tabIndex={-1}>Issue 已创建 · #{created.number}</h2>
       <p>提交已由 GitHub 确认。</p>
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>

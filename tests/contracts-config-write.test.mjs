@@ -194,7 +194,10 @@ function mockFetcher(options = {}) {
       if(options.publishUnknown)throw Error('network interrupted after publishing')
       return respond(201,comment)
     }
-    if (path === BASE + '/issues' && method === 'GET') return respond(200, operationIssue?[currentIssue,operationIssue]:[currentIssue])
+    if (path === BASE + '/issues' && method === 'GET') {
+      const ordinary=mainContent===null?{...currentIssue,id:101,body:null}:currentIssue
+      return respond(200,operationIssue?(options.duplicateOperation?[ordinary,operationIssue,{...operationIssue,id:223,number:23}]:[ordinary,operationIssue]):[ordinary])
+    }
     if (path === BASE + '/issues/1' && method === 'GET') return respond(200, currentIssue)
     if (path.startsWith(BASE + '/issues/1/labels/') && method === 'DELETE') {
       const name = path.slice((BASE + '/issues/1/labels/').length)
@@ -526,4 +529,13 @@ test('initialization read-only original-operation check returns no match or orig
  const before=writes(mock.calls).length
  const found=await check();assert.equal(found.status,200);assert.deepEqual(await found.json(),{state:'operation_found',operation,issueNumber:22,issueUrl:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',outcomeUnknown:true})
  assert.equal(writes(mock.calls).length,before);assert.equal(mock.getCreatedOps(),1)
+})
+
+test('duplicate original operation markers deny recovery check without additional mutations',async()=>{
+ const mock=mockFetcher({content:null,protected:false,createUnknown:true,duplicateOperation:true})
+ const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ assert.equal((await (await submit(mock,payload)).json()).state,'partial_failure')
+ const before=writes(mock.calls).length
+ const response=await submit(mock,{...payload,action:'check_initialize'})
+ assert.equal(response.status,409);assert.equal(writes(mock.calls).length,before)
 })

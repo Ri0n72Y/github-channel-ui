@@ -69,7 +69,7 @@ export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteChe
     if(record.issueNumber!==undefined){
       const match=typeof record.source==='string'?/\/issues\/([1-9]\d*)(?:#issuecomment-([1-9]\d*))?$/.exec(record.source):null
       if(!match||match[1]!==String(record.issueNumber)||record.state==='confirmed'&&!stableActor(Number(match[2])))throw Error(WRITE_CHECK_ERROR)
-    }else if(record.source!==undefined&&record.state==='pending')throw Error(WRITE_CHECK_ERROR)
+    }else if(record.source!==undefined&&(record.state==='pending'||typeof record.source==='string'&&!/#issuecomment-[1-9]\d*$/.test(record.source)))throw Error(WRITE_CHECK_ERROR)
   }else if(record.operation!==undefined||record.issueNumber!==undefined)throw Error(WRITE_CHECK_ERROR)
   if(record.state==='pending_pr'){
     if(!['topic-config','venture-config','venture-init','venture-member'].includes(scope.kind)||typeof record.source!=='string'||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(record.source)||

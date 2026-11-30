@@ -126,7 +126,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     const job=writes.begin('venture-member');if(!job)return
     setError('');setResult(null)
     try{
-      const saved=await api.register(owner,repo,branch,member,job.controller.signal,capability.user.id)
+      const saved=await api.register(owner,repo,branch,member,job.controller.signal,capability.user.id,capability.user.login)
       if(!writes.isCurrent(job))return
       const url=trustedMemberResultUrl(saved,owner,repo)
       if(!url||saved.requestedBy.toLowerCase()!==capability.user.login.toLowerCase())throw Error('成员提交结果来源或操作者未知，请核查 GitHub')

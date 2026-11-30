@@ -2106,7 +2106,7 @@ test('confirmed publication navigates before reads succeed, retains scoped recei
   assert.equal(remote.posts().length,1)
   status=404
   await app.go('/sample/repo/issues/49',{state:receipt})
-  assert.doesNotMatch(app.host.textContent,/动态已发布/)
+  assert.doesNotMatch(app.host.textContent,/Issue 已创建/)
   assert.match(app.host.textContent,/404/)
  }finally{await app.close();localStorage.removeItem(publishKey)}
 })
@@ -2231,7 +2231,7 @@ test('dedicated publication invalidates authorization and pending writes on sess
    if(storageDenied)assertCopyable()
    pending.resolve({number:73,html_url:'https://github.com/sample/repo/issues/73'})
    await flush()
-   assert.doesNotMatch(page.host.textContent,/动态已发布/)
+   assert.doesNotMatch(page.host.textContent,/Issue 已创建/)
    await session(true)
    assert.match(page.host.textContent,/发布结果尚未确认/)
    assert.equal(page.host.querySelector('form'),null)
@@ -2266,7 +2266,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>formSubmit(page.host));await flush()
   await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/74')
-  assert.match(page.host.textContent,/动态已发布/)
+  assert.match(page.host.textContent,/Issue 已创建/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
   assert.equal(remote.posts().length,1)
@@ -2937,4 +2937,53 @@ test('L01 BFCache restoration invalidates stale Issue actor and preserves scoped
   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
   assert.deepEqual(readWriteCheck({...scope,actor:2}),{state:'confirmed',source:'https://github.com/sample/repo/issues/1#issuecomment-78'})
  }finally{fresh.resolve();pending.resolve({id:77});await app.close()}
+})
+
+test('Venture original-operation no-number check preserves lock until independent manual release',async()=>{
+ const snapshot={...configSnapshot(),state:'config_missing',fileSha:null,configText:null,config:undefined,plan:null,capability:{...configSnapshot().capability,canInitialize:true}}
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+ const {putWriteCheck,readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-init'}
+ putWriteCheck(scope,{state:'pending',operation,defaultBranch:'main'})
+ const j=await configJourney({read:entry=>Response.json({...snapshot,...(entry.query.view==='import'?{importPreview:{data:{team:[]},importId:'c'.repeat(64),source:'main'}}:{})}),write:entry=>Response.json({state:'operation_not_found',operation,outcomeUnknown:true})})
+ try{
+  await act(async()=>buttonWith(j.app.host,'读取迁移预览').click());await flush()
+  await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
+  assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.action,'check_initialize')
+  assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',operation,defaultBranch:'main'})
+  window.confirm=()=>false;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click())
+  assert.ok(readWriteCheck(scope));assert.equal(j.posts().length,1)
+  window.confirm=()=>true;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click());await flush()
+  assert.equal(readWriteCheck(scope),null);assert.equal(j.posts().length,1)
+  assert.equal(buttonWith(j.app.host,'确认初始化 Venture'),undefined)
+ }finally{window.confirm=()=>true;await j.app.close()}
+})
+test('Venture invalid source stays read only despite capability and valid replacement text',async()=>{
+ const snapshot={...configSnapshot(),state:'invalid_config',configText:'version: [',error:'invalid source',plan:null}
+ const j=await configJourney({read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
+ try{
+  assert.equal(j.app.host.querySelector('textarea').readOnly,true)
+  assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/blob/'+snapshot.headSha+'/venture.config.yaml"]'))
+  assert.equal(buttonWith(j.app.host,'提交 Config 变更'),undefined)
+  assert.equal(buttonWith(j.app.host,'确认并执行 Label 同步'),undefined)
+  assert.equal(j.posts().length,0)
+ }finally{await j.app.close()}
+})
+test('member wrong actor success remains pending; definite 422/409 allows manual capability recheck only',async()=>{
+ for(const status of [201,422,409]){
+  window.sessionStorage.clear()
+  const j=await memberJourney(()=>status===201?Response.json({status:'committed',url:'https://github.com/sample/repo/commit/'+'a'.repeat(40),sha:'a'.repeat(40),requestedBy:'other'},{status}):Response.json({state:'rejected',error:'controlled rejection',outcomeUnknown:false},{status}))
+  try{
+   await act(async()=>input(j.app.host.querySelector('input[required]'),'Alice'))
+   await act(async()=>formSubmit(j.app.host));await flush()
+   assert.equal(j.app.host.querySelector('form'),null)
+   assert.match(j.app.host.querySelector('[aria-label="保留的成员草稿"]').textContent,/Alice/)
+   assert.doesNotMatch(j.app.host.textContent,/成员资料已提交/)
+   await act(async()=>buttonWith(j.app.host,'重新检查权限').click());await flush()
+   assert.equal(j.posts().length,1)
+   assert.equal(j.app.host.querySelector('input[required]').value,'Alice')
+   assert.equal(j.app.host.querySelector('button[type="submit"]').disabled,status===201)
+  }finally{await j.app.close()}
+ }
 })

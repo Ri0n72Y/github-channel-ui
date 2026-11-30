@@ -35,7 +35,7 @@ export interface RepoHomeApi {
   readonly getCapability: (owner: string, repo: string, branch: string,
     signal: AbortSignal) => Promise<MemberCapability>
   readonly register: (owner: string, repo: string, branch: string, member: Omit<Member,'id'>,
-    signal: AbortSignal, actorId?:number) => Promise<MemberSubmitResult>
+    signal: AbortSignal, actorId?:number, expectedLogin?:string) => Promise<MemberSubmitResult>
 }
 
 export function repoHomeError(message: string, status: number): Error & { readonly status: number } {
@@ -156,7 +156,7 @@ function parseCapability(value: unknown): MemberCapability {
 }
 function parseRegistration(value: unknown,status:number,owner:string,repo:string): MemberSubmitResult {
   const data=responseObject(value)
-  if ((data.status!=='committed'||status!==201)&&(data.status!=='pending_pr'||status!==202)||data.outcomeUnknown===true||data.error!==undefined||data.state!==undefined||typeof data.sha!=='string'||! /^[a-f\d]{40}$/i.test(data.sha)||typeof data.requestedBy!=='string'||! /^[a-z\d-]{1,39}$/i.test(data.requestedBy)||typeof data.url!=='string'||/[\s\\%]/u.test(data.url)) {
+  if ((data.status!=='committed'||status!==201)&&(data.status!=='pending_pr'||status!==202)||(data.outcomeUnknown!==undefined&&data.outcomeUnknown!==false)||data.error!==undefined||data.state!==undefined||typeof data.sha!=='string'||! /^[a-f\d]{40}$/i.test(data.sha)||typeof data.requestedBy!=='string'||! /^[a-z\d-]{1,39}$/i.test(data.requestedBy)||typeof data.url!=='string'||/[\s\\%]/u.test(data.url)) {
     throw repoHomeError('成员提交响应无效', 502)
   }
   const base='https://github.com/'+owner+'/'+repo
@@ -187,7 +187,7 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
     return parseCapability(body)
   }
   async function register(owner:string,repo:string,branch:string,member:Omit<Member,'id'>,
-    signal:AbortSignal,actorId?:number){
+    signal:AbortSignal,actorId?:number,expectedLogin?:string){
     let response:Response,body:unknown
     try {
       response=await request('/api/repo-member-register',{signal,credentials:'same-origin',cache:'no-store',
@@ -203,7 +203,10 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
       throw requestFailure(typeof data?.error==='string'?data.error:'成员写入结果未知',response.status,
         {state:definite?String(data?.state):'unknown',outcomeUnknown:!definite})
     }
-    try { return parseRegistration(body,response.status,owner,repo) }
+    try { const result=parseRegistration(body,response.status,owner,repo)
+      if(typeof expectedLogin!=='string'||result.requestedBy.toLowerCase()!==expectedLogin.toLowerCase())throw repoHomeError('成员提交操作者无法核验',502)
+      return result
+    }
     catch (error) {
       throw requestFailure(error instanceof Error ? error.message : '成员写入响应无效',
         502, { outcomeUnknown: true })
