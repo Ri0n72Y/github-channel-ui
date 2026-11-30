@@ -1,0 +1,538 @@
+import { randomBytes, createHash } from 'node:crypto'
+import { readSession, oauthConfig, seal, unseal } from '../../github-access/server/_oauth.mjs'
+import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError } from '../../github-access/server/_installation-probe.mjs'
+import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
+import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
+import { paramsFor, pathFor, reply } from '../../github-access/server/_repository-access.mjs'
+import { decodeConfigFile, readPages, snapshotId } from './_repo-config-preview.mjs'
+import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
+import { parseVentureConfig, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
+import { readVentureSource, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
+import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
+
+const GH = 'https://api.github.com'
+const HEADERS = {
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'User-Agent': 'LabourChain-RepoConfig',
+}
+const SHA = /^[a-f0-9]{40}$/i
+const CONFIG_PATH = '/contents/'+VENTURE_FILE
+const NEXT = /<[^>]+>;\s*rel="next"/
+
+function deny(message, status = 400, state = 'error') {
+  const error = new IssueAccessError(message, status)
+  error.state = state
+  throw error
+}
+
+/** @summary Send a bounded GitHub request and retain rate-limit and uncertain-write metadata. */
+async function githubRequest(fetcher, token, path, init = {}, missing = false) {
+  const method = (init.method || 'GET').toUpperCase()
+  if (!token && method !== 'GET') {
+    throw new IssueAccessError('GitHub write requires authenticated OAuth credentials', 401)
+  }
+  let response
+  try {
+    response = await fetcher(GH + path, {
+      ...init,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+      headers: { ...HEADERS, ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...init.headers },
+    })
+  } catch {
+    const error = new IssueAccessError('GitHub 网络请求中断；写入结果需要重新读取确认', 502)
+    error.unknownResult = method !== 'GET'
+    throw error
+  }
+  if (response.status === 404 && missing) return null
+  if (!response.ok) {
+    const limited = await isGitHubRateLimited(response)
+    const status = limited ? 429 :
+      [400, 401, 403, 404, 409, 410, 422].includes(response.status) ? response.status :
+        response.status >= 500 ? 503 : 502
+    let detail = ''
+    if ([403, 409, 422].includes(status)) {
+      try {
+        const data = await response.clone().json()
+        if (typeof data?.message === 'string') detail = data.message.trim().slice(0, 180)
+      } catch { /* GitHub may return an empty error body. */ }
+    }
+    const message = status === 401 ? 'GitHub OAuth 授权已失效，请重新登录' :
+      status === 403 ? 'GitHub 拒绝此操作，请检查用户角色和 App Installation 权限' :
+        status === 404 ? 'GitHub 仓库、分支或资源不存在' :
+          status === 409 ? 'GitHub 写入冲突，请重新读取后重试' :
+            status === 422 ? 'GitHub 校验失败' :
+              status === 429 ? 'GitHub API 已限流，请稍后重新读取' :
+                'GitHub 请求失败（HTTP ' + status + ')'
+    const error = new IssueAccessError(message + (detail ? '：' + detail : ''), status)
+    error.rateLimitHeaders = limited ? rateLimitHeaders(response) : {}
+    error.retryAfter = error.rateLimitHeaders['Retry-After'] ||
+      error.rateLimitHeaders['X-RateLimit-Reset'] || null
+    error.unknownResult = method !== 'GET' && (status === 502 || status === 503)
+    throw error
+  }
+  let data = null
+  if (response.status !== 204) {
+    try { data = await response.json() }
+    catch { throw Object.assign(new IssueAccessError('GitHub 返回了无效 JSON', 502),{unknownResult:method!=='GET'}) }
+  }
+  return { data, link: response.headers.get('link') || '', headers: response.headers }
+}
+
+/** @summary Resolve the OAuth actor, target repository role and actual App Installation permissions. */
+async function inspectActor({ owner, repo, token, fetcher, resolve = resolveInstalledRepository }) {
+  const installed = await resolve({ owner, repo, fetcher })
+  const user = (await githubRequest(fetcher, token, '/user')).data
+  if (!Number.isSafeInteger(user?.id) || user.id<=0 || !/^[a-z\d-]{1,39}$/i.test(user.login || '')) {
+    deny('OAuth 用户身份验证失败', 401, 'unauthenticated')
+  }
+
+  const expected = (owner + '/' + repo).toLowerCase()
+  let target = null
+  for (let page = 1; page <= 5; page++) {
+    const result = await githubRequest(fetcher, token,
+      '/user/installations/' + installed.installationId +
+      '/repositories?per_page=100&page=' + page)
+    if (!Array.isArray(result.data?.repositories)) {
+      deny('GitHub 用户 Installation 仓库权限响应无效', 502, 'permission_check_failed')
+    }
+    target = result.data.repositories.find(item =>
+      item.full_name?.toLowerCase() === expected && item.private === false && item.id===installed.repositoryId) || null
+    if (target) break
+    if (result.data.repositories.length < 100) break
+    if (page === 5) deny('用户 Installation 仓库列表超出验证上限', 409, 'permission_check_failed')
+  }
+  if (!target) {
+    deny('当前 OAuth 用户没有此 Installation 仓库的访问授权', 403, 'user_permission_missing')
+  }
+
+  const app = (await githubRequest(fetcher, installed.jwt,
+    '/app/installations/' + installed.installationId)).data
+  if (app?.id !== installed.installationId || app.suspended_at || app.account?.login?.toLowerCase()!==owner.toLowerCase() ||
+      !app.permissions || typeof app.permissions !== 'object') {
+    deny('无法核实 GitHub App Installation 实际授予的权限', 502, 'permission_check_failed')
+  }
+  const p = target.permissions || {}
+  const userPermissions = {
+    pull: p.pull === true,
+    triage: p.triage === true,
+    push: p.push === true,
+    maintain: p.maintain === true,
+    admin: p.admin === true,
+  }
+  const canPush = userPermissions.push || userPermissions.maintain || userPermissions.admin
+  const canTriage = userPermissions.triage || canPush
+  return {
+    ...installed,
+    user: { login: user.login, id: user.id },
+    userPermissions,
+    canPush,
+    canTriage,
+    appPermissions: app.permissions,
+  }
+}
+
+/** @summary Read all effective rules for a branch; incomplete results never authorize direct writes. */
+async function readBranchRules({ owner, repo, branch, token, fetcher }) {
+  const base = pathFor(owner, repo)
+  const rules = []
+  for (let page = 1; page <= 5; page++) {
+    const result = await githubRequest(fetcher, token,
+      base + '/rules/branches/' + encodeURIComponent(branch) +
+      '?per_page=100&page=' + page)
+    if (!Array.isArray(result.data) ||
+        result.data.some(rule => !rule || typeof rule.type !== 'string')) {
+      deny('无法完整验证目标分支的有效 Rulesets', 502, 'protection_unknown')
+    }
+    rules.push(...result.data)
+    if (!NEXT.test(result.link)) return rules
+    if (result.data.length === 0) deny('GitHub Rulesets 分页响应不完整', 502, 'protection_unknown')
+  }
+  deny('目标分支 Rulesets 超出核查上限', 409, 'protection_unknown')
+}
+
+
+const same=(a,b)=>typeof a==='string'&&a.toLowerCase()===b.toLowerCase()
+const positive=n=>Number.isSafeInteger(n)&&n>0
+const OP=/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i
+const jsonInit=(method,payload)=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const marker=operation=>'<!-- labourchain-venture-init:'+operation+' -->'
+function scope(body,actor){
+  if(!positive(body.actorId)||body.actorId!==actor.user.id||body.confirmed!==true)
+    deny('当前操作账号变化或未明确确认',403,'actor_changed')
+}
+async function targetState({owner,repo,token,fetcher,actor}){
+  const base=pathFor(owner,repo)
+  const target=(await githubRequest(fetcher,token,base)).data
+  if(target?.private!==false||!same(target.full_name,owner+'/'+repo)||
+    (actor&&target.id!==actor.repositoryId)||!validVentureBranch(target.default_branch))
+    deny('仓库或实际默认分支无法核验',409,'invalid_target')
+  return target
+}
+const userRead=(fetcher,token)=>(_access,path,missing=false)=>githubRequest(fetcher,token,path,{},missing)
+async function currentSource(args){
+  const target=await targetState(args)
+  return readVentureSource({},args.owner,args.repo,{metadata:target,read:userRead(args.fetcher,args.token)})
+}
+function assertBase(body,current){
+  if(body.branch!==current.branch||!SHA.test(body.expectedHeadSha||'')||
+    body.expectedHeadSha!==current.headSha||body.expectedFileSha!==current.fileSha)
+    deny('默认分支或 Venture 配置已变化，请重新读取',409,'stale_preview')
+}
+async function capability(args,actor,current){
+  const selected=(await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/branches/'+encodeURIComponent(current.branch))).data
+  if(selected?.name!==current.branch||selected.commit?.sha!==current.headSha||typeof selected.protected!=='boolean')
+    deny('默认分支保护状态或 HEAD 无法核验',409,'protection_unknown')
+  const rules=await readBranchRules({...args,branch:current.branch})
+  const protectedBranch=selected.protected||rules.length>0
+  return {state:'ready',user:actor.user,branch:current.branch,branchHead:current.headSha,
+    protectedBranch,canSaveConfig:actor.canPush&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canInitialize:actor.canPush&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canPublish:actor.canPush&&actor.appPermissions.issues==='write',
+    canCreateLabels:actor.canPush&&actor.appPermissions.issues==='write',
+    canRemoveLabels:actor.canTriage&&actor.appPermissions.issues==='write',
+    userPermissions:actor.userPermissions,appPermissions:actor.appPermissions}
+}
+async function inspectIssue(args,number){
+  const raw=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+number,{},true)
+  return raw?{raw:raw.data,issue:sourceIssue(raw.data,args.owner,args.repo,number)}:null
+}
+async function requireSourceIssue(args,number,{open=false}={}){
+  const found=await inspectIssue(args,number)
+  if(!found?.issue?.locked||open&&found.issue.state!=='open')
+    deny('运营 Issue 不存在、未锁定或不可发布',409,'source_invalid')
+  return found.issue
+}
+async function readLegacy(args){
+  const base=pathFor(args.owner,args.repo)
+  const branch=await githubRequest(args.fetcher,args.token,base+'/branches/main',{},true)
+  if(!branch){
+    const source=await currentSource(args)
+    if(source.branch==='main')deny('main 无法读取，禁止静默忽略历史配置',409)
+    return {data:{team:[]},importId:digest(['main_missing']),source:'main_missing'}
+  }
+  const head=branch.data?.commit?.sha
+  if(branch.data?.name!=='main'||!SHA.test(head||''))deny('旧 main 无法核验',409)
+  const values=await Promise.all(['team-member.json','labourchain.config.yaml'].map(async name=>{
+    const file=await githubRequest(args.fetcher,args.token,base+'/contents/'+name+'?ref='+head,{},true)
+    if(!file)return {sha:null,text:null}
+    const text=file.data?.path===name&&!file.data.target&&!file.data.submodule_git_url?decodeConfigFile(file.data):null
+    if(text===null)deny('历史配置无法安全读取：'+name,422,'invalid_import')
+    return {sha:file.data.sha,text}
+  }))
+  let data
+  try{data=previewVentureImport(values[0].text,values[1].text)}catch(error){deny(error.message,422,'invalid_import')}
+  // Preflight the entire merged document before creating any Issue.
+  try{serializeVentureConfig({version:1,updates:Number.MAX_SAFE_INTEGER,...data},args.owner,args.repo)}catch(error){deny(error.message,422,'invalid_import')}
+  return {data,importId:digest(values.map(x=>x.sha)),source:'main',headSha:head}
+}
+async function readWorkFile(args,branch){
+  const base=pathFor(args.owner,args.repo)
+  const selected=(await githubRequest(args.fetcher,args.token,base+'/branches/'+encodeURIComponent(branch))).data
+  if(selected?.name!==branch||!SHA.test(selected.commit?.sha||''))deny('维护分支无法核验',409)
+  const file=await githubRequest(args.fetcher,args.token,base+CONFIG_PATH+'?ref='+selected.commit.sha,{},true)
+  if(!file)return {headSha:selected.commit.sha,fileSha:null,text:null}
+  const text=file.data?.path===VENTURE_FILE?decodeConfigFile(file.data):null
+  if(text===null||parseVentureConfig(text,args.owner,args.repo).state!=='ready')deny('维护配置无法核验',409)
+  return {headSha:selected.commit.sha,fileSha:file.data.sha,text}
+}
+async function putVenture(args,branch,current,text){
+  const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+CONFIG_PATH,
+    jsonInit('PUT',{message:'chore(venture): maintain venture.config.yaml',branch,
+      content:Buffer.from(text,'utf8').toString('base64'),...(current.fileSha?{sha:current.fileSha}:{})}))
+  if(!SHA.test(result.data?.commit?.sha||'')||!SHA.test(result.data?.content?.sha||''))
+    throw Error('Venture Commit 来源无法核验')
+  const written=await readWorkFile(args,branch)
+  if(written.fileSha!==result.data.content.sha||written.text!==text)throw Error('Venture 文件回读不一致')
+  return {commitSha:result.data.commit.sha,fileSha:result.data.content.sha}
+}
+const safePR=(pr,args,branch,work)=>positive(pr?.number)&&pr.state==='open'&&
+  same(pr.html_url,'https://github.com/'+args.owner+'/'+args.repo+'/pull/'+pr.number)&&
+  pr.head?.ref===work&&pr.base?.ref===branch&&same(pr.head?.repo?.full_name,args.owner+'/'+args.repo)&&
+  same(pr.base?.repo?.full_name,args.owner+'/'+args.repo)
+async function existingPR(args,branch,work){
+  const q=new URLSearchParams({state:'open',head:args.owner+':'+work,base:branch,per_page:'100',page:'1'})
+  const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/pulls?'+q)
+  if(!Array.isArray(result.data)||result.data.length>1||NEXT.test(result.link)||
+    result.data.length&&!safePR(result.data[0],args,branch,work))deny('已有维护 PR 无法核验',409)
+  return result.data[0]||null
+}
+async function saveVenture(args,actor,cap,current,text){
+  if(!cap.canSaveConfig)deny('缺少 Venture 配置维护权限',403,'permission_denied')
+  const parsed=parseVentureConfig(text,args.owner,args.repo)
+  if(parsed.state!=='ready')deny('Venture 配置无效：'+parsed.error,422,'invalid_config')
+  await requireSourceIssue(args,parsed.config.updates)
+  const latest=await currentSource({...args,actor})
+  if(latest.branch!==current.branch||latest.headSha!==current.headSha||latest.fileSha!==current.fileSha)
+    deny('Venture 配置已变化',409,'stale_preview')
+  const checked=await capability(args,actor,latest)
+  if(!checked.canSaveConfig)deny('Venture 配置维护权限已变化',403,'permission_denied')
+  if(current.configText===text)return {state:'ready',noChanges:true,branch:current.branch,headSha:current.headSha,fileSha:current.fileSha}
+  const base=pathFor(args.owner,args.repo)
+  if(!checked.protectedBranch){
+    try{
+      const saved=await putVenture(args,current.branch,current,text)
+      const verified=await currentSource({...args,actor})
+      if(verified.branch!==current.branch||verified.fileSha!==saved.fileSha||verified.configText!==text)throw Error('默认分支回读不一致')
+      return {state:'sync_pending',...saved,branch:current.branch,headSha:verified.headSha,requestedBy:actor.user.login}
+    }catch(error){return {state:'partial_failure',error:error.message, outcomeUnknown:true}}
+  }
+  const work='labourchain/venture-'+digest([args.owner.toLowerCase(),args.repo.toLowerCase(),current.branch,current.headSha,current.fileSha,text]).slice(0,24)
+  const branchUrl='https://github.com/'+args.owner+'/'+args.repo+'/tree/'+work
+  let saved
+  try{
+    let pr=await existingPR(args,current.branch,work)
+    if(pr){
+      const file=await readWorkFile(args,work)
+      if(file.text!==text)deny('现有维护 PR 内容与草稿不同',409)
+      return {state:'awaiting_pr_merge',prUrl:pr.html_url,prNumber:pr.number,branch:work,branchUrl,fileSha:file.fileSha,commitSha:file.headSha,reused:true}
+    }
+    let ref=await githubRequest(args.fetcher,args.token,base+'/git/ref/heads/'+encodeURIComponent(work),{},true)
+    if(!ref){
+      await githubRequest(args.fetcher,args.token,base+'/git/refs',jsonInit('POST',{ref:'refs/heads/'+work,sha:current.headSha}))
+      ref=await githubRequest(args.fetcher,args.token,base+'/git/ref/heads/'+encodeURIComponent(work))
+    }
+    if(ref.data?.ref!=='refs/heads/'+work||!SHA.test(ref.data?.object?.sha||''))deny('维护分支来源未知',409)
+    const workState=await readWorkFile(args,work)
+    if(workState.headSha!==ref.data.object.sha)deny('维护分支已变化',409)
+    if(workState.text===text&&workState.fileSha){
+      // Resume only an unchanged deterministic maintenance ref with a single commit atop the reviewed HEAD.
+      const commit=(await githubRequest(args.fetcher,args.token,base+'/commits/'+workState.headSha)).data
+      if(commit.sha!==workState.headSha||!Array.isArray(commit.parents)||commit.parents.length!==1||commit.parents[0].sha!==current.headSha||
+        !Array.isArray(commit.files)||commit.files.length!==1||commit.files[0].filename!==VENTURE_FILE)deny('维护提交与预期不一致',409)
+      saved={commitSha:workState.headSha,fileSha:workState.fileSha}
+    }else{
+      if(workState.headSha!==current.headSha||workState.fileSha!==current.fileSha)deny('维护分支已被修改',409)
+      const rules=await readBranchRules({...args,branch:work})
+      const branchData=(await githubRequest(args.fetcher,args.token,base+'/branches/'+encodeURIComponent(work))).data
+      if(rules.length||branchData.protected!==false||branchData.commit?.sha!==current.headSha)deny('维护分支规则或 HEAD 不允许写入',409)
+      const now=await currentSource({...args,actor})
+      if(now.branch!==current.branch||now.headSha!==current.headSha||now.fileSha!==current.fileSha)deny('默认分支已经变化',409)
+      saved=await putVenture(args,work,current,text)
+    }
+    const now=await currentSource({...args,actor})
+    if(now.branch!==current.branch||now.headSha!==current.headSha||now.fileSha!==current.fileSha)deny('默认分支已变化，禁止创建 PR',409)
+    const result=await githubRequest(args.fetcher,args.token,base+'/pulls',jsonInit('POST',{
+      title:'chore(venture): maintain configuration',head:work,base:current.branch,
+      body:'Requested by @'+actor.user.login+'. Review venture.config.yaml before merging. Channel Label synchronization is separate.'}))
+    pr=result.data
+    if(!safePR(pr,args,current.branch,work))throw Error('维护 PR 来源无法核验')
+    return {state:'awaiting_pr_merge',prUrl:pr.html_url,prNumber:pr.number,branch:work,branchUrl,...saved}
+  }catch(error){return {state:'partial_failure',error:error.message,branchUrl,...saved,outcomeUnknown:true}}
+}
+function receiptFor(args,actor,issue,operation){
+  return seal({repositoryId:actor.repositoryId,actorId:actor.user.id,owner:args.owner.toLowerCase(),repo:args.repo.toLowerCase(),
+    issueId:issue.id,number:issue.number,operation,exp:Date.now()+3600000},'venture-init',oauthConfig().key)
+}
+function validateInitIssue(found,args,actor,operation){
+  if(!found?.issue||found.raw.user?.id!==actor.user.id||typeof found.raw.body!=='string'||
+    !found.raw.body.split(/\r?\n/).includes(marker(operation)))deny('无法确认此 Issue 属于当前账号的初始化操作',409,'source_invalid')
+  if(found.issue.state!=='open')deny('运营 Issue 已关闭，不自动重新开启',409,'source_invalid')
+  return found.issue
+}
+async function findOperation(args,actor,operation){
+  const base=pathFor(args.owner,args.repo)
+  const pages=await readPages({},base+'/issues','?state=all',userRead(args.fetcher,args.token),10)
+  if(!pages.complete)deny('初始化核查超过上限，请人工检查已有 Issue',409,'snapshot_incomplete')
+  const found=pages.items.filter(item=>typeof item?.body==='string'&&item.body.split(/\r?\n/).includes(marker(operation)))
+  if(found.length>1)deny('发现多个相同初始化标识，需人工核查',409)
+  if(!found.length)return null
+  return validateInitIssue({raw:found[0],issue:sourceIssue(found[0],args.owner,args.repo,found[0].number)},args,actor,operation)
+}
+async function initialize(args,body,actor,cap,current,resume){
+  if(current.state!=='config_missing'||!cap.canInitialize)deny('Venture 已存在或缺少初始化权限',403,'permission_denied')
+  if(typeof body.operation!=='string'||OP.exec(body.operation)?.[0]!==body.operation)deny('初始化标识无效')
+  const imported=await readLegacy({...args,actor})
+  if(body.importId!==imported.importId)deny('历史数据已变化，请重新核对迁移预览',409,'stale_preview')
+  const operation=body.operation
+  let issue
+  if(resume){
+    if(!positive(body.issueNumber))deny('请提供已核查的运营 Issue 编号')
+    issue=validateInitIssue(await inspectIssue(args,body.issueNumber),args,actor,operation)
+    if(body.receipt!==undefined){
+      const value=unseal(body.receipt,'venture-init',oauthConfig().key)
+      if(!value||value.exp<=Date.now()||value.repositoryId!==actor.repositoryId||value.actorId!==actor.user.id||
+        value.owner!==args.owner.toLowerCase()||value.repo!==args.repo.toLowerCase()||value.operation!==operation||
+        value.issueId!==issue.id||value.number!==issue.number)deny('初始化凭证已失效或不匹配，请重新核查',409)
+    }
+  }else{
+    const existing=await findOperation(args,actor,operation)
+    if(existing)return {state:'partial_failure',issueNumber:existing.number,issueUrl:existing.url,receipt:receiptFor(args,actor,existing,operation),operation,error:'已找到此操作的 Issue，请继续原初始化',outcomeUnknown:false}
+    const now=await currentSource({...args,actor});assertBase(body,now)
+    const fresh=await capability(args,actor,now)
+    if(!fresh.canInitialize)deny('初始化权限已变化',403)
+    try{
+      const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
+        title:'项目运营动态 / Venture Updates',body:'本 Issue 用于项目运营动态，每条评论是一条更新。普通讨论请前往 Issues 或 Channel。\n\n'+marker(operation)}))
+      issue=validateInitIssue({raw:result.data,issue:sourceIssue(result.data,args.owner,args.repo,result.data?.number)},args,actor,operation)
+    }catch(error){return {state:'partial_failure',error:'运营 Issue 创建结果未知，请在 GitHub 按初始化标识核查',operation,outcomeUnknown:true}}
+  }
+  const confirmed={issueNumber:issue.number,issueUrl:issue.url,operation,receipt:receiptFor(args,actor,issue,operation)}
+  try{
+    if(!issue.locked)await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/lock',jsonInit('PUT',{}))
+    const locked=validateInitIssue(await inspectIssue(args,issue.number),args,actor,operation)
+    if(!locked.locked)throw Error('运营 Issue 锁定尚未确认')
+    const now=await currentSource({...args,actor});assertBase(body,now)
+    if(now.state!=='config_missing')throw Error('已有 Venture 配置，禁止覆盖')
+    const importedNow=await readLegacy({...args,actor})
+    if(importedNow.importId!==imported.importId)throw Error('历史数据已变化，请重新预览')
+    const text=serializeVentureConfig({version:1,updates:issue.number,...imported.data},args.owner,args.repo)
+    return {...await saveVenture(args,actor,cap,now,text),...confirmed}
+  }catch(error){return {state:'partial_failure',error:error.message,...confirmed,outcomeUnknown:true}}
+}
+async function publish(args,body,actor,cap,current){
+  if(!cap.canPublish||current.state!=='ready'||body.issueNumber!==current.config.updates)deny('运营发布权限或配置来源未确认',403,'permission_denied')
+  if(typeof body.content!=='string'||!body.content.trim()||body.content.length>20000)deny('动态正文须为1–20000字')
+  const issue=await requireSourceIssue(args,current.config.updates,{open:true})
+  const latest=await currentSource({...args,actor});assertBase(body,latest)
+  await requireSourceIssue(args,issue.number,{open:true})
+  try{
+    const response=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/comments',
+      jsonInit('POST',{body:body.content}))
+    const comment=readComment(response.data,args.owner,args.repo,issue.number)
+    if(response.data.user?.id!==actor.user.id||comment.body!==body.content)throw Error('运营评论来源无法核验')
+    return {state:'published',comment}
+  }catch(error){return {state:'partial_failure',error:'运营动态发布结果需人工核查',issueUrl:issue.url,outcomeUnknown:true}}
+}
+/** Channel-only plan. Unmanaged channel does not scan or authorize any operation. */
+async function venturePreview(args,access,read){
+  const source=await readVentureSource(access,args.owner,args.repo,{read})
+  const {configText,headSha,fileSha,branch}=source
+  if(source.state!=='ready')return {...source,plan:null,canApply:false}
+  const config={state:'ready',namespaces:source.namespaces}
+  if(!Object.hasOwn(config.namespaces,'channel'))return {state:'ready',configText,headSha,fileSha,branch,config,plan:null,canApply:false}
+  const base=pathFor(args.owner,args.repo)
+  const labels=await readPages(access,base+'/labels','',read,10)
+  const issues=labels.complete?await readPages(access,base+'/issues','?state=all',read,10):{complete:false}
+  if(!issues.complete)return {state:'snapshot_incomplete',configText,headSha,fileSha,branch,config,plan:null,canApply:false}
+  const plan=planLabelChanges(config,labels.items,issues.items,{complete:true})
+  return {state:plan.hasChanges?'sync_pending':'ready',branch,headSha,fileSha,configText,config,plan,canApply:false,
+    snapshotId:snapshotId(headSha,fileSha,labels.items,issues.items),counts:{labels:labels.items.length,issueObjects:issues.items.length}}
+}
+async function syncChannel(args,body,actor,cap,current){
+  if(current.state!=='ready'||!Object.hasOwn(current.namespaces,'channel'))deny('当前 Venture 不管理 Channel',409)
+  if(actor.appPermissions.issues!=='write')deny('缺少 Issues:write',403)
+  const preview=await venturePreview(args,{},userRead(args.fetcher,args.token))
+  assertBase(body,preview)
+  if(!preview.plan||!preview.snapshotId||preview.snapshotId!==body.previewId)deny('Channel 快照已变化',409,'stale_preview')
+  const plan=preview.plan
+  if(plan.createLabels.length&&!cap.canCreateLabels||plan.removeIssueLabels.length&&!cap.canRemoveLabels)deny('Channel Label 权限不足',403)
+  if(plan.requiresConfirmation&&body.confirmRemovals!==true)deny('清理关联需要明确确认')
+  const base=pathFor(args.owner,args.repo),createdLabels=[],removedAssociations=[]
+  const verify=async()=>{
+    const now=await currentSource({...args,actor});assertBase(body,now)
+    if(now.state!=='ready'||!Object.hasOwn(now.namespaces,'channel'))deny('Channel 配置已变化',409)
+  }
+  try{
+    for(const label of plan.createLabels){
+      if(!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(label.name))throw Error('非法 Channel 计划')
+      await verify()
+      const existing=await githubRequest(args.fetcher,args.token,base+'/labels/'+encodeURIComponent(label.name),{},true)
+      if(existing){if(!same(existing.data?.name,label.name))throw Error('Label 核查不一致');continue}
+      await githubRequest(args.fetcher,args.token,base+'/labels',jsonInit('POST',{name:label.name,color:randomBytes(3).toString('hex')}))
+      const confirmed=await githubRequest(args.fetcher,args.token,base+'/labels/'+encodeURIComponent(label.name))
+      if(!same(confirmed.data?.name,label.name))throw Error('Label 创建结果未知')
+      createdLabels.push(label.name)
+    }
+    for(const group of plan.removeIssueLabels)for(const name of group.labels){
+      if(!name.toLowerCase().startsWith('channel:'))throw Error('非法 Channel 清理计划')
+      await verify()
+      const found=await githubRequest(args.fetcher,args.token,base+'/issues/'+group.number,{},true)
+      if(!found)continue
+      if(found.data?.number!==group.number||found.data.pull_request!=null||!Array.isArray(found.data.labels))throw Error('Issue 关联无法核验')
+      if(!found.data.labels.some(label=>same(label.name,name)))continue
+      await githubRequest(args.fetcher,args.token,base+'/issues/'+group.number+'/labels/'+encodeURIComponent(name),{method:'DELETE'})
+      const after=await githubRequest(args.fetcher,args.token,base+'/issues/'+group.number)
+      if(after.data?.number!==group.number||!Array.isArray(after.data.labels)||after.data.labels.some(label=>same(label.name,name)))throw Error('Label 关联清理结果未知')
+      removedAssociations.push({number:group.number,label:name})
+    }
+    const after=await venturePreview(args,{},userRead(args.fetcher,args.token));assertBase(body,after)
+    if(after.state!=='ready'||after.plan?.hasChanges)throw Error('Channel 同步回读仍存在差异')
+    return {state:'ready',createdLabels,removedAssociations,plan:after.plan}
+  }catch(error){return {state:'partial_failure',error:error.message,createdLabels,removedAssociations,failed:[{kind:'verify_channel',error:error.message}],requiresRefresh:true,outcomeUnknown:true}}
+}
+async function summary(args,access,read){
+  const base=pathFor(args.owner,args.repo),target=(await read(access,base)).data
+  if(target?.private!==false||!same(target.full_name,args.owner+'/'+args.repo)||!validVentureBranch(target.default_branch))deny('仓库元数据无效',502)
+  const branch=target.default_branch
+  const selected=(await read(access,base+'/branches/'+encodeURIComponent(branch))).data
+  if(selected?.name!==branch||!SHA.test(selected.commit?.sha||''))deny('默认分支无法核验',502)
+  const headSha=selected.commit.sha
+  async function module(name,parse,implemented){
+    try{
+      const file=await read(access,base+'/contents/'+name+'?ref='+headSha,true)
+      if(!file)return {implemented,state:'config_missing'}
+      const text=file.data?.path===name&&!file.data.target&&!file.data.submodule_git_url?decodeConfigFile(file.data):null
+      if(text===null)return {implemented,state:'invalid_config'}
+      const result=parse(text)
+      return {implemented,state:result?.state==='invalid_config'?'invalid_config':'ready'}
+    }catch(error){return {implemented,state:'error',error:error.message}}
+  }
+  const [venture,labourchain,topic]=await Promise.all([
+    module(VENTURE_FILE,text=>parseVentureConfig(text,args.owner,args.repo),true),
+    module('labourchain.config.yaml',parseConfigNamespaces,false),
+    module('topics.config.yaml',parseTopicYaml,true)
+  ])
+  return {state:'ready',branch,modules:{venture,labourchain,topic}}
+}
+function failure(error){
+  const status=Number.isSafeInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:502
+  return Response.json({state:error.state||'error',error:error.message||'Venture 请求失败',outcomeUnknown:error.unknownResult===true},
+    {status,headers:{'Cache-Control':'no-store',...(status===429?error.rateLimitHeaders:{})}})
+}
+export function createVentureConfigHandler(deps={}){
+  const fetcher=deps.fetcher||fetch,resolve=deps.resolveInstalledRepository||resolveInstalledRepository
+  const sessionFn=deps.readSession||readSession,contextFn=deps.writeContext||writeContext
+  const accessFactory=deps.previewAccessFactory||(args=>publicIssueReadAccess({...args,fetcher}))
+  const read=deps.previewRead||(async(access,path,missing=false)=>{
+    const headers=readAuthorizationHeaders(access,path)
+    if(access.repositoryAccess==='unconfirmed'&&path===pathFor(access.owner,access.repo))return {data:access.repository,link:''}
+    return githubRequest(fetcher,access.token,path,{headers},missing)
+  })
+  return {async fetch(request){
+    try{
+      if(request.method==='GET'){
+        const {owner,repo}=paramsFor(request),view=new URL(request.url).searchParams.get('view')||'summary'
+        const args={owner,repo,fetcher,resolve}
+        if(!['summary','venture','import','capability'].includes(view))deny('未知配置入口')
+        const access=await accessFactory({owner,repo,permissions:view==='summary'?['contents']:['contents','issues']})
+        if(view==='summary')return reply(await summary(args,access,read),200,access)
+        const snapshot=view==='venture'?await venturePreview(args,access,read):await readVentureSource(access,owner,repo,{read})
+        let cap={state:'unauthenticated',canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false},imported
+        if(access.repositoryAccess==='installed'){
+          let session
+          try{session=sessionFn(request)}catch{}
+          if(session?.token){
+            try{
+              const privateArgs={...args,token:session.token}
+              const actor=await inspectActor(privateArgs)
+              const current=await currentSource({...privateArgs,actor})
+              if(current.branch!==snapshot.branch||current.headSha!==snapshot.headSha||current.fileSha!==snapshot.fileSha)deny('配置版本已变化，请刷新',409)
+              cap=await capability(privateArgs,actor,current)
+              if(view==='import'&&current.state==='config_missing'&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor})
+            }catch(error){cap={state:error.state||'error',error:error.message,canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
+          }
+        }else cap={...cap,state:'repo_access_required'}
+        return reply({...snapshot,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
+      }
+      if(request.method!=='POST')return reply({error:'Method not allowed'},405)
+      const context=await contextFn(request,{dynamicInstallation:true})
+      if(context.error)return context.error
+      const {body,token}=context
+      if(!['save_config','sync_labels','initialize','resume_initialize','publish_update'].includes(body.action))deny('未知 Venture 操作')
+      const args={owner:body.owner,repo:body.repo,token,fetcher,resolve}
+      const actor=await inspectActor(args);scope(body,actor)
+      const current=await currentSource({...args,actor});assertBase(body,current)
+      const cap=await capability(args,actor,current)
+      if(body.action==='initialize'||body.action==='resume_initialize')return reply(await initialize(args,body,actor,cap,current,body.action==='resume_initialize'))
+      if(body.action==='publish_update')return reply(await publish(args,body,actor,cap,current))
+      if(body.action==='sync_labels')return reply(await syncChannel(args,body,actor,cap,current))
+      if(current.state!=='ready'||typeof body.content!=='string'||Buffer.byteLength(body.content,'utf8')>VENTURE_LIMIT)deny('当前 Venture 不可编辑',422,'invalid_config')
+      return reply(await saveVenture(args,actor,cap,current,body.content))
+    }catch(error){return failure(error)}
+  }}
+}
+export default createVentureConfigHandler()

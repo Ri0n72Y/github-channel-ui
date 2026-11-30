@@ -103,7 +103,7 @@ export function readAuthorizationHeaders(access, path) {
   const allowed = suffix === '' || suffix === '/readme' || suffix === '/issues' ||
     suffix === '/labels' || branchAllowed ||
     suffix === '/contents/team-member.json' || suffix === '/contents/labourchain.config.yaml' ||
-    suffix === '/contents/venture.config.yaml' ||
+    suffix === '/contents/venture.config.yaml' || suffix === '/contents/topics.config.yaml' ||
     /^\/issues\/[1-9]\d*(?:\/comments)?$/.test(suffix || '')
   const keys = suffix === '/issues' ? ['state', 'sort', 'direction', 'per_page', 'page', 'labels'] :
     suffix === '/labels' || /^\/issues\/[1-9]\d*\/comments$/.test(suffix || '') ? ['per_page', 'page'] :

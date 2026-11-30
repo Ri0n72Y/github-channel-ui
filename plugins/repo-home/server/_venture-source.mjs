@@ -29,7 +29,7 @@ export async function readVentureSource(access,owner,repo,{read=readRepo,metadat
   if(text===null)return {...identity,state:'invalid_config',error:'Venture 配置文件格式、路径或编码无效',configText:null}
   return {...identity,fileSha:data.sha,configText:text,...parseVentureConfig(text,owner,repo)}
 }
-function sourceIssue(value,owner,repo,number){
+export function sourceIssue(value,owner,repo,number){
   const html='https://github.com/'+owner+'/'+repo+'/issues/'+number
   const api='https://api.github.com/repos/'+owner+'/'+repo
   if(!value||!positive(value.id)||value.number!==number||value.pull_request!=null||
@@ -39,7 +39,7 @@ function sourceIssue(value,owner,repo,number){
     typeof value.updated_at!=='string'||!Number.isFinite(Date.parse(value.updated_at)))return null
   return {id:value.id,number,state:value.state,locked:value.locked,comments:value.comments,updatedAt:value.updated_at,url:value.html_url}
 }
-function readComment(value,owner,repo,number){
+export function readComment(value,owner,repo,number){
   if(!value||!positive(value.id)||typeof value.body!=='string'||typeof value.created_at!=='string'||
     !Number.isFinite(Date.parse(value.created_at))||typeof value.updated_at!=='string'||!Number.isFinite(Date.parse(value.updated_at))||
     Date.parse(value.updated_at)<Date.parse(value.created_at)||
