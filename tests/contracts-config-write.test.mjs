@@ -2,6 +2,8 @@ import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRepoConfigHandler } from '../api/_repo-config.mjs'
+import {createVentureConfigHandler} from '../plugins/repo-config/server/_venture-config.mjs'
+import {parseVentureConfig} from '../plugins/repo-home/src/venture-domain.mjs'
 import { githubHttpFixture } from './helpers/github-http.mjs'
 const http=githubHttpFixture('https://example.test','user-oauth-token')
 
@@ -55,6 +57,8 @@ function mockFetcher(options = {}) {
   const calls = []
   let mainContent = options.content === undefined ? CONFIG : options.content
   let mainFileSha = options.fileSha || FILE_SHA
+  let operationIssue=null,lockAttempts=0,createdOps=0
+  const legacyHead='e'.repeat(40)
   let mainHead = HEAD
   let labels = options.labels || [{ name: 'channel:old' }]
   let currentIssue = options.issue || issue()
@@ -114,6 +118,9 @@ function mockFetcher(options = {}) {
       return respond(200, { name: 'develop', protected: options.protected !== false,
         commit: { sha: mainHead } })
     }
+    if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
+    if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
+    if(path===BASE+'/contents/labourchain.config.yaml'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file('namespaces:\n  channel: [review]\n  status: [todo]\n','0'.repeat(40)),path:'labourchain.config.yaml'})}
     if (path.startsWith(BASE + '/branches/')) {
       const name = path.slice((BASE + '/branches/').length)
       const entry = branches.get(name)
@@ -140,6 +147,7 @@ function mockFetcher(options = {}) {
     if (path === BASE + '/contents/venture.config.yaml' && method === 'PUT') {
       const body = JSON.parse(init.body)
       const next = Buffer.from(body.content, 'base64').toString('utf8')
+      if(mainContent===null&&body.branch==='develop')assert.equal(body.sha,undefined)
       if (body.branch === 'develop') {
         mainContent = next; mainFileSha = NEW_FILE_SHA; mainHead = COMMIT_SHA
       } else {
@@ -167,8 +175,26 @@ function mockFetcher(options = {}) {
       const label = labels.find(item => item.name === name)
       return label ? respond(200, label) : respond(404, {})
     }
-    if(path===BASE+'/issues/12'&&method==='GET')return respond(200,{id:121,number:12,state:'open',locked:true,comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+BASE,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12'})
-    if (path === BASE + '/issues' && method === 'GET') return respond(200, [currentIssue])
+    const source={id:121,number:12,state:options.closed?'closed':'open',locked:!options.unlocked,comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+BASE,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12'}
+    if(path===BASE+'/issues/12'&&method==='GET')return respond(200,source)
+    if(path===BASE+'/issues'&&method==='POST'){
+      createdOps++;const payload=JSON.parse(init.body)
+      operationIssue={...source,id:222,number:22,locked:false,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',user:{id:7,login:'fixture-operator'},body:payload.body}
+      if(options.createUnknown)throw Error('network interrupted after issue created')
+      return respond(201,operationIssue)
+    }
+    if(path===BASE+'/issues/22'&&method==='GET')return operationIssue?respond(200,operationIssue):respond(404,{})
+    if(path===BASE+'/issues/22/lock'&&method==='PUT'){
+      if(++lockAttempts===1&&options.lockFailure)return respond(503,{message:'lock unavailable'})
+      operationIssue={...operationIssue,locked:true};return respond(204,null)
+    }
+    if(path===BASE+'/issues/12/comments'&&method==='POST'){
+      const payload=JSON.parse(init.body)
+      const comment={id:91,body:payload.body,created_at:'2026-11-30T00:00:00Z',updated_at:'2026-11-30T00:00:00Z',user:{id:7,login:'fixture-operator'},issue_url:'https://api.github.com'+BASE+'/issues/12',html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91'}
+      if(options.publishUnknown)throw Error('network interrupted after publishing')
+      return respond(201,comment)
+    }
+    if (path === BASE + '/issues' && method === 'GET') return respond(200, operationIssue?[currentIssue,operationIssue]:[currentIssue])
     if (path === BASE + '/issues/1' && method === 'GET') return respond(200, currentIssue)
     if (path.startsWith(BASE + '/issues/1/labels/') && method === 'DELETE') {
       const name = path.slice((BASE + '/issues/1/labels/').length)
@@ -182,7 +208,7 @@ function mockFetcher(options = {}) {
   http.use(fetcher)
   return { fetcher, calls, getIssue: () => currentIssue,
     getLabels: () => labels, getMainContent: () => mainContent,
-    getMainHead: () => mainHead, getBranch: name => branches.get(name) }
+    getMainHead: () => mainHead, getBranch: name => branches.get(name),getOperation:()=>operationIssue,getCreatedOps:()=>createdOps }
 }
 
 const writes = calls => calls.filter(call=>call.method!=='GET' && !call.path.endsWith('/access_tokens'))
@@ -443,5 +469,50 @@ test('Venture forbids legacy status writes and arbitrary sync branches at the re
   const res=await submit(mock,{...savePayload,...changes})
   assert.ok(res.status>=400,await res.clone().text())
   assert.deepEqual(writes(mock.calls),[])
+ }
+})
+
+const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+async function importPreview(mock){
+ const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(http.get('/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import'))
+ const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,'config_missing');assert.ok(value.importPreview)
+ return value.importPreview
+}
+test('Venture initialization imports explicit main sources, creates and locks one Issue before default-branch config PUT',async()=>{
+ const mock=mockFetcher({content:null,protected:false,legacy:true})
+ const preview=await importPreview(mock)
+ assert.deepEqual(preview.data,{team:[{id:'old-member',name:'Old Member'}],namespaces:{channel:['review']}})
+ const payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ const response=await submit(mock,payload);const result=await response.json()
+ assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'sync_pending');assert.equal(result.issueNumber,22)
+ assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
+ checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
+ const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
+ assert.equal(parsed.state,'ready');assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
+ assert.ok(!mock.getMainContent().includes('status:'))
+})
+test('Venture lock or unknown create interruption resumes only the verified original Issue, never creates a second Issue',async()=>{
+ for(const failure of [{lockFailure:true},{createUnknown:true}]){
+  const mock=mockFetcher({content:null,protected:false,...failure})
+  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+  const first=await submit(mock,payload),result=await first.json()
+  assert.equal(first.status,200,JSON.stringify(result));assert.equal(result.state,'partial_failure');assert.equal(result.operation,operation)
+  assert.equal(mock.getMainContent(),null);assert.equal(mock.getCreatedOps(),1)
+  const repeat=await submit(mock,payload);assert.equal((await repeat.json()).state,'partial_failure');assert.equal(mock.getCreatedOps(),1)
+  const wrong=await submit(mock,{...payload,action:'resume_initialize',issueNumber:12});assert.equal(wrong.status,409)
+  const resumed=await submit(mock,{...payload,action:'resume_initialize',issueNumber:22});const data=await resumed.json()
+  assert.equal(resumed.status,200,JSON.stringify(data));assert.equal(data.state,'sync_pending');assert.equal(mock.getCreatedOps(),1)
+  assert.equal(mock.getOperation().locked,true);assert.equal(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.updates,22)
+ }
+})
+test('Venture publication uses only the locked configured Issue and preserves unknown comment outcome',async()=>{
+ for(const options of [{},{unlocked:true},{closed:true},{publishUnknown:true},{userPermissions:{pull:true,push:false,triage:true}}]){
+  const mock=mockFetcher({protected:false,...options})
+  const handler=createVentureConfigHandler({fetcher:mock.fetcher,publication:true})
+  const payload={...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}
+  const wrong=await handler.fetch(http.post('/api/repo-feed',{...payload,issueNumber:1}));assert.ok(wrong.status>=400);assert.deepEqual(writes(mock.calls),[])
+  const res=await handler.fetch(http.post('/api/repo-feed',payload)),data=await res.json()
+  if(options.unlocked||options.closed||options.userPermissions){assert.ok(res.status>=400,JSON.stringify(data));assert.deepEqual(writes(mock.calls),[])}
+  else{assert.equal(res.status,200,JSON.stringify(data));assert.equal(data.state,options.publishUnknown?'partial_failure':'published');checkWrites(mock,[['POST',BASE+'/issues/12/comments']]);if(options.publishUnknown)assert.equal(data.outcomeUnknown,true);else assert.equal(data.comment.url,'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91')}
  }
 })

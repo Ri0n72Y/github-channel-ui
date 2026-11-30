@@ -54,7 +54,7 @@ async function mount(path, route, Component, prop) {
  const root=createRoot(host)
  let navigate,location,core,fiber,issueFiber
  function Nav(){navigate=useNavigate();location=useLocation();return null}
- const fixtureConfig=prop.configApi??{getSessionActor:async()=>1}
+ const fixtureConfig=prop.configApi??{getSessionActor:async()=>1,get:async()=>({state:'ready',branch:'main',capability:{state:'denied',canPublish:false}})}
  const pluginFactory=Component===Issue?['issue-detail','createIssueDetailPlugin',prop.service]:
    Component===Config?['repo-config','createRepoConfigPlugin',prop.api,{helpHref:prop.helpHref}]:
    Component===CreateIssue?['repo-home','createRepoHomePlugin',undefined,{issueApi:prop.api}]:

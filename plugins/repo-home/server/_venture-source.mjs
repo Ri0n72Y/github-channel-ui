@@ -34,7 +34,7 @@ export async function readVentureSource(access,owner,repo,{read=readRepo,metadat
 export function sourceIssue(value,owner,repo,number){
   const html='https://github.com/'+owner+'/'+repo+'/issues/'+number
   const api='https://api.github.com/repos/'+owner+'/'+repo
-  if(!value||!positive(value.id)||value.number!==number||value.pull_request!=null||
+  if(!positive(number)||!value||!positive(value.id)||value.number!==number||value.pull_request!=null||
     !same(value.repository_url,api)||!same(value.html_url,html)||
     !['open','closed'].includes(value.state)||typeof value.locked!=='boolean'||
     !Number.isSafeInteger(value.comments)||value.comments<0||

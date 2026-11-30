@@ -78,7 +78,7 @@ export async function githubRequest(fetcher, token, path, init = {}, missing = f
     try { data = await response.json() }
     catch { throw Object.assign(new IssueAccessError('GitHub 返回了无效 JSON', 502),{unknownResult:method!=='GET'}) }
   }
-  return { data, link: response.headers.get('link') || '', headers: response.headers }
+  return { data, status:response.status, link: response.headers.get('link') || '', headers: response.headers }
 }
 
 /** @summary Resolve the OAuth actor, target repository role and actual App Installation permissions. */
@@ -379,6 +379,7 @@ async function initialize(args,body,actor,cap,current,resume){
     try{
       const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
         title:'项目运营动态 / Venture Updates',body:'本 Issue 用于项目运营动态，每条评论是一条更新。普通讨论请前往 Issues 或 Channel。\n\n'+marker(operation)}))
+      if(result.status!==201)throw Error('运营 Issue 创建状态未确认')
       issue=validateInitIssue({raw:result.data,issue:sourceIssue(result.data,args.owner,args.repo,result.data?.number)},args,actor,operation)
     }catch(error){return {state:'partial_failure',error:'运营 Issue 创建结果未知，请在 GitHub 按初始化标识核查',operation,outcomeUnknown:true}}
   }
@@ -408,6 +409,7 @@ async function publish(args,body,actor,cap,current){
   try{
     const response=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/comments',
       jsonInit('POST',{body:body.content}))
+    if(response.status!==201)throw Error('运营评论创建状态未确认')
     const comment=readComment(response.data,args.owner,args.repo,issue.number)
     if(response.data.user?.id!==actor.user.id||comment.body!==body.content)throw Error('运营评论来源无法核验')
     return {state:'published',comment}
