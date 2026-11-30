@@ -229,12 +229,15 @@ test('transport distinguishes explicit rejection from possible remote completion
 
 test('member write unlocks only for an explicit definite rejection',async()=>{
  const signal=new AbortController().signal
- for(const [body,unknown] of [[{},true],[{error:'Denied',state:'rejected'},true],
-  [{error:'Denied',state:'partial_failure',outcomeUnknown:false},true],
-  [{error:'Denied',state:'rejected',outcomeUnknown:false},false]]){
-  const network=exchange([json(body,403)])
+ const accessRequired={error:'Denied',state:'repo_access_required',outcomeUnknown:false}
+ for(const [status,body,unknown,state] of [[403,{},true,'unknown'],[403,{error:'Denied',state:'rejected'},true,'unknown'],
+  [403,{error:'Denied',state:'partial_failure',outcomeUnknown:false},true,'unknown'],
+  [403,{error:'Denied',state:'rejected',outcomeUnknown:false},false,'rejected'],
+  [422,{error:'Denied',state:'rejected',outcomeUnknown:false},false,'rejected'],
+  [403,accessRequired,false,'repo_access_required'],[422,accessRequired,true,'unknown'],[409,accessRequired,true,'unknown']]){
+  const network=exchange([json(body,status)])
   await assert.rejects(repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19,'mira'),
-   {status:403,outcomeUnknown:unknown})
+   {status,outcomeUnknown:unknown,state})
   network.check([{path:'/api/repo-member-register',method:'POST',write:'1',body:{...target,branch:'main',member:{name:'Ren'},actorId:19}}],signal)
  }
 })
