@@ -1,3 +1,4 @@
+import { subscribeSessionChanged } from '../../shared/src/session-change'
 
 import { browserRequest, readResponse, requestState, requestStatus, responseObject, type RequestFn } from '../../shared/src/browser-http'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
@@ -35,8 +36,46 @@ export async function inspectRepoAccess(owner:string,repo:string,signal:AbortSig
     return {state:requestStatus(error)===401?'login_required':requestStatus(error)===429?'rate_limited':'probe_error'}
   }
 }
+type PendingSession = { controller:AbortController; promise:Promise<unknown>; users:number }
+const pendingSessions=new WeakMap<RequestFn,PendingSession>()
+/** Coalesce only concurrent reads of the same session transport. Never retain an auth result. */
+export function readSessionPayload(signal:AbortSignal,request:RequestFn=browserRequest):Promise<unknown>{
+  if(signal.aborted)return Promise.reject(new DOMException('Aborted','AbortError'))
+  let entry=pendingSessions.get(request)
+  if(!entry||entry.controller.signal.aborted){
+    const controller=new AbortController()
+    const next:PendingSession={controller,users:0,promise:Promise.resolve(null)}
+    const unsubscribe=subscribeSessionChanged(()=>controller.abort())
+    next.promise=readResponse(request,'/api/github-session',controller.signal).then(({body})=>body).finally(()=>{
+      unsubscribe()
+      if(pendingSessions.get(request)===next)pendingSessions.delete(request)
+    })
+    pendingSessions.set(request,next);entry=next
+  }
+  const active=entry
+  active.users++
+  return new Promise((resolve,reject)=>{
+    let done=false
+    function finish(callback:()=>void){
+      if(done)return
+      done=true
+      signal.removeEventListener('abort',cancel)
+      active.controller.signal.removeEventListener('abort',cancel)
+      active.users--
+      callback()
+      if(active.users===0&&pendingSessions.get(request)===active){
+        pendingSessions.delete(request);active.controller.abort()
+      }
+    }
+    function cancel(){finish(()=>reject(new DOMException('Aborted','AbortError')))}
+    signal.addEventListener('abort',cancel,{once:true})
+    active.controller.signal.addEventListener('abort',cancel,{once:true})
+    active.promise.then(body=>finish(()=>resolve(body)),error=>finish(()=>reject(error)))
+    if(signal.aborted||active.controller.signal.aborted)cancel()
+  })
+}
 export async function readSessionStatus(signal:AbortSignal,request:RequestFn=browserRequest):Promise<boolean>{
-  const {body}=await readResponse(request,'/api/github-session',signal)
+  const body=await readSessionPayload(signal,request)
   const value=responseObject(body).authenticated
   if(typeof value!=='boolean')throw Error('Session 响应无效')
   return value

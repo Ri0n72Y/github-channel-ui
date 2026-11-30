@@ -20,7 +20,7 @@ function ScopedMemberRegisterPage({ api }: { api: RepoHomeApi }) {
 }
 /** @summary Register the independently testable Repo homepage, team listing and registration routes. */
 export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
-  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'> } = {}) {
+  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'> } = {}) {
   return { name: 'repo-home', inject: ['reactUI'], apply(ctx: Context) {
     const register = (id: string, path: string, Component: ComponentType<{ api: RepoHomeApi }>) => {
       function Entry() {
@@ -33,10 +33,11 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
     }
     function HomeWithVisualTheme({ api }: { api: RepoHomeApi }) {
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
-      return <RepoHomePage key={owner + '/' + repo} api={api} theme={options.theme} />
+      return <RepoHomePage key={owner + '/' + repo} api={api} theme={options.theme} issueApi={options.issueApi} />
     }
     register('repo-home', '/:owner/:repo', HomeWithVisualTheme)
-    register('repo-home-members', '/:owner/:repo/members', MembersPage)
+    function MembersWithSession({api}:{api:RepoHomeApi}){return <MembersPage api={api} issueApi={options.issueApi}/>}
+    register('repo-home-members', '/:owner/:repo/members', MembersWithSession)
     register('repo-home-register', '/:owner/:repo/members/register', ScopedMemberRegisterPage)
 
     function ScopedIssueCreatePage() {

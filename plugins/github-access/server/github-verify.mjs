@@ -48,7 +48,7 @@ export default {
       return json({ user: { id, login },
         repository: { full_name: owner + '/' + repo, accessible: Boolean(found), permissions } })
     } catch (error) {
-      if (error instanceof ProbeError) return json({ error: error.message }, error.status)
+      if (error instanceof ProbeError) return json({ error: error.message, ...(error.state?{state:error.state}:{}) }, error.status)
       return json({ error: 'GitHub verification service unavailable' }, 502)
     }
   },

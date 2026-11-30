@@ -1,10 +1,11 @@
+import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl, resourcePath } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { repoAccessReason, loginHref } from '../../github-access/src/access'
 import { useParams, useLocation, useNavigate } from 'react-router'
 import type { Context } from '@deepseek-ai/cordis'
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { RepoIssueStore } from '../../repo-issues/src/index'
 import type { Verification as GithubVerification } from '../../repo-issues/src/api'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
@@ -56,7 +57,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     else void store.connect(owner&&repo?'https://github.com/'+owner+'/'+repo:target.url)
   }
 
-  async function verifyUserAndRepo() {
+  const verifyUserAndRepo=useCallback(async function verifyUserAndRepo() {
     const repo = s.repos.find(item => item.full_name === s.selected)
     if (!repo || session !== 'connected' || s.availability!=='connected') return
     const revision = ++verifyRevision.current
@@ -74,7 +75,12 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
         message:error instanceof Error?error.message:'网络请求失败',
         relogin:Boolean(error instanceof Error&&'relogin' in error&&error.relogin===true)})
     }
-  }
+  },[store,session,s.selected,s.availability,s.loading])
+  useEffect(()=>{
+    if(session==='connected'&&s.availability==='connected'&&!s.loading&&s.selected)void verifyUserAndRepo()
+    else {verifyRevision.current++;verifyAbort.current?.abort();setVerification({status:'idle'})}
+    return ()=>{verifyRevision.current++;verifyAbort.current?.abort()}
+  },[session,s.availability,s.loading,s.selected,verifyUserAndRepo])
 
   useEffect(()=>{verifyRevision.current++;verifyAbort.current?.abort();setVerification({status:'idle'});setInputError('');if(owner&&repo&&routePath) {const url='https://github.com/'+owner+'/'+repo;setRepositoryUrl(url);void store.connect(url)} return ()=>{store.cancel();verifyRevision.current++;verifyAbort.current?.abort()}},[store,owner,repo,routePath])
   useEffect(()=>{
@@ -149,7 +155,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
         repo={workspaceTarget}
         available={workspaceAvailable}
         issues={workspaceAvailable?s.issues:[]}
-        loggedIn={session === 'connected'} interactionBlocked={s.availability!=='connected'||s.loading} />}
+        loggedIn={session === 'connected'} interactionBlocked={s.availability!=='connected'||s.loading||session!=='connected'||verification.status!=='success'||!verification.data||!verifiedParticipation(verification.data,workspaceTarget.owner,workspaceTarget.name)} />}
     <footer>可阅读公开项目；发布和回复需要项目授权、登录并通过权限检查。</footer>
   </div>
 }

@@ -1,3 +1,4 @@
+import type { ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
 import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
@@ -10,7 +11,7 @@ import { channelTargetKey } from './domain.mjs'
 const ChannelPage = lazy(() => import('./ChannelPage'))
 
 /** @summary Register independently removable Channel selection in the shared UI host. */
-export function createChannelPlugin(api: ChannelApi = channelApi) {
+export function createChannelPlugin(api: ChannelApi = channelApi,issueApi?:ParticipationApi) {
   return {
     name: 'channel',
     inject: ['reactUI'],
@@ -20,7 +21,7 @@ export function createChannelPlugin(api: ChannelApi = channelApi) {
         if(!resourcePath(owner,repo,'channels'))return <UnsupportedRepositoryRoute/>
         return <Suspense fallback={<PageLoading>正在加载频道页面…</PageLoading>}>
           <ChannelPage key={channelTargetKey(owner, repo)} owner={owner}
-            repo={repo} api={api} />
+            repo={repo} api={api} issueApi={issueApi} />
         </Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({

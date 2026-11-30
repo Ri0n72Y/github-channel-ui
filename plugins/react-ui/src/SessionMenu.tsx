@@ -1,4 +1,4 @@
-import { loginHref } from '../../github-access/src/access'
+import { loginHref, readSessionPayload } from '../../github-access/src/access'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
@@ -37,11 +37,7 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
   useEffect(()=>{
     const abort=new AbortController()
     setSession(INITIAL)
-    void request('/api/github-session',{
-      credentials:'same-origin',cache:'no-store',signal:abort.signal,
-    }).then(async response=>{
-      const body:unknown=await response.json()
-      if(!response.ok)throw new Error('GitHub 登录状态暂不可用')
+    void readSessionPayload(abort.signal,request).then(body=>{
       const value=record(body)
       if(value?.authenticated===false)return {state:'anonymous',user:null} as SessionState
       if(value?.authenticated!==true)throw new Error('GitHub 登录响应格式无效')

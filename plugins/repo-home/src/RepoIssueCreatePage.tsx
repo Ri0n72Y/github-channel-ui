@@ -1,3 +1,4 @@
+import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { loginHref } from '../../github-access/src/access'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
@@ -12,7 +13,7 @@ import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 import styles from './RepoIssueCreatePage.module.css'
 
-type ScopedIssueApi = Pick<RepoIssuesApi, 'getRepositories' | 'getSession' | 'createIssue'>
+type ScopedIssueApi = Pick<RepoIssuesApi, 'getSession' | 'verify' | 'createIssue'>
 type Status = 'checking' | 'anonymous' | 'ready' | 'error'
 
 export { trustedCreatedIssueUrl } from '../../repo-issues/src/api'
@@ -101,25 +102,24 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       setStatus('error'); setMessage('仓库地址无效')
       return () => controller.abort()
     }
-    void Promise.all([
-      api.getRepositories(controller.signal, target),
-      api.getSession(controller.signal),
-    ]).then(([repositories, loggedIn]) => {
-      if (controller.signal.aborted) return
-      const exact = repositories.find(item =>
-        item.full_name.toLowerCase() === target.full_name.toLowerCase())
-      if (!exact) throw Error('GitHub Installation 未确认此仓库')
-      authorizationReady.current = loggedIn
-      setVerified(exact)
-      setStatus(loggedIn ? 'ready' : 'anonymous')
-    }).catch(error => {
+    void (async()=>{
+      const loggedIn=await api.getSession(controller.signal)
+      if(controller.signal.aborted)return
+      if(!loggedIn){setStatus('anonymous');return}
+      if(channel===null)throw Error('频道参数无效')
+      const evidence=await api.verify(target.owner,target.name,controller.signal)
+      if(controller.signal.aborted)return
+      if(!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'当前账号没有发起频道讨论所需的仓库写权限。':'当前账号未取得此仓库互动权限。')
+      authorizationReady.current=true
+      setVerified(target);setStatus('ready')
+    })().catch(error => {
       if (!controller.signal.aborted) {
         setStatus('error')
         if(!report(error))setMessage(error instanceof Error ? error.message : '仓库或权限核验失败')
       }
     })
     return () => controller.abort()
-  }, [api, target, revision, report])
+  }, [api, target, revision, report, channel])
 
   useEffect(() => {
     if (created || unknown) resultHeading.current?.focus()

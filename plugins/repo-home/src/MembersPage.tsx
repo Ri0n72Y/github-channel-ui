@@ -1,3 +1,6 @@
+import { repoIssuesApi } from '../../repo-issues/src/api'
+import { useSessionStatus, type SessionApi } from '../../github-access/src/useRepositoryParticipation'
+import { loginHref } from '../../github-access/src/access'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
@@ -9,7 +12,7 @@ import { MemberManagementLink, MemberProfile, TeamStatus } from './Team'
 import styles from './RepoHome.module.css'
 import { useMemberWriteAccess } from './useMemberWriteAccess'
 /** @summary Read the selected branch team file and display cards in its exact stored order. */
-export default function MembersPage({ api }: { api: RepoHomeApi }) {
+export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: RepoHomeApi; issueApi?:SessionApi }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   const [revision, setRevision] = useState(0)
   const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
@@ -21,7 +24,8 @@ export default function MembersPage({ api }: { api: RepoHomeApi }) {
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const readInstalled=values.home==='installed'&&!accessReason
-  const memberWrite = useMemberWriteAccess(api, owner, repo, memberWriteBranch, revision, Boolean(data)&&readInstalled)
+  const session=useSessionStatus(issueApi,scope+'/'+revision,readInstalled)
+  const memberWrite = useMemberWriteAccess(api, owner, repo, memberWriteBranch, revision, Boolean(data)&&readInstalled&&session==='authenticated')
   useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
   useEffect(() => {
     const controller = new AbortController()
@@ -44,6 +48,8 @@ export default function MembersPage({ api }: { api: RepoHomeApi }) {
       {readInstalled&&<MemberManagementLink base={base} state={memberWrite.state} />}
     </header>
     {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>: (readOnly||(values.home==='unknown'&&data))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setRevision(n=>n+1)} retryDisabled={loading}/>}
+    {readInstalled&&session==='anonymous'&&<p><a href={loginHref(base+'/members')}>登录 GitHub 检查成员登记权限</a></p>}
+    {readInstalled&&session==='error'&&<p role="status">登录状态暂无法确认。 <button type="button" onClick={()=>setRevision(n=>n+1)}>重新核验</button></p>}
     {readInstalled&&memberWrite.state==='denied'&&<p className={styles.memberPermission}>当前账号没有成员登记权限。</p>}
     {readInstalled&&memberWrite.state==='error'&&<div className={styles.memberPermission} role="status">
       登记权限暂无法验证：{memberWrite.error}
