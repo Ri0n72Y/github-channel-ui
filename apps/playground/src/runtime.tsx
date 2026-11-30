@@ -8,6 +8,7 @@ import { repoConfig } from '../../../plugins/repo-config/src/index'
 import { createIssueDetailPlugin } from '../../../plugins/issue-detail/src/index'
 import { channel } from '../../../plugins/channel/src/index'
 import { topicPage } from '../../../plugins/topic-page/src/index'
+import { repositoryCreate } from '../../../plugins/repository-create/src/index'
 
 /** Real resource composition; URL query never selects a fixture. */
 export async function startRuntime() {
@@ -19,7 +20,7 @@ export async function startRuntime() {
     await mount(ReactUIService);await mount({name:'playground-home',inject:['reactUI'],apply(ctx:Context){
       ctx.effect(()=>ctx.reactUI.registerPage({id:'playground-home',path:'/',Component:PlaygroundLanding}))
     }});await mount(RepoIssuesService);await mount(repoPanel);await mount(repoHome)
-    await mount(repoConfig);await mount(createIssueDetailPlugin());await mount(channel);await mount(topicPage)
+    await mount(repoConfig);await mount(createIssueDetailPlugin());await mount(channel);await mount(topicPage);await mount(repositoryCreate)
     return {ui:ctx.reactUI,dispose}
   }catch(error){await dispose();throw error}
 }

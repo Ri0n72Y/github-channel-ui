@@ -2,6 +2,7 @@ import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import type { RepoIssuesApi } from '../../repo-issues/src/api'
+import type {RepositoryCreateApi} from '../../repository-create/src/service'
 import type { Context } from '@deepseek-ai/cordis'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { useParams } from 'react-router'
@@ -20,7 +21,7 @@ function ScopedMemberRegisterPage({ api }: { api: RepoHomeApi }) {
 }
 /** @summary Register the independently testable Repo homepage, team listing and registration routes. */
 export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
-  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'> } = {}) {
+  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean } = {}) {
   return { name: 'repo-home', inject: ['reactUI'], apply(ctx: Context) {
     const register = (id: string, path: string, Component: ComponentType<{ api: RepoHomeApi }>) => {
       function Entry() {
@@ -33,7 +34,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
     }
     function HomeWithVisualTheme({ api }: { api: RepoHomeApi }) {
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
-      return <RepoHomePage key={owner + '/' + repo} api={api} theme={options.theme} issueApi={options.issueApi} />
+      return <RepoHomePage key={owner + '/' + repo} api={api} theme={options.theme} issueApi={options.issueApi} creationApi={options.creationApi} creationFixture={options.creationFixture} />
     }
     register('repo-home', '/:owner/:repo', HomeWithVisualTheme)
     function MembersWithSession({api}:{api:RepoHomeApi}){return <MembersPage api={api} issueApi={options.issueApi}/>}

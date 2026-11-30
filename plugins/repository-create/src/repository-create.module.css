@@ -1,0 +1,29 @@
+.page{box-sizing:border-box;width:100%;max-width:808px;margin-inline:auto;padding:clamp(16px,3vw,32px) clamp(12px,3vw,24px) 40px;color:var(--lc-text)}
+.page header h1{font-size:clamp(24px,3vw,30px);margin:12px 0 6px}
+.page header p,.page small{color:var(--lc-text-muted)}
+.panelShell{container-type:inline-size;min-width:0;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);background:var(--lc-surface)}
+.panelShell>p{padding:16px}
+.panel{display:grid;gap:20px;min-width:0;padding:clamp(14px,3.1cqi,24px)}
+.account{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px}
+.accountText{display:grid;flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.avatar{display:grid;place-items:center;width:40px;height:40px;object-fit:cover;border-radius:50%;background:var(--lc-surface-raised)}
+.tag{border:1px solid var(--lc-stroke);border-radius:8px;padding:6px 10px;max-width:100%;overflow-wrap:anywhere}
+.fieldGrid,.fieldStack,.field{display:grid;min-width:0}
+.fieldGrid{grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
+.fieldStack{gap:18px}.field{gap:6px}
+.field input,.field textarea{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:44px;font:inherit;padding:10px 12px;border:1px solid var(--lc-stroke-strong);border-radius:8px;background:var(--lc-surface-input);color:var(--lc-text)}
+.field textarea{min-height:88px;max-height:240px;field-sizing:content;resize:vertical;overflow-y:auto}
+.labelLine{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:4px}
+.wrap,.error,.panel p,.panel small{min-width:0;overflow-wrap:anywhere;margin-block:0}
+.error{color:var(--lc-error)}
+.initial{min-width:0;align-self:start;display:grid;gap:8px;padding:14px;background:var(--lc-surface-raised);border:1px solid var(--lc-stroke);border-radius:10px}
+.initial h2{font-size:16px;margin:0}
+.actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding-top:15px;border-top:1px solid var(--lc-stroke)}
+.page button,.panel a{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.page button{font:inherit;padding:8px 14px;background:var(--lc-surface-raised);color:var(--lc-text);border:1px solid var(--lc-stroke);border-radius:8px;cursor:pointer}
+.page button:disabled{opacity:.6;cursor:default}
+.page .primary{background:var(--lc-primary);color:var(--lc-on-primary);border-color:var(--lc-primary)}
+.page .back{border:0;background:none;color:var(--lc-link);padding-left:0}
+.page :is(button,input,textarea,a):focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
+@container (min-width:680px){.fieldGrid{grid-template-columns:minmax(0,1fr) minmax(0,220px);gap:24px}}
+@container (max-width:359px){.actions{justify-content:stretch}.actions button{flex:1 1 100%}}

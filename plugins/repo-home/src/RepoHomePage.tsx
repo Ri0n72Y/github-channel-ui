@@ -16,6 +16,9 @@ import { MemberManagementLink, TeamStrip, TeamStatus } from './Team'
 import { useMemberWriteAccess } from './useMemberWriteAccess'
 import { RepoIssueActivityCard } from './RepoIssueActivityCard'
 import styles from './RepoHome.module.css'
+import {CreationReceipt,useCreationReceipt} from '../../repository-create/src/CreationReceipt'
+import type {RepositoryCreateApi} from '../../repository-create/src/service'
+import type {WriteCheck} from '../../shared/src/write-check'
 
 const valid = (owner?: string, repo?: string) => !!owner && !!repo &&
   /^[a-z\d-]{1,39}$/i.test(owner) && /^[a-z\d._-]{1,100}$/i.test(repo)
@@ -56,14 +59,17 @@ function ReadmeDetails({content}:{content:string}) {
 }
 
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
-export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi }) {
+export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationApi?:RepositoryCreateApi;creationFixture?:boolean }) {
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
-  return <RepoHomeContent key={owner+'/'+repo+'/'+readDisplayBranch(owner,repo)} {...props}/>
+  const {receipt,checking}=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
+  const branch=readDisplayBranch(owner,repo,receipt?.defaultBranch)
+  if(checking)return <p role="status">正在核验仓库创建结果…</p>
+  return <RepoHomeContent key={owner+'/'+repo+'/'+branch} {...props} creationReceipt={receipt}/>
 }
-function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi }) {
+function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
-  const branch = readDisplayBranch(owner, repo)
+  const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch)
   const [data, setData] = useState<RepoHomeData | null>(null)
   const [homeError, setHomeError] = useState('')
   const [homeLoading, setHomeLoading] = useState(true)
@@ -181,6 +187,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi }: { api
   const cover = data ? safeRepoTitleCover(coverUrl, owner, repo) : null
   return <section className={[styles.page, styles.homePage].join(' ')} data-lc-theme={theme}>
     <div className={styles.homeLayout}>
+    {creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!homeLoading&&!data} retry={()=>setGeneration(n=>n+1)}/>}
     {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>: (readOnly||(readUncertain&&Boolean(data||items.length)))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}
     <div className={styles.titleCard} ref={titleCard} data-title-layout={layout} hidden={Boolean(accessReason&&!data)}>
     {homeLoading && <p role="status">正在读取项目介绍与团队…</p>}

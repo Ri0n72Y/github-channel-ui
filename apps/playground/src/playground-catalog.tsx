@@ -1,6 +1,8 @@
-import { useNavigate } from 'react-router'
+import {Link,useNavigate} from 'react-router'
+import {createRepositoryCreateApi,repositoryCreateApi} from '../../../plugins/repository-create/src/service'
+import {useCreationSession} from '../../../plugins/repository-create/src/useCreationSession'
 import type { RequestFn } from '../../../plugins/shared/src/browser-http'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import {useMemo,useState,type FormEvent,type ReactNode} from 'react'
 import { PLAYGROUND_PLUGINS, type PlaygroundPlugin } from './playground-paths.mjs'
 import { parseGitHubResourceUrl } from '../../../plugins/repo-issues/src/target.mjs'
 import { ThemeToggle } from '../../../plugins/react-ui/src/index'
@@ -10,6 +12,8 @@ import styles from './playground-catalog.module.css'
 /** @summary Public landing, directory and error pages, independent of the hosted composition. */
 export function PlaygroundLanding({sessionRequest}: {sessionRequest?:RequestFn} = {}) {
   const navigate=useNavigate()
+  const creationApi=useMemo(()=>sessionRequest?createRepositoryCreateApi(sessionRequest):repositoryCreateApi,[sessionRequest])
+  const creationSession=useCreationSession(creationApi)
   const [input,setInput]=useState('')
   const [error,setError]=useState('')
   function submit(event:FormEvent<HTMLFormElement>) {
@@ -25,6 +29,7 @@ export function PlaygroundLanding({sessionRequest}: {sessionRequest?:RequestFn} 
       <button type="submit">打开资源</button>
     </form>
     {error&&<p role="alert">{error}</p>}
+    {creationSession.user&&<p><Link to="/repository-create">创建公开仓库</Link></p>}
     <div><ThemeToggle/><SessionMenu request={sessionRequest}/></div>
     <p>真实资源使用 GitHub API；示例使用独立 Fixture。</p>
     <a className={styles.primary} href="/playground">进入插件目录</a>
@@ -35,7 +40,7 @@ export function PlaygroundCatalog() {
   return <main className={styles.page}>
     <p className={styles.eyebrow}>LabourChain / Playground</p>
     <h1>插件目录</h1>
-    <p>六个示例使用受控 Fixture，业务跳转仍在示例环境内。</p>
+    <p>插件示例使用受控 Fixture，业务跳转仍在示例环境内。</p>
     <ul className={styles.catalog}>{PLAYGROUND_PLUGINS.map(plugin =>
       <li key={plugin.slug}>
         <a href={'/playground/' + plugin.slug}>

@@ -1,0 +1,177 @@
+import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {Link,useNavigate} from 'react-router'
+import {loginHref} from '../../github-access/src/access'
+import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,repositoryCreationScopes,WRITE_CHECK_ERROR,type WriteCheckScope,type WriteCheck} from '../../shared/src/write-check'
+import {requestState,requestStatus,uncertainWriteResult} from '../../shared/src/browser-http'
+import {creationPath,validCreationName,validDescription,DESCRIPTION_LIMIT,parseCreationReceipt} from './domain.mjs'
+import type {CreationUser,RepositoryCreateApi} from './service'
+import {useCreationSession} from './useCreationSession'
+import {displayBranchKey} from '../../repo-home/src/service'
+import styles from './repository-create.module.css'
+type Item={scope:WriteCheckScope;record:WriteCheck}
+export default function RepositoryCreatePage({api,fixture=false}:{api:RepositoryCreateApi;fixture?:boolean}){
+  const navigate=useNavigate()
+  const [name,setName]=useState(''),[description,setDescription]=useState('')
+  const [error,setError]=useState(''),[nameError,setNameError]=useState(''),[pending,setPending]=useState(false)
+  const [records,setRecords]=useState<Item[]>([]),[storageError,setStorageError]=useState('')
+  const [diagnostic,setDiagnostic]=useState<{key:string;text:string;connected:boolean}|null>(null)
+  const [checking,setChecking]=useState(false),[avatarFailed,setAvatarFailed]=useState(false)
+  const [permissionBlocked,setPermissionBlocked]=useState(false)
+  const flight=useRef<AbortController|null>(null),checkFlight=useRef<AbortController|null>(null)
+  const nameRef=useRef<HTMLInputElement>(null)
+  const saved=useRef<{actor:number;login:string;name:string;description:string}|null>(null)
+  const draft=useRef({name,description});draft.current={name,description}
+  const lastActor=useRef<CreationUser|null>(null)
+  const session=useCreationSession(api,true,()=>{
+    if(lastActor.current)saved.current={actor:lastActor.current.id,login:lastActor.current.login,...draft.current}
+    lastActor.current=null
+    flight.current?.abort();flight.current=null;checkFlight.current?.abort();checkFlight.current=null
+    setPending(false);setChecking(false);setName('');setDescription('');setNameError('');setError('')
+    setPermissionBlocked(false);setRecords([]);setStorageError('');setDiagnostic(null)
+  })
+  function scopeFor(user:CreationUser,repo:string):WriteCheckScope{
+    return {actor:user.id,owner:user.login,repo,kind:'repository-create',fixture}
+  }
+  function loadRecords(user:CreationUser){
+    try{
+      const values:Item[]=[]
+      for(const scope of repositoryCreationScopes(user.login,user.id,fixture)){
+        const record=readWriteCheck(scope)
+        if(record)values.push({scope,record})
+      }
+      setRecords(values);setStorageError('')
+    }catch{setStorageError(WRITE_CHECK_ERROR)}
+  }
+  useEffect(()=>{
+    const user=session.user
+    if(!user)return
+    lastActor.current=user;setAvatarFailed(false)
+    if(saved.current?.actor===user.id&&saved.current.login.toLowerCase()===user.login.toLowerCase()){
+      setName(saved.current.name);setDescription(saved.current.description)
+    }else{setError('');setPermissionBlocked(false)}
+    saved.current=null;loadRecords(user)
+  },[session.user,fixture])
+  useEffect(()=>()=>{flight.current?.abort();checkFlight.current?.abort()},[])
+  const dirty=Boolean(name||description)
+  const user=session.user,target=user&&creationPath(user.login,name)
+  const matching=records.find(item=>item.scope.repo.toLowerCase()===name.toLowerCase())
+  const targetLabel=user?user.login+'/'+name:''
+  const locked=Boolean(matching)
+  function cancel(){
+    if(flight.current)return
+    if(dirty&&!window.confirm('尚未提交的草稿将丢失。确认返回？'))return
+    navigate('/')
+  }
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault()
+    if(!user||session.current.current!==user||flight.current||storageError||locked||permissionBlocked)return
+    setError('');setNameError('')
+    if(!validCreationName(name)||!target){setNameError('请输入有效的 1–100 位仓库名称（字母、数字、点、下划线、连字符）。');nameRef.current?.focus();return}
+    if(!validDescription(description)){setError('简介格式无效或超过 350 字符。');return}
+    if(!window.confirm('确认在当前 GitHub 个人账号创建公开仓库 '+targetLabel+'？仓库将公开，初始化 README 并启用 Issues。'))return
+    if(session.current.current!==user||flight.current||checkFlight.current)return
+    const scope=scopeFor(user,name)
+    try{
+      if(readWriteCheck(scope)){loadRecords(user);return}
+      beginWriteCheck(scope)
+    }catch{setStorageError(WRITE_CHECK_ERROR);return}
+    const abort=new AbortController();flight.current=abort;setPending(true)
+    try{
+      const outcome=await api.create(user,name,description,abort.signal)
+      if(abort.signal.aborted||session.current.current!==user)return
+      const receipt=parseCreationReceipt(outcome,user,name)
+      if(!receipt)throw Error('仓库创建结果尚未确认，请先在 GitHub 核查。')
+      putWriteCheck(scope,{state:'confirmed',source:receipt.html_url,defaultBranch:receipt.default_branch})
+      loadRecords(user)
+      // Reuse the existing display preference for this newly created repository.
+      if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
+      try{await navigate(receipt.path)}catch{setError('仓库已创建，请通过已确认的仓库入口打开。')}
+    }catch(failure){
+      if(abort.signal.aborted||session.current.current!==user)return
+      const status=requestStatus(failure),state=requestState(failure)
+      const definitive=(state==='preflight_failed'&&[502,503].includes(status))||(state==='rate_limited'&&status===429)||!uncertainWriteResult(failure)
+      if(definitive){
+        try{clearWriteCheck(scope)}catch{setStorageError(WRITE_CHECK_ERROR)}
+      }
+      loadRecords(user)
+      const message=failure instanceof Error?failure.message:'创建结果尚未确认'
+      if(state==='name_conflict'){setNameError(message);nameRef.current?.focus()}
+      else{
+        if(status===401||status===403){session.refresh();setPermissionBlocked(true)}
+        setError(definitive?message:'创建结果尚未确认，请先在 GitHub 核查目标仓库。')
+      }
+    }finally{
+      if(flight.current===abort){flight.current=null;setPending(false)}
+    }
+  }
+  function owns(scope:WriteCheckScope){
+    return !!user&&session.current.current===user&&scope.actor===user.id&&scope.owner.toLowerCase()===user.login.toLowerCase()
+  }
+  async function check(scope:WriteCheckScope){
+    if(!owns(scope)||checkFlight.current||flight.current)return
+    const abort=new AbortController();checkFlight.current=abort;setChecking(true);setDiagnostic(null)
+    const key=scope.repo
+    try{
+      const connected=await api.check(scope.owner,scope.repo,abort.signal)
+      if(!abort.signal.aborted)setDiagnostic({key,connected,text:connected?'已找到当前授权范围中的同名仓库，创建来源仍未确认。':'当前核查未能确认仓库是否存在；请在 GitHub 检查。'})
+    }catch{
+      if(!abort.signal.aborted)setDiagnostic({key,connected:false,text:'核查失败，提交锁仍保留。'})
+    }finally{if(checkFlight.current===abort){checkFlight.current=null;setChecking(false)}}
+  }
+  function acknowledge(scope:WriteCheckScope){
+    if(!owns(scope)||!user||flight.current||checkFlight.current)return
+    if(!window.confirm('确认已在 GitHub 核查 '+scope.owner+'/'+scope.repo+'，了解原请求可能已成功，并允许再次手动提交？'))return
+    if(!owns(scope))return
+    try{if(readWriteCheck(scope)?.state!=='pending')return;clearWriteCheck(scope);loadRecords(user);setDiagnostic(null);setError('')}
+    catch{setStorageError(WRITE_CHECK_ERROR)}
+  }
+  return <main className={styles.page}>
+    {!pending&&<button className={styles.back} type="button" onClick={cancel}>‹ 返回打开项目</button>}
+    <header><h1>创建公开仓库</h1><p>在你的 GitHub 个人账号下创建项目仓库。</p></header>
+    <section className={styles.panelShell}>
+    {session.checking?<p role="status">正在核验 GitHub 账号…</p>:
+      !user?<div className={styles.panel}>{(session.error||error)&&<p role="alert">{session.error||error}</p>}
+        {session.error?<button type="button" onClick={session.refresh}>重新核验账号</button>:
+          <a href={loginHref('/repository-create')}>登录 GitHub</a>}</div>:
+      <form className={styles.panel} onSubmit={event=>void submit(event)} noValidate>
+        <div className={styles.account}>
+          {user.avatarUrl&&!avatarFailed?<img className={styles.avatar} src={user.avatarUrl} alt="" onError={()=>setAvatarFailed(true)}/>:
+            <span className={styles.avatar} aria-hidden="true">{user.login.slice(0,1).toUpperCase()}</span>}
+          <div className={styles.accountText}><small>当前创建账号</small><strong>@{user.login}</strong><small>个人账号 · 仓库归属固定</small></div>
+          <span className={styles.tag}>公开仓库</span>
+        </div>
+        {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
+        {permissionBlocked&&<button type="button" onClick={session.refresh}>重新核验账号</button>}
+        {records.filter(item=>item.record.state==='pending').map(({scope})=><section key={scope.repo} className={styles.initial} role="status">
+          <strong>创建结果尚未确认</strong><p>{scope.owner}/{scope.repo} · 请先核查目标仓库，不要重复创建。</p>
+          <p><a href={'https://github.com/'+scope.owner+'/'+scope.repo} target="_blank" rel="noopener noreferrer">在 GitHub 核查</a></p>
+          <button type="button" disabled={checking||pending} onClick={()=>void check(scope)}>重新检查</button>
+          {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有仓库（创建来源未确认）</Link>}</p>}
+          <button type="button" disabled={checking||pending} onClick={()=>acknowledge(scope)}>我已核查，允许再次提交</button>
+        </section>)}
+        {matching?.record.state==='confirmed'&&<p role="status">此目标已创建。 <Link to={'/'+matching.scope.owner+'/'+matching.scope.repo}>打开已创建仓库</Link> · <a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>
+        <div className={styles.fieldGrid}><div className={styles.fieldStack}>
+          <div className={styles.field}><label htmlFor="repository-name">仓库名称（必填）</label>
+            <input ref={nameRef} id="repository-name" value={name} maxLength={100} required disabled={pending}
+              aria-invalid={Boolean(nameError)} aria-describedby={'repository-preview repository-name-help'+(nameError?' repository-name-error':'')}
+              onChange={e=>{setName(e.target.value);setNameError('')}}/>
+            <small id="repository-preview" className={styles.wrap}>github.com/{user.login}/{name}</small>
+            <small id="repository-name-help">1–100 个字母、数字、点、下划线或连字符。</small>
+            {nameError&&<p id="repository-name-error" className={styles.error} role="alert">{nameError}</p>}
+          </div>
+          <div className={styles.field}><div className={styles.labelLine}><label htmlFor="repository-description">简介（选填）</label><small>{Array.from(description).length} / {DESCRIPTION_LIMIT}</small></div>
+            <textarea id="repository-description" value={description} disabled={pending}
+              onChange={e=>setDescription(Array.from(e.target.value).slice(0,DESCRIPTION_LIMIT).join(''))}/>
+            <small>可在 GitHub 中继续完善项目说明。</small>
+          </div></div>
+          <aside className={styles.initial} aria-label="固定初始化选项"><h2>初始内容</h2><p>✓ 初始化 README</p><p>✓ 启用 Issues</p><small>仓库将公开，任何人都可以阅读。默认不添加许可证。</small></aside>
+        </div>
+        <small>离开页面或重新登录前，请复制尚未提交的草稿。</small>
+        <div className={styles.actions}>
+          {!pending&&<button type="button" onClick={cancel}>取消</button>}
+          <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)}>{pending?'正在创建…':'创建公开仓库'}</button>
+        </div>
+      </form>}
+    </section>
+  </main>
+}

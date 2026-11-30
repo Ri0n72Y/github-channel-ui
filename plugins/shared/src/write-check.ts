@@ -1,11 +1,13 @@
+import {creationPath,validCreationBranch} from '../../repository-create/src/domain.mjs'
+
 /** Same-tab mutation reconciliation metadata, never session authority or draft content. */
 export type WriteCheckScope = {
-  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config';
-  issue?:number; branch?:string
+  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create';
+  issue?:number; branch?:string; fixture?:boolean
 }
 export type WriteCheck = {
   state:'pending'|'confirmed'|'pending_pr'; source?:string;
-  headSha?:string; fileSha?:string|null
+  headSha?:string; fileSha?:string|null; defaultBranch?:string
 }
 export const WRITE_CHECK_ERROR='无法可靠保存提交核查记录。请检查当前标签页的会话存储；核查 GitHub 中的实际结果后再操作。'
 const PREFIX='labourchain:write-check:v1:'
@@ -14,19 +16,22 @@ export function stableActor(value:unknown):value is number{
   return typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 }
 export function writeCheckKey(scope:WriteCheckScope):string{
-  const {actor,owner,repo,kind,issue,branch}=scope
+  const {actor,owner,repo,kind,issue,branch,fixture}=scope
   if(!stableActor(actor)||!/^[a-z\d-]{1,39}$/i.test(owner)||!/^[a-z\d._-]{1,100}$/i.test(repo)||repo==='.'||repo==='..'||
-      !['comment','labour','topic-report','topic-config'].includes(kind)||
+      !['comment','labour','topic-report','topic-config','repository-create'].includes(kind)||
+      (fixture!==undefined&&(kind!=='repository-create'||typeof fixture!=='boolean'))||
+      (kind==='repository-create'&&!creationPath(owner,repo))||
       (kind==='comment'||kind==='labour'? !stableActor(issue)||branch!==undefined:issue!==undefined)||
       (kind==='topic-config'?typeof branch!=='string'||!branch||branch.length>255||/[\x00-\x20\x7f\\]/.test(branch):branch!==undefined))
     throw Error(WRITE_CHECK_ERROR)
-  return PREFIX+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),kind,issue??null,branch??null])
+  return PREFIX+(fixture?'fixture:':'')+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),kind,issue??null,branch??null])
 }
 function validSource(scope:WriteCheckScope,source:unknown):source is string{
   if(typeof source!=='string'||source.length>1200||/[\s\\%]/u.test(source))return false
   const base='https://github.com/'+scope.owner.toLowerCase()+'/'+scope.repo.toLowerCase()
   if(source.slice(0,base.length).toLowerCase()!==base)return false
   const suffix=source.slice(base.length)
+  if(scope.kind==='repository-create')return suffix===''
   if(scope.kind==='comment'||scope.kind==='labour'){
     const match=/^\/issues\/([1-9]\d*)#issuecomment-([1-9]\d*)$/.exec(suffix)
     return !!match&&match[1]===String(scope.issue)&&stableActor(Number(match[2]))
@@ -41,9 +46,13 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
 export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
-  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha'].includes(key))||
+  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch'].includes(key))||
       typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
+  if(scope.kind==='repository-create'){
+    if(record.state==='pending_pr'||record.headSha!==undefined||record.fileSha!==undefined||
+      (record.state==='confirmed'?typeof record.source!=='string'||!validCreationBranch(record.defaultBranch):record.source!==undefined||record.defaultBranch!==undefined))throw Error(WRITE_CHECK_ERROR)
+  }else if(record.defaultBranch!==undefined)throw Error(WRITE_CHECK_ERROR)
   if(record.state==='pending_pr'){
     if(scope.kind!=='topic-config'||typeof record.source!=='string'||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(record.source)||
         typeof record.headSha!=='string'||!SHA.test(record.headSha)||
@@ -77,5 +86,25 @@ export function clearWriteCheck(scope:WriteCheckScope):void{
     const key=writeCheckKey(scope)
     window.sessionStorage.removeItem(key)
     if(window.sessionStorage.getItem(key)!==null)throw Error(WRITE_CHECK_ERROR)
+  }catch{throw Error(WRITE_CHECK_ERROR)}
+}
+
+/** Recover only validated creation scopes; callers verify identity before reading their contents. */
+export function repositoryCreationScopes(owner:string,actor:number|undefined,fixture=false):WriteCheckScope[]{
+  try{
+    const prefix=PREFIX+(fixture?'fixture:':'')
+    const result:WriteCheckScope[]=[]
+    for(let i=0;i<window.sessionStorage.length;i++){
+      const key=window.sessionStorage.key(i)
+      if(!key?.startsWith(prefix)||!key.slice(prefix.length).startsWith('['))continue
+      let parts:unknown
+      try{parts=JSON.parse(key.slice(prefix.length))}catch{continue}
+      if(!Array.isArray(parts)||parts[3]!=='repository-create'||parts[1]!==owner.toLowerCase()||
+        (actor!==undefined&&parts[0]!==actor))continue
+      const scope:WriteCheckScope={actor:parts[0],owner:parts[1],repo:parts[2],kind:'repository-create',fixture}
+      if(writeCheckKey(scope)!==key)throw Error(WRITE_CHECK_ERROR)
+      result.push(scope)
+    }
+    return result
   }catch{throw Error(WRITE_CHECK_ERROR)}
 }
