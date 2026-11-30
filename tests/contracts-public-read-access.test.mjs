@@ -2,7 +2,8 @@ import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
-import { issueReadAccess, issueGitHubGet } from '../api/_issue-access.mjs'
+import { issueReadAccess, publicIssueReadAccess, issueGitHubGet } from '../api/_issue-access.mjs'
+import { createIssuesHandler } from '../api/issues.mjs'
 import repoHome from '../api/_repo-home.mjs'
 import repoFeed from '../api/_repo-feed.mjs'
 import issueDetail from '../api/_issue-detail.mjs'
@@ -40,8 +41,8 @@ function fakeGitHub(options = {}) {
     if (path === '/repos/collective/ledger' && method === 'GET')
       return options.repositoryResponse?.clone() || reply(200, repository)
     if (path === '/repos/collective/ledger/installation' && method === 'GET')
-      return options.missingInstallation ? reply(404) :
-        reply(200, { id: 17, account: { login: 'collective' }, suspended_at: null })
+      return options.targetInstallationResponse?.clone() || (options.missingInstallation ? reply(404) :
+        reply(200, { id: 17, account: { login: 'collective' }, suspended_at: null }))
     if (path === '/app/installations/17' && method === 'GET')
       return options.installationResponse?.clone() || reply(200, {
         ...installation, ...options.installation,
@@ -66,14 +67,15 @@ function fakeGitHub(options = {}) {
     if (path === '/repos/collective/ledger/contents/team-member.json' && method === 'GET')
       return reply(404)
     if (path === '/repos/collective/ledger/contents/labourchain.config.yaml' && method === 'GET')
-      return reply(404)
+      return options.configResponse?.clone() || reply(404)
     if (path === '/repos/collective/ledger/issues/2' && method === 'GET')
       return options.issueResponse || reply(200, { id: 2, number: 2, title: 'A normal Issue', body: '',
         state: 'open', html_url: 'https://github.com/collective/ledger/issues/2' })
     if (path === '/repos/collective/ledger/issues/2/comments' && method === 'GET')
       return options.commentsResponse || reply(200, [])
+    if (path === '/repos/collective/ledger/labels' && method === 'GET') return reply(200, [])
     if (path === '/repos/collective/ledger/issues' && method === 'GET')
-      return reply(200, [{ id: 2, number: 2, title: 'A normal Issue', state: 'open' }])
+      return reply(200, [{ id: 2, number: 2, title: 'A normal Issue', state: 'open', labels: [], comments: 0, html_url: 'https://github.com/collective/ledger/issues/2' }])
     throw Error('Unexpected mocked GitHub call ' + method + ' ' + path)
   })
   return { fetcher, calls }
@@ -86,6 +88,7 @@ const readAccess = mock => issueReadAccess({
 const prefix='/repos/collective/ledger'
 const target='?owner=collective&repo=ledger'
 const routes=mock=>[
+ [createIssuesHandler(),'/api/issues'+target,{issues:'read'},200,'/issues'],
  [repoHome,'/api/repo-home'+target+'&branch=main',{contents:'read'},200,'/branches/main'],
  [repoFeed,'/api/repo-feed'+target+'&page=1',{issues:'read'},200,'/issues'],
  [issueDetail,'/api/issue-detail'+target+'&number=2',{issues:'read'},200,'/issues/2'],
@@ -114,6 +117,7 @@ test('every installed public read entry requests only the grants needed for its 
    const before=mock.calls.length
    const response=await get(handler,path)
    assert.equal(response.status,status,path)
+   if(status===200)assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'installed',path)
    const calls=mock.calls.slice(before)
    assert.deepEqual(calls.slice(0,3).map(c=>c.path),[prefix,prefix+'/installation','/app/installations/17'],path)
    const tokens=calls.filter(c=>c.path.endsWith('/access_tokens'))
@@ -126,12 +130,14 @@ test('every installed public read entry requests only the grants needed for its 
  })
 })
 
-test('missing App grants permit only installed public GETs, while an absent installation stops every entry before data access',async()=>{
+test('missing App grants and explicit target Installation 404 permit bounded anonymous reads with distinct access evidence',async()=>{
  const fallback=fakeGitHub({installation:{permissions:{metadata:'read'}}})
  await visitor(fallback,async endpoints=>{
   for(const [handler,path,,status,resource] of endpoints){
    const before=fallback.calls.length
-   assert.equal((await get(handler,path)).status,status,path)
+   const response=await get(handler,path)
+   assert.equal(response.status,status,path)
+   if(status===200)assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'installed',path)
    const calls=fallback.calls.slice(before)
    assert.deepEqual(calls.slice(0,3).map(c=>c.path),[prefix,prefix+'/installation','/app/installations/17'],path)
    const reads=calls.slice(3)
@@ -141,11 +147,18 @@ test('missing App grants permit only installed public GETs, while an absent inst
  })
  const revoked=fakeGitHub({missingInstallation:true})
  await visitor(revoked,async endpoints=>{
-  for(const [handler,path] of endpoints){
+  for(const [handler,path,,status,resource] of endpoints){
    const before=revoked.calls.length
-   assert.equal((await get(handler,path)).status,403,path)
-   assert.deepEqual(revoked.calls.slice(before).map(c=>c.path),[prefix,prefix+'/installation'],path)
+   const response=await get(handler,path)
+   assert.equal(response.status,status,path)
+   if(status===200)assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed',path)
+   const calls=revoked.calls.slice(before)
+   assert.deepEqual(calls.slice(0,2).map(c=>c.path),[prefix,prefix+'/installation'],path)
+   assert.ok(calls.slice(2).some(c=>c.path===prefix+resource),path)
+   assert.ok(calls.slice(2).every(c=>c.method==='GET'&&!c.auth&&c.path.startsWith(prefix)),path)
+   assert.equal(calls.filter(c=>c.path===prefix).length,1,path)
   }
+  await assert.rejects(readAccess(revoked),{status:403,state:'repo_access_required'})
  })
 })
 
@@ -203,7 +216,7 @@ test('a missing or mismatched scoped grant is not usable and GitHub diagnostics 
 test('anonymous fallback refuses unrelated repositories and non-public resources before HTTP',async()=>{
  const mock=fakeGitHub({installation:{permissions:{}}})
  const access=await readAccess(mock)
- for(const path of ['/repos/collective/another-repo/issues',prefix+'/pulls',prefix+'/git/refs',prefix+'/actions/secrets','/user']){
+ for(const path of ['/repos/collective/another-repo/issues',prefix+'/pulls',prefix+'/git/refs',prefix+'/actions/secrets','/user',prefix+'/contents/other.json',prefix+'/contents/%2e%2e/issues',prefix+'/branches/%2e%2e',prefix+'/issues?per_page=101',prefix+'/issues?page=1&page=2',prefix+'/issues?access_token=bad']){
   await assert.rejects(issueGitHubGet(access,path),{status:403})
  }
  assert.deepEqual(mock.calls.map(c=>c.path),[prefix,prefix+'/installation','/app/installations/17'])
@@ -248,4 +261,56 @@ test('#72 verified public anonymous read never substitutes for OAuth on write ro
       else process.env[key] = value
     }
   }
+})
+
+ test('public read opt-in does not turn ambiguous Installation errors into anonymous fallback',async()=>{
+  for(const [response,status] of [[reply(403,{}),403],[reply(401,{}),502],[reply(429,{}),429],[reply(503,{}),503],[reply(200,{id:17,account:{login:'collective'},suspended_at:'2026-11-15T00:00:00Z'}),403]]){
+    const mock=fakeGitHub({targetInstallationResponse:response})
+    await assert.rejects(publicIssueReadAccess({owner:'collective',repo:'ledger',env,fetcher:mock.fetcher}),{status})
+    assert.deepEqual(mock.calls.map(c=>c.path),[prefix,prefix+'/installation'])
+  }
+ })
+
+test('configured unconfirmed repositories preserve raw Config and comment pages, channel data and readonly preview for signed-in users',async()=>{
+ const yaml='namespaces:\\n  channel: [review]\\n'.replaceAll('\\n','\n')
+ const file={type:'file',encoding:'base64',content:Buffer.from(yaml).toString('base64'),size:Buffer.byteLength(yaml),sha:'b'.repeat(40)}
+ const next='<https://api.github.com/repos/collective/ledger/issues/2/comments?page=2>; rel="next"'
+ const mock=fakeGitHub({missingInstallation:true,configResponse:reply(200,file),commentsResponse:reply(200,[],{Link:next})})
+ await visitor(mock,async()=>{
+  const config=await get(issueConfig,'/api/issue-config'+target)
+  assert.equal(config.status,200)
+  assert.equal(config.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
+  assert.deepEqual(await config.json(),file)
+  const comments=await get(issueComments,'/api/issue-comments'+target+'&number=2')
+  assert.equal(comments.headers.get('link'),next)
+  assert.deepEqual(await comments.json(),[])
+  const channels=await get(repoChannels,'/api/repo-channels'+target)
+  assert.equal(channels.status,200)
+  assert.equal((await channels.json()).state,'ready')
+  let capabilityCalls=0
+  const preview=createRepoConfigHandler({fetcher:mock.fetcher,readSession:()=>({token:'fixture-oauth'}),
+    resolveInstalledRepository:()=>{capabilityCalls++;throw Error('must not probe write capability')}})
+  const response=await get(preview,'/api/repo-config'+target)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
+  const snapshot=await response.json()
+  assert.equal(snapshot.state,'sync_pending')
+  assert.equal(snapshot.capability.canSaveConfig,false)
+  assert.equal(snapshot.capability.canCreateLabels,false)
+  assert.equal(snapshot.capability.canRemoveLabels,false)
+  assert.equal(capabilityCalls,0)
+  assert.ok(mock.calls.every(c=>c.method==='GET'))
+  assert.ok(mock.calls.filter(c=>!c.path.endsWith('/installation')).every(c=>!c.auth))
+ })
+})
+test('public anonymous resource throttling preserves error status and numeric retry hints',async()=>{
+ const mock=fakeGitHub({missingInstallation:true,commentsResponse:reply(403,{message:'rate limit exceeded'},{'Retry-After':'60','X-RateLimit-Reset':'1796000000'})})
+ await visitor(mock,async()=>{
+  const response=await get(issueComments,'/api/issue-comments'+target+'&number=2')
+  assert.equal(response.status,429)
+  assert.equal(response.headers.get('retry-after'),'60')
+  assert.equal(response.headers.get('x-ratelimit-reset'),'1796000000')
+  assert.equal(response.headers.get('X-LabourChain-Repository-Access'),null)
+  assert.match((await response.json()).error,/rate limit/)
+ })
 })

@@ -42,7 +42,7 @@ export function createChannelFixtureService(query: URLSearchParams): ChannelApi 
           mode === 'no-channels' ? 'no_channels' :
             mode === 'incomplete' ? 'snapshot_incomplete' : 'ready'
       return {
-        state, branch: 'main', headSha: 'a'.repeat(40),
+        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state, branch: 'main', headSha: 'a'.repeat(40),
         channels: state === 'ready' ? mode === 'empty'
           ? CHANNELS.map(item => ({ ...item, issue: null })) : CHANNELS : [],
         pages: 2, scannedIssues: 120,

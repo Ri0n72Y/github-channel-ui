@@ -1,6 +1,7 @@
+import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
-import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
+import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
@@ -52,12 +53,15 @@ function ReadmeDetails({content}:{content:string}) {
 }
 
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
-export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
+export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
+  const {owner='',repo=''}=useParams<'owner'|'repo'>()
+  return <RepoHomeContent key={owner+'/'+repo+'/'+readDisplayBranch(owner,repo)} {...props}/>
+}
+function RepoHomeContent({ api, theme, coverUrl }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner, repo)
   const [data, setData] = useState<RepoHomeData | null>(null)
-  const memberWrite = useMemberWriteAccess(api, owner, repo, memberWriteBranch, 0, Boolean(data))
   const [homeError, setHomeError] = useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [items, setItems] = useState<RepoFeedIssue[]>([])
@@ -65,7 +69,11 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
   const [feedLoading, setFeedLoading] = useState(false)
   const [hasMore, setHasMore] = useState(true)
   const [generation, setGeneration] = useState(0)
-  const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
+  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
+  const readInstalled=!accessReason&&values.home==='installed'&&values.feed==='installed'
+  const readUncertain=Object.values(values).includes('unknown')
+  const memberWrite=useMemberWriteAccess(api,owner,repo,memberWriteBranch,generation,Boolean(data)&&readInstalled)
+  useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const nextPage = useRef(1), pendingPage = useRef<AbortController | null>(null), stopped = useRef(false)
   const controllers = useRef<Set<AbortController>>(new Set())
   const sentinel = useRef<HTMLDivElement>(null)
@@ -83,16 +91,17 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
   }, [])
   useEffect(() => {
     const controller = new AbortController()
-    setHomeLoading(true); setHomeError(''); setData(null)
+    setHomeLoading(true); setHomeError('')
     if (valid(owner, repo)) {
       void api.getHome(owner, repo, branch, controller.signal).then(result => {
         if (controller.signal.aborted) return
+        observe('home',result.repositoryAccess)
         setData(result)
-      }).catch(e => { if (!controller.signal.aborted && !report(e)) setHomeError(errorText(e)) })
+      }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e))setHomeError(errorText(e)) } })
         .finally(() => { if (!controller.signal.aborted) setHomeLoading(false) })
     } else { setHomeLoading(false); setHomeError('仓库 URL 参数无效') }
     return () => controller.abort()
-  }, [api, owner, repo, branch, generation, report])
+  }, [api, owner, repo, branch, generation, report, observe])
 
   const loadPage = useCallback(async () => {
     if (!valid(owner, repo) || pendingPage.current || stopped.current) return
@@ -105,7 +114,9 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
       const result = await api.getFeed(owner, repo, page, controller.signal, [])
       if (controller.signal.aborted) return
       if (result.page !== page || !Array.isArray(result.items)) throw Error('分页响应无效')
-      setItems(current => {
+      observe('feed',result.repositoryAccess)
+      setItems(previous => {
+        const current=page===1?[]:previous
         const ids = new Set(current.map(i => i.id))
         return [...current, ...result.items.filter(i => !i.pull_request && !ids.has(i.id) && ids.add(i.id))]
           .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
@@ -114,18 +125,18 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
       setHasMore(result.hasMore)
       if (!result.hasMore) stopped.current = true
     } catch (e) {
-      if (!controller.signal.aborted) { stopped.current = true; if(!report(e)) setFeedError(errorText(e)) }
+      if (!controller.signal.aborted) { stopped.current = true; observe('feed',undefined); if(!report(e)) setFeedError(errorText(e)) }
     } finally {
       controllers.current.delete(controller)
       if (pendingPage.current === controller) pendingPage.current = null
       if (!controller.signal.aborted) setFeedLoading(false)
     }
-  }, [api, owner, repo, report])
+  }, [api, owner, repo, report, observe])
 
   useEffect(() => {
     controllers.current.forEach(c => c.abort()); controllers.current.clear()
     pendingPage.current = null; stopped.current = false; nextPage.current = 1
-    setItems([]); setHasMore(true); setFeedError(''); setFeedLoading(false)
+    setHasMore(true); setFeedError(''); setFeedLoading(false)
     void loadPage()
     return () => { controllers.current.forEach(c => c.abort()); controllers.current.clear(); stopped.current = true }
   }, [loadPage, generation])
@@ -166,7 +177,7 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
   const cover = data ? safeRepoTitleCover(coverUrl, owner, repo) : null
   return <section className={[styles.page, styles.homePage].join(' ')} data-lc-theme={theme}>
     <div className={styles.homeLayout}>
-    {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
+    {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>: (readOnly||(readUncertain&&Boolean(data||items.length)))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}
     <div className={styles.titleCard} ref={titleCard} data-title-layout={layout} hidden={Boolean(accessReason&&!data)}>
     {homeLoading && <p role="status">正在读取项目介绍与团队…</p>}
     {homeError && <p role="alert">{homeError} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试介绍</button>
@@ -214,14 +225,14 @@ export default function RepoHomePage({ api, theme, coverUrl }: { api: RepoHomeAp
       {data?.team.state === 'ready' && <TeamStrip members={data.team.members} base={base} />}
       <div className={[styles.sectionHead, styles.teamActions].join(' ')}>
         <Link to={base + '/members'}>查看全部成员</Link>
-        {data && ['ready', 'empty', 'missing'].includes(data.team.state) &&
+        {readInstalled && data && ['ready', 'empty', 'missing'].includes(data.team.state) &&
           <MemberManagementLink base={base} state={memberWrite.state} />}
       </div>
     </section>}
     </div>
     {(!accessReason||items.length>0)&&<section className={[styles.section, styles.feedSection].join(' ')} aria-labelledby="feed-heading">
       <div className={styles.sectionHead}><h2 id="feed-heading" tabIndex={-1}>项目动态</h2>
-        <Link to={base + '/issues/new'}>发布动态</Link>
+        {readInstalled&&<Link to={base + '/issues/new'}>发布动态</Link>}
         </div>
       <div className={styles.feed}>{items.map(issue => <RepoIssueActivityCard
         key={issue.id} issue={issue} base={base} />)}</div>

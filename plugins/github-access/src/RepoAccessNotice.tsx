@@ -53,3 +53,18 @@ export default function RepoAccessNotice({owner,repo,reason,onRetry,request,retr
     <button className={value.state==='login_required'||value.actionUrl?styles.secondaryAction:undefined} type="button" disabled={retryDisabled} onClick={onRetry}>重新核验并读取</button>
   </section>
 }
+
+/** Non-blocking read-only notice: no additional automatic installation probe. */
+export function RepositoryReadNotice({owner,repo,access,onRetry,retryDisabled=false}:{
+  owner:string;repo:string;access:'unconfirmed'|'unknown';onRetry():void;retryDisabled?:boolean
+}){
+  const target=parseGitHubRepositoryUrl('https://github.com/'+owner+'/'+repo)
+  return <section className={styles.notice} aria-label="仓库只读访问">
+    <h2>项目只读访问</h2>
+    <p role="status">{access==='unconfirmed'
+      ? '可以阅读此项目。参与讨论或修改内容，请联系项目管理者授权 GitHub App。'
+      : '仓库授权状态暂无法确认；已读内容可查看，暂不能参与互动。'}</p>
+    {target&&<a href={target.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a>}
+    <button type="button" disabled={retryDisabled} onClick={onRetry}>重新核验并读取</button>
+  </section>
+}

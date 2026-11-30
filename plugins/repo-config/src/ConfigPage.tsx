@@ -1,5 +1,5 @@
 import { loginHref } from '../../github-access/src/access'
-import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
+import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { parseConfigNamespaces } from './domain.mjs'
@@ -27,7 +27,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
   const [result, setResult] = useState<ConfigActionResult | null>(null)
   const [confirmRemovals, setConfirmRemovals] = useState(false)
   const [revision, setRevision] = useState(0)
-  const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+revision)
+  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+revision)
   const readController = useRef<AbortController | null>(null)
   const edited = useRef(false)
   const draftBase = useRef<{ head: string | null; file: string | null } | null>(null)
@@ -51,6 +51,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
     try {
       let next = await api.get(owner, repo, signal)
       if (signal.aborted) return
+      observe('config',next.repositoryAccess)
       if (discardDraft) {
         edited.current = false
         draftBase.current = null
@@ -78,11 +79,12 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
       }
     } catch (e) {
       if (signal.aborted) return
+      observe('config',undefined)
       if(!report(e))setError(e instanceof Error ? e.message : 'Config 读取失败')
     } finally {
       if (!signal.aborted) setLoading(false)
     }
-  }, [api, owner, repo, report])
+  }, [api, owner, repo, report, observe])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -97,16 +99,17 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
   }, [load, revision])
 
   const validation = useMemo(() => parseConfigNamespaces(content), [content])
-  const capability = snapshot?.capability
+  const readInstalled=values.config==='installed'&&!accessReason
+  const capability = readInstalled?snapshot?.capability:undefined
   const plan = snapshot?.plan || null
   const editorEnabled = snapshot?.state === 'config_missing' ||
     snapshot?.state === 'ready' || snapshot?.state === 'sync_pending'
   const dirty = snapshot?.state === 'config_missing' ||
     (snapshot?.configText != null &&
       content.replace(/\r\n/g, '\n') !== snapshot.configText.replace(/\r\n/g, '\n'))
-  const canSave = Boolean(!loading && !busy && !draftStale && !writeOutcomeUnknown && editorEnabled && dirty && snapshot?.headSha &&
+  const canSave = Boolean(readInstalled && !loading && !busy && !draftStale && !writeOutcomeUnknown && editorEnabled && dirty && snapshot?.headSha &&
     validation.state === 'ready' && capability?.canSaveConfig)
-  const canSync = Boolean(!loading && !busy && !draftStale && !writeOutcomeUnknown && snapshot?.state === 'sync_pending' && snapshot.snapshotId &&
+  const canSync = Boolean(readInstalled && !loading && !busy && !draftStale && !writeOutcomeUnknown && snapshot?.state === 'sync_pending' && snapshot.snapshotId &&
     plan?.hasChanges &&
     (!plan.createLabels.length || capability?.canCreateLabels) &&
     (!plan.removeIssueLabels.length || capability?.canRemoveLabels) &&
@@ -212,7 +215,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
     }
   }
 
-  return <>{accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>{if(!busy){setError('');setRevision(n=>n+1)}}}/>}
+  return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>{if(!busy){setError('');setRevision(n=>n+1)}}}/>: (readOnly||(values.config==='unknown'&&snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>{if(!busy&&!loading){discardOnRefresh.current=false;setError('');setRevision(n=>n+1)}}} retryDisabled={busy||loading}/>}
     <ConfigView
     owner={owner}
     repo={repo}
@@ -228,6 +231,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
     confirmRemovals={confirmRemovals}
     validationState={validation.state}
     editorEnabled={editorEnabled}
+    interactionBlocked={!readInstalled}
     canSave={canSave}
     canSync={canSync}
     dirty={Boolean(dirty)}

@@ -1,5 +1,5 @@
 import { IssueAccessError } from '../../github-access/server/_issue-access.mjs'
-import { paramsFor, accessFor, pathFor, readRepo, reply, issueError } from '../../github-access/server/_repository-access.mjs'
+import { paramsFor, publicAccessFor, pathFor, readRepo, reply, issueError } from '../../github-access/server/_repository-access.mjs'
 import { decodeConfigFile } from '../../repo-config/server/_repo-config-preview.mjs'
 import { parseConfigNamespaces } from '../../repo-config/src/domain.mjs'
 import { selectChannelIssues } from '../src/domain.mjs'
@@ -10,7 +10,7 @@ const MAX_ISSUE_PAGES = 10
 
 /** @summary Read main-only Channel configuration and complete Open Issue pages without writes. */
 export function createRepoChannelsHandler({
-  accessFactory = accessFor, read = readRepo, maxPages = MAX_ISSUE_PAGES,
+  accessFactory = publicAccessFor, read = readRepo, maxPages = MAX_ISSUE_PAGES,
 } = {}) {
   if (!Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 50) {
     throw new Error('Invalid Channel pagination limit')
@@ -28,7 +28,7 @@ export function createRepoChannelsHandler({
         catch (error) {
           if (error?.status === 404) return reply({
             state: 'sync_branch_missing', channels: [], branch: 'main',
-          })
+          }, 200, access)
           throw error
         }
         if (selected?.data?.name !== 'main' ||
@@ -40,16 +40,16 @@ export function createRepoChannelsHandler({
           base + '/contents/labourchain.config.yaml?ref=main', true)
         if (!source) return reply({
           state: 'config_missing', channels: [], branch: 'main', headSha,
-        })
+        }, 200, access)
         const content = decodeConfigFile(source.data)
         const config = parseConfigNamespaces(content === null ? '' : content)
         if (config.state !== 'ready') return reply({
           state: 'invalid_config', channels: [], branch: 'main', headSha,
-        })
+        }, 200, access)
         if (!Array.isArray(config.namespaces.channel) ||
             config.namespaces.channel.length === 0) return reply({
           state: 'no_channels', channels: [], branch: 'main', headSha,
-        })
+        }, 200, access)
 
         const issues = []
         for (let page = 1; page <= maxPages; page++) {
@@ -65,7 +65,7 @@ export function createRepoChannelsHandler({
             try { channels = selectChannelIssues(config, issues) }
             catch { throw new IssueAccessError('GitHub Channel Issue 数据无效或重复', 502) }
             return reply({ state: 'ready', branch: 'main', headSha,
-              channels, scannedIssues: issues.length, pages: page })
+              channels, scannedIssues: issues.length, pages: page }, 200, access)
           }
           if (result.data.length === 0) throw new IssueAccessError(
             'GitHub 分页标识指向空页', 502)
@@ -73,7 +73,7 @@ export function createRepoChannelsHandler({
         // Never publish a potentially incorrect "newest" Channel from partial pages.
         return reply({ state: 'snapshot_incomplete', channels: [], branch: 'main',
           headSha, scannedIssues: issues.length, pages: maxPages,
-          error: 'Open Issues 分页超过有界读取上限，无法确定最新频道 Issue' })
+          error: 'Open Issues 分页超过有界读取上限，无法确定最新频道 Issue' }, 200, access)
       } catch (error) { return issueError(error) }
     },
   }

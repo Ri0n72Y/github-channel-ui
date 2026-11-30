@@ -1,3 +1,4 @@
+import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import { officialActionUrl, readSessionStatus } from '../../github-access/src/access'
 import { browserRequest, readResponse, record, requestFailure,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
@@ -32,7 +33,7 @@ export type CreatedChannelState = 'associated' | 'not_associated' | 'unconfirmed
 export interface RepoIssuesApi {
   /** Read only the explicitly selected public target; no global Installation listing. */
   readonly getRepositories:(signal:AbortSignal,target?:Repo)=>Promise<readonly Repo[]>
-  readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[]>
+  readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<Verification>
   readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string)=>
@@ -104,9 +105,9 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
     return parseScopedRepository(body,target)
   }
   async function getIssues(owner:string,repo:string,signal:AbortSignal){
-    const {body}=await readResponse(request,
+    const {body,response}=await readResponse(request,
       '/api/issues?'+new URLSearchParams({owner,repo}),signal)
-    return parseIssues(body)
+    return withRepositoryAccess(parseIssues(body),repositoryAccess(response))
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
   async function verify(owner:string,repo:string,signal:AbortSignal){

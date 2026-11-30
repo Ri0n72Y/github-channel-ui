@@ -54,6 +54,17 @@ export async function isGitHubRateLimited(response) {
   }
 }
 
+/** Only numeric, bounded upstream throttling hints cross the application boundary. */
+export function rateLimitHeaders(response) {
+  const headers = {}
+  for (const name of ['Retry-After', 'X-RateLimit-Reset']) {
+    const value = response.headers.get(name)
+    if (typeof value === 'string' && /^\d{1,12}$/.test(value) &&
+        Number.isSafeInteger(Number(value))) headers[name] = value
+  }
+  return headers
+}
+
 async function query(path, { token, fetcher }) {
   let response
   try {
@@ -74,7 +85,7 @@ async function query(path, { token, fetcher }) {
     throw new ProbeError('Repository path has changed; use its current GitHub URL', 409)
   }
   if (await isGitHubRateLimited(response)) {
-    throw new ProbeError('GitHub API rate limit reached', 429)
+    throw Object.assign(new ProbeError('GitHub API rate limit reached', 429), { rateLimitHeaders: rateLimitHeaders(response) })
   }
   if (response.status === 403) throw new ProbeError('GitHub verification denied', 403)
   if (response.status >= 500) {
@@ -161,23 +172,36 @@ export async function inspectInstallation({ owner, repo, env = process.env, fetc
 
 
 /** @summary Resolve a public repository's current App installation without exposing its ID to callers. */
-export async function resolveInstalledRepository({ owner, repo, env = process.env, fetcher = fetch }) {
+async function resolvePublicRepository({ owner, repo, env = process.env, fetcher = fetch }, allowUnconfirmed) {
   if (!validRepository(owner, repo)) throw new ProbeError('Invalid repository', 400)
   const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const metadata = await query(path, { fetcher })
   if (metadata.status === 404) throw new ProbeError('Public repository not found', 404, 'repository_unavailable')
   const target = metadata.data
-  if (target?.private !== false || !Number.isSafeInteger(target.id) ||
-      target.owner?.login?.toLowerCase() !== owner.toLowerCase() ||
-      target.full_name?.toLowerCase() !== (owner + '/' + repo).toLowerCase() ||
+  if (target?.private !== false || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      typeof target.owner?.login !== 'string' || target.owner.login.toLowerCase() !== owner.toLowerCase() ||
+      typeof target.full_name !== 'string' || target.full_name.toLowerCase() !== (owner + '/' + repo).toLowerCase() ||
       !['User', 'Organization'].includes(target.owner?.type)) {
     if (target?.private === true) throw new ProbeError('Public repository not found', 404, 'repository_unavailable')
     throw new ProbeError('Invalid public repository metadata', 502)
   }
   const jwt = appJwt(env)
   const result = await query(path + '/installation', { token: jwt, fetcher })
-  if (result.status === 404) throw new ProbeError('Repository is not authorized for this App', 403, 'repo_access_required')
+  if (result.status === 404) {
+    if (allowUnconfirmed) return { repositoryAccess: 'unconfirmed', repository: target }
+    throw new ProbeError('Repository is not authorized for this App', 403, 'repo_access_required')
+  }
   const installation = checkedInstallation(result.data, target.owner.login)
   if (installation.suspended_at) throw new ProbeError('Repository App installation is suspended', 403, 'installation_suspended')
   return { installationId: installation.id, repositoryId: target.id, jwt }
+}
+
+/** Resolve for a strict operation; never treat an absent installation as authorization. */
+export function resolveInstalledRepository(options) {
+  return resolvePublicRepository(options, false)
+}
+
+/** Resolve only for public business GETs; a target Installation 404 grants no write capability. */
+export function resolvePublicReadRepository(options) {
+  return resolvePublicRepository(options, true)
 }

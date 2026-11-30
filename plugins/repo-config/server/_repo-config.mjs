@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readSession } from '../../github-access/server/_oauth.mjs'
-import { resolveInstalledRepository, isGitHubRateLimited, ProbeError } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError } from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
-import { IssueAccessError, issueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
+import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
 import { paramsFor, pathFor, reply } from '../../github-access/server/_repository-access.mjs'
 import { readRepoConfigPreview, decodeConfigFile } from './_repo-config-preview.mjs'
 import { parseConfigNamespaces } from '../src/domain.mjs'
@@ -65,8 +65,9 @@ async function githubRequest(fetcher, token, path, init = {}, missing = false) {
               status === 429 ? 'GitHub API 已限流，请稍后重新读取' :
                 'GitHub 请求失败（HTTP ' + status + ')'
     const error = new IssueAccessError(message + (detail ? '：' + detail : ''), status)
-    error.retryAfter = response.headers.get('retry-after') ||
-      (limited ? response.headers.get('x-ratelimit-reset') : null)
+    error.rateLimitHeaders = limited ? rateLimitHeaders(response) : {}
+    error.retryAfter = error.rateLimitHeaders['Retry-After'] ||
+      error.rateLimitHeaders['X-RateLimit-Reset'] || null
     error.unknownResult = method !== 'GET' && (status === 502 || status === 503)
     throw error
   }
@@ -707,9 +708,10 @@ function errorResponse(error) {
   const state = error.state || (status === 401 ? 'unauthenticated' :
     status === 403 ? 'permission_denied' :
       status === 409 ? 'stale_preview' : 'error')
-  return reply({ state, error: error instanceof IssueAccessError || error instanceof ProbeError ?
+  return Response.json({ state, error: error instanceof IssueAccessError || error instanceof ProbeError ?
     error.message : 'Config 服务暂时不可用',
-    retryAfter: error.retryAfter || null }, status)
+    retryAfter: error.retryAfter || error.rateLimitHeaders?.['Retry-After'] || error.rateLimitHeaders?.['X-RateLimit-Reset'] || null },
+    {status,headers:{'Cache-Control':'no-store',...(status===429?error.rateLimitHeaders:{})}})
 }
 
 function mainTarget(request) {
@@ -728,21 +730,31 @@ export function createRepoConfigHandler(deps = {}) {
   const readSessionFn = deps.readSession || readSession
   const writeContextFn = deps.writeContext || writeContext
   const previewAccessFactory = deps.previewAccessFactory ||
-    (args => issueReadAccess({ ...args, fetcher }))
-  const previewRead = deps.previewRead || (async (access, path, missing = false) =>
-    githubRequest(fetcher, access.token, path,
-      { headers: readAuthorizationHeaders(access, path) }, missing))
+    (args => publicIssueReadAccess({ ...args, fetcher }))
+  const previewRead = deps.previewRead || (async (access, path, missing = false) => {
+    const headers = readAuthorizationHeaders(access, path)
+    if (access.repositoryAccess === 'unconfirmed' && path === pathFor(access.owner, access.repo)) {
+      return { data: access.repository, link: '' }
+    }
+    return githubRequest(fetcher, access.token, path, { headers }, missing)
+  })
 
   async function get(request) {
     const { owner, repo } = mainTarget(request)
+    let readAccess
     const snapshot = await readRepoConfigPreview({
       owner, repo, syncBranch: 'main', maxPages: 10,
-      accessFactory: previewAccessFactory, read: previewRead,
+      accessFactory: async args => (readAccess = await previewAccessFactory(args)), read: previewRead,
     })
     let capability = { state: 'unauthenticated', canSaveConfig: false,
       canCreateLabels: false, canRemoveLabels: false }
     let session = null
-    try { session = readSessionFn(request) } catch { /* Public preview remains available. */ }
+    if (readAccess?.repositoryAccess === 'unconfirmed') {
+      capability = { state: 'repo_access_required', canSaveConfig: false,
+        canCreateLabels: false, canRemoveLabels: false }
+    } else {
+      try { session = readSessionFn(request) } catch { /* Public preview remains available. */ }
+    }
     if (session?.token) {
       try {
         capability = await inspectConfigCapability({
@@ -755,7 +767,7 @@ export function createRepoConfigHandler(deps = {}) {
     }
     const state = snapshot.state === 'changes' ? 'sync_pending' :
       snapshot.state === 'no_changes' ? 'ready' : snapshot.state
-    return reply({ ...snapshot, state, capability })
+    return reply({ ...snapshot, state, capability }, 200, readAccess)
   }
 
   async function post(request) {

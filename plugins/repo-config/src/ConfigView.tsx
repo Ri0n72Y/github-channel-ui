@@ -35,6 +35,7 @@ type Props = {
   confirmRemovals: boolean
   validationState: string
   editorEnabled: boolean
+  interactionBlocked?: boolean
   canSave: boolean
   canSync: boolean
   dirty: boolean
@@ -55,7 +56,7 @@ export default function ConfigView(props: Props) {
     result, confirmRemovals, validationState, editorEnabled, canSave, canSync, dirty, draftStale,
     retainedDraft, writeOutcomeUnknown,
     onRefresh, onUnlockUnknownWrite, onContentChange, onConfirmRemovalsChange, onSave, onSync } = props
-  const capability = snapshot?.capability
+  const capability = props.interactionBlocked?undefined:snapshot?.capability
   const plan = snapshot?.plan || null
   const state = snapshot?.state || 'loading'
   return <section className={styles.page}>
@@ -130,17 +131,17 @@ export default function ConfigView(props: Props) {
 
     {snapshot && editorEnabled && <section className={[styles.panel, styles.editorPanel].join(' ')} aria-labelledby="config-editor-heading">
       <h2 id="config-editor-heading"><span className={styles.step} aria-hidden="true">01</span> Config YAML</h2>
-      <p>{snapshot.state==="config_missing"?"参考下方示例编辑配置，校验后初始化；如需审核，先合并维护 PR，再检查 Labels。":"编辑后校验并提交到 main 或维护 PR。"}</p>
+      <p>{props.interactionBlocked?'当前为只读配置预览。':snapshot.state==="config_missing"?"参考下方示例编辑配置，校验后初始化；如需审核，先合并维护 PR，再检查 Labels。":"编辑后校验并提交到 main 或维护 PR。"}</p>
       <form onSubmit={onSave}>
         <label className={styles.editorLabel} htmlFor="repo-config-source">Config YAML · labourchain.config.yaml</label>
         <textarea id="repo-config-source" className={styles.editor}
           value={content} onChange={event => onContentChange(event.target.value)}
-          spellCheck={false} maxLength={262144} rows={18} disabled={busy || !editorEnabled} />
+          spellCheck={false} maxLength={262144} rows={18} disabled={busy || !editorEnabled} readOnly={props.interactionBlocked} />
         {validationState === 'invalid_config' &&
           <p className={styles.error} role="alert">YAML 不符合当前 v1 Schema。请修正格式；不支持的字段不会被覆盖。</p>}
         {validationState === 'ready' &&
           <p className={styles.success}>当前 v1 namespaces 结构校验通过。</p>}
-        {!capability?.canSaveConfig &&
+        {!props.interactionBlocked && !capability?.canSaveConfig &&
           <p>需要 GitHub App Contents: write，以及当前 OAuth 用户的仓库 Write、Maintain 或 Admin 权限；受保护分支还需要 Pull requests: write。</p>}
         <div className={styles.actions}>
           <button type="submit" disabled={!canSave || busy}>
@@ -172,13 +173,13 @@ export default function ConfigView(props: Props) {
         </li>)}</ul>
         <label className={styles.confirm}>
           <input type="checkbox" checked={confirmRemovals}
-            onChange={event => onConfirmRemovalsChange(event.target.checked)} disabled={busy} />
+            onChange={event => onConfirmRemovalsChange(event.target.checked)} disabled={busy || props.interactionBlocked} />
           我已检查上述清理清单，确认移除这些普通 Issue 标签关联。
         </label>
       </div>}
-      {!capability?.canCreateLabels && plan.createLabels.length > 0 &&
+      {!props.interactionBlocked && !capability?.canCreateLabels && plan.createLabels.length > 0 &&
         <p>当前 OAuth 用户或 App Installation 不具备创建仓库 Label 定义的权限。</p>}
-      {!capability?.canRemoveLabels && plan.removeIssueLabels.length > 0 &&
+      {!props.interactionBlocked && !capability?.canRemoveLabels && plan.removeIssueLabels.length > 0 &&
         <p>当前 OAuth 用户或 App Installation 不具备清理 Issue 标签关联的权限。</p>}
       <div className={styles.actions}>
         <button type="button" onClick={onSync} disabled={!canSync || busy}>

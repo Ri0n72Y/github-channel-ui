@@ -31,21 +31,21 @@ export function createRepoConfigFixtureService(query: URLSearchParams): RepoConf
   return {
     async get(_owner, _repo, signal): Promise<ConfigSnapshot> {
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-      const denied = mode === 'denied'
+      const denied = mode === 'denied'||mode==='unconfirmed'
       if (mode === 'missing' && content === null) return {
-        state: 'config_missing', branch: 'main', headSha: 'a'.repeat(40),
+        repositoryAccess: 'installed', state: 'config_missing', branch: 'main', headSha: 'a'.repeat(40),
         fileSha: null, configText: null,
         config: { state: 'config_missing', defaultPreview: DEFAULT },
         capability: capability(denied),
       }
       if (mode === 'invalid') return {
-        state: 'invalid_config', branch: 'main', headSha: 'a'.repeat(40),
+        repositoryAccess: 'installed', state: 'invalid_config', branch: 'main', headSha: 'a'.repeat(40),
         fileSha: 'b'.repeat(40), configText: content,
         config: { state: 'invalid_config', error: '受控无效 YAML' },
         capability: capability(denied),
       }
       return {
-        state: synced ? 'ready' : 'sync_pending',
+        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state: synced ? 'ready' : 'sync_pending',
         branch: 'main', headSha: 'a'.repeat(40),
         fileSha: 'b'.repeat(40), configText: content || CONFIG,
         config: { state: 'ready', namespaces: { status: ['status:todo'] } },
@@ -61,7 +61,7 @@ export function createRepoConfigFixtureService(query: URLSearchParams): RepoConf
     },
     async save(_owner, _repo, next, _head, _file, signal): Promise<ConfigActionResult> {
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-      if (mode === 'denied') throw configError('模拟：当前用户没有仓库写权限', 403, 'user_permission_missing')
+      if (mode === 'denied'||mode==='unconfirmed') throw configError('模拟：当前用户没有仓库写权限', 403, 'user_permission_missing')
       if (mode === 'pr') return {
         state: 'awaiting_pr_merge',
         prUrl: 'https://github.com/octocat/Hello-World/pull/88',
@@ -74,6 +74,7 @@ export function createRepoConfigFixtureService(query: URLSearchParams): RepoConf
     },
     async sync(_owner, _repo, _previewId, confirmed, signal): Promise<ConfigActionResult> {
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+      if(mode==='unconfirmed')throw configError('项目尚未授权 GitHub App',403,'repo_access_required')
       if (plan.requiresConfirmation && !confirmed) {
         throw configError('请先确认清理清单', 400, 'confirmation_required')
       }

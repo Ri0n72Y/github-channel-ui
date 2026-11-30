@@ -1,5 +1,5 @@
-import { issueReadAccess, IssueAccessError, issueError, readAuthorizationHeaders } from './_issue-access.mjs'
-import { validRepository, isGitHubRateLimited } from './_installation-probe.mjs'
+import { issueReadAccess, publicIssueReadAccess, repositoryAccessHeaders, IssueAccessError, issueError, readAuthorizationHeaders } from './_issue-access.mjs'
+import { validRepository, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 export { issueError }
 export const pathFor = (owner, repo) => '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
 export function paramsFor(request, pagination = false) {
@@ -15,6 +15,7 @@ export function paramsFor(request, pagination = false) {
   return { owner, repo, branch, page: pagination ? Number(raw) : 1 }
 }
 export const accessFor = (owner, repo, permissions) => issueReadAccess({ owner, repo, permissions })
+export const publicAccessFor = (owner, repo, permissions) => publicIssueReadAccess({ owner, repo, permissions })
 export async function repoFetch(fetcher, token, path, init = {}, missing = false) {
   let response
   try {
@@ -41,14 +42,18 @@ export async function repoFetch(fetcher, token, path, init = {}, missing = false
       status === 409 ? 'GitHub 写入冲突（409）' :
       status === 403 ? 'GitHub 权限或分支规则拒绝请求（403）' :
       'GitHub 仓库 API 拒绝请求（' + status + '）'
-    throw new IssueAccessError(limited ? 'GitHub API 已限流' :
-      title + (explanation ? '：' + explanation : ''), status)
+    throw Object.assign(new IssueAccessError(limited ? 'GitHub API 已限流' :
+      title + (explanation ? '：' + explanation : ''), status),
+      { rateLimitHeaders: limited ? rateLimitHeaders(response) : {} })
   }
   try { return { data: await response.json(), link: response.headers.get('link') || '' } }
   catch { throw new IssueAccessError('GitHub 返回了无效 JSON', 502) }
 }
 export async function readRepo(access, path, missing = false) {
   const headers = readAuthorizationHeaders(access, path)
+  if (access.repositoryAccess === 'unconfirmed' && path === pathFor(access.owner, access.repo)) {
+    return { data: access.repository, link: '' }
+  }
   return repoFetch(access.fetcher, access.token, path, { headers }, missing)
 }
 export async function readText(access, path, {completeUtf8=false}={}) {
@@ -69,6 +74,6 @@ export async function readText(access, path, {completeUtf8=false}={}) {
   }
   return { text: bytes.toString('utf8'), path: d.path, sha: d.sha }
 }
-export function reply(data, status = 200) {
-  return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
+export function reply(data, status = 200, access) {
+  return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...repositoryAccessHeaders(access) } })
 }

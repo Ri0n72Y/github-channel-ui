@@ -71,13 +71,15 @@ test('invalid repository target and method are rejected before any upstream HTTP
  assert.deepEqual(remote.calls,[])
 })
 
-test('revoked Installation cannot read public Issues without the repository gate',async()=>{
- const remote=upstream({installed:false})
+test('explicit target Installation 404 permits only bounded public Issue reads',async()=>{
+ const remote=upstream({installed:false,pages:[()=>page([issue(1)],true),()=>page([issue(2)])]})
  const response=await remote.handler.fetch(new Request(target))
- assert.equal(response.status,403)
- assert.equal(Object.hasOwn(await response.json(),'issues'),false)
- assert.deepEqual(remote.calls.map(c=>c.path),[base,base+'/installation'])
- assert.ok(remote.calls.every(c=>c.method==='GET'))
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
+ assert.deepEqual(await response.json(),{issues:[issue(1),issue(2)]})
+ assert.deepEqual(remote.calls.map(c=>c.path),[base,base+'/installation',base+'/issues',base+'/issues'])
+ assert.ok(remote.calls.every(c=>c.method==='GET'&&c.redirect==='manual'))
+ assert.ok(remote.calls.slice(2).every(c=>!c.authorization))
 })
 
 test('malformed later pages or cross-repository links never become successful partial Issue lists',async()=>{

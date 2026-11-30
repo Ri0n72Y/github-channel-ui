@@ -1,6 +1,8 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { repoIssuesApi, type Repo, type Issue, type RepoIssuesApi,
   type RepoLookupError } from './api'
+import { repoAccessReason } from '../../github-access/src/access'
+import { requestStatus } from '../../shared/src/browser-http'
 import { parseGitHubRepositoryUrl } from './target.mjs'
 export type { Repo, Issue } from './api'
 
@@ -54,20 +56,24 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
         availability:'invalid_target',actionUrl:null,targetUrl:''})
       return
     }
-    publish({...snapshot,repos:[],selected:'',issues:[],loading:true,error:'',
+    const sameTarget=snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
+    publish({...snapshot,...(sameTarget?{}:{repos:[],selected:'',issues:[]}),loading:true,error:'',
       availability:'checking',actionUrl:null,targetUrl:target.url})
     try{
       const issues=await api.getIssues(target.owner,target.name,request.signal)
       if(!current(request))return
       const repo={owner:target.owner,name:target.name,full_name:target.full_name}
       publish({...snapshot,repos:[repo],selected:repo.full_name,issues,
-        loading:false,error:'',availability:'connected',actionUrl:null})
+        loading:false,error:'',availability:issues.repositoryAccess==='installed'?'connected':issues.repositoryAccess==='unconfirmed'?'read_only':'read_unknown',actionUrl:null})
     }catch(error){
       if(!current(request))return
       const issue=error as Partial<RepoLookupError>
-      publish({...snapshot,repos:[],selected:'',issues:[],loading:false,
+      const status=requestStatus(error)
+      const retain=sameTarget&&Boolean(snapshot.selected)&&!repoAccessReason(error)&&
+        (status===408||status===429||status>=500)
+      publish({...snapshot,...(retain?{}:{repos:[],selected:'',issues:[]}),loading:false,
         error:error instanceof Error?error.message:'仓库安装授权核验失败',
-        availability:typeof issue.state==='string'?issue.state:'verification_error',
+        availability:retain?'stale':typeof issue.state==='string'?issue.state:'verification_error',
         actionUrl:typeof issue.actionUrl==='string'?issue.actionUrl:null})
     }
   }

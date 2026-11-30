@@ -1,4 +1,4 @@
-import { issueReadAccess, issueGitHubGet, issueError, IssueAccessError } from '../../github-access/server/_issue-access.mjs'
+import { publicIssueReadAccess, issueGitHubGet, issueResponse, issueError, IssueAccessError } from '../../github-access/server/_issue-access.mjs'
 import { validRepository } from '../../github-access/server/_installation-probe.mjs'
 import { json } from '../../github-access/server/_github.mjs'
 
@@ -24,7 +24,7 @@ function exactIssue(item, owner, repo) {
 const HAS_NEXT = /<[^>]+>;\s*rel="next"/i
 
 /** @summary Read one explicitly selected installed public repo, with no fixed installation ID. */
-export function createIssuesHandler({ readAccess = issueReadAccess,
+export function createIssuesHandler({ readAccess = publicIssueReadAccess,
   githubGet = issueGitHubGet } = {}) {
   return {
     async fetch(request) {
@@ -52,7 +52,7 @@ export function createIssuesHandler({ readAccess = issueReadAccess,
             seen.add(issue.number)
             issues.push(issue)
           }
-          if (!HAS_NEXT.test(result.link)) return json({ issues })
+          if (!HAS_NEXT.test(result.link)) return issueResponse({ issues }, '', access)
         }
         throw new IssueAccessError('GitHub Issues exceed the verified 500-item read window', 409)
       } catch (error) {
