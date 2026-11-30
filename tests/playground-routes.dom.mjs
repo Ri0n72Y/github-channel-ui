@@ -241,7 +241,6 @@ test('Config registered route isolates draft and late write result between repos
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/提交 Config 变更/,'alpha editor')
-    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())
     const field=view.host.querySelector('textarea')
     const draft=field.value+'\n# alpha-only edit'
     await act(async()=>{
@@ -289,6 +288,7 @@ test('Topic registered source route clears old draft and aborts previous metadat
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/alpha']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/当前可访问搜索范围没有符合配置的项目/,'alpha loaded')
+    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())
     const field=view.host.querySelector('textarea')
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'topic: local-alpha\n')
