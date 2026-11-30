@@ -101,7 +101,12 @@ test('canonical ordinary links and reserved namespace precedence',()=>{
  assert.equal(repositoryLinkPath('/topic/repo/issues/1'),'/topic/repo/issues/1')
  assert.equal(repositoryLinkPath('/topic/repo/members/register'),'/topic/repo/members/register')
  assert.equal(resourcePath('repo','config','topic'),'/topic/repo/config')
- assert.equal(parseGitHubResourceUrl('https://github.com/repo/config/blob/main/topics.config.yaml')?.path,'/topic/repo/config')
+ assert.equal(parseGitHubResourceUrl('https://github.com/repo/config/blob/main/topics.config.yaml')?.path,'/repo/config/config/topic')
+ for(const kind of ['venture','labourchain','topic']){
+  assert.equal(repositoryLinkPath('/sample/repo/CONFIG/'+kind.toUpperCase()),'/sample/repo/config/'+kind)
+  assert.equal(parseGitHubResourceUrl('https://github.com/sample/repo/blob/main/'+(kind==='topic'?'topics':kind)+'.config.yaml')?.path,'/sample/repo/config/'+kind)
+ }
+ assert.equal(repositoryLinkPath('/sample/repo/config/unknown'),null)
  assert.equal(repositoryLinkPath('/sample/repo/issues/0'),null)
  assert.equal(repositoryLinkPath('/sample/repo/issues/9007199254740992'),null)
  assert.equal(repositoryLinkPath('/sample/repo/issues/1?x=1'),null)
