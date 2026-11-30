@@ -7,10 +7,11 @@ export function createRepositoryCreateApi(request:RequestFn=browserRequest){
     const body=record(await readSessionPayload(signal,request))
     if(body?.authenticated===false)return null
     const user=record(body?.user)
+    const avatar=user?.avatarUrl
     if(body?.authenticated!==true||!validCreationActor(user))throw Error('当前 GitHub 账号无法核验')
     let avatarUrl:string|null=null
-    if(typeof user.avatarUrl==='string'){
-      try{const u=new URL(user.avatarUrl);if(u.protocol==='https:'&&u.hostname==='avatars.githubusercontent.com'&&!u.username&&!u.password&&!u.port)avatarUrl=u.href}catch{}
+    if(typeof avatar==='string'){
+      try{const u=new URL(avatar);if(u.protocol==='https:'&&u.hostname==='avatars.githubusercontent.com'&&!u.username&&!u.password&&!u.port)avatarUrl=u.href}catch{}
     }
     return {id:user.id,login:user.login,avatarUrl}
   }
