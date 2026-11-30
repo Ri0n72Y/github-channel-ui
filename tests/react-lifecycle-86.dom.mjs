@@ -2266,7 +2266,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>formSubmit(page.host));await flush()
   await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/74')
-  assert.match(page.host.textContent,/Issue 已创建/)
+  assert.match(page.host.textContent,/动态已发布 · #74/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
   assert.equal(remote.posts().length,1)
