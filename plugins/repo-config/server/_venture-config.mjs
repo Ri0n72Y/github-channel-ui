@@ -394,9 +394,15 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const fresh=await capability(args,actor,now)
     const verified=await inspectActor(args)
     if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!fresh.canInitialize||!verified.canPush||verified.appPermissions.issues!=='write'||verified.appPermissions.contents!=='write')deny('初始化权限已变化',403,'permission_denied')
+    let result
     try{
-      const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
+      result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
         title:'项目运营动态 / Venture Updates',body:'本 Issue 用于项目运营动态，每条评论是一条更新。普通讨论请前往 Issues 或 Channel。\n\n'+marker(operation)+'\n'+branchMarker(current.branch)}))
+    }catch(error){
+      if([400,401,403,404,409,422].includes(error?.status)&&!error.unknownResult){error.state='rejected';throw error}
+      return {state:'partial_failure',error:'运营 Issue 创建结果未知，请在 GitHub 按初始化标识核查',operation,outcomeUnknown:true}
+    }
+    try{
       if(result.status!==201)throw Error('运营 Issue 创建状态未确认')
       issue=validateInitIssue({raw:result.data,issue:sourceIssue(result.data,args.owner,args.repo,result.data?.number)},args,actor,operation)
     }catch(error){return {state:'partial_failure',error:'运营 Issue 创建结果未知，请在 GitHub 按初始化标识核查',operation,outcomeUnknown:true}}
@@ -425,14 +431,17 @@ async function publish(args,body,actor,cap,current){
   await requireSourceIssue(args,issue.number,{open:true})
   const verified=await inspectActor(args)
   if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.canPush||verified.appPermissions.issues!=='write')deny('运营发布权限已变化',403,'permission_denied')
+  let response
   try{
-    const response=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/comments',
+    response=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/comments',
       jsonInit('POST',{body:body.content}))
+  }catch(error){if([400,401,403,404,409,422].includes(error?.status)&&!error.unknownResult){error.state='rejected';throw error}return {state:'partial_failure',error:'运营动态发布结果需人工核查',issueUrl:issue.url,outcomeUnknown:true}}
+  try{
     if(response.status!==201)throw Error('运营评论创建状态未确认')
     const comment=readComment(response.data,args.owner,args.repo,issue.number)
     if(response.data.user?.id!==actor.user.id||comment.body!==body.content)throw Error('运营评论来源无法核验')
     return {state:'published',comment}
-  }catch(error){if([400,401,403,404,409,422].includes(error?.status)&&!error.unknownResult){error.state='rejected';throw error}return {state:'partial_failure',error:'运营动态发布结果需人工核查',issueUrl:issue.url,outcomeUnknown:true}}
+  }catch(error){return {state:'partial_failure',error:'运营动态发布结果需人工核查',issueUrl:issue.url,outcomeUnknown:true}}
 }
 /** Channel-only plan. Unmanaged channel does not scan or authorize any operation. */
 async function venturePreview(args,access,read){
@@ -564,7 +573,7 @@ export function createVentureConfigHandler(deps={}){
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)
       const context=await contextFn(request,{dynamicInstallation:true})
-      if(context.error){const data=await context.error.json();return reply({state:'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
+      if(context.error){const data=await context.error.json();return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
       const {body,token}=context
       const actions=deps.publication?['publish_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize']
       if(!actions.includes(body.action))deny('未知 Venture 操作')
