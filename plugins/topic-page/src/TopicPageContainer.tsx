@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { validTopicRepository, loadInstalledTopicBatch, parseTopicYaml } from './domain.mjs'
 import { reconcileTopicDraft, sameTopicConfigBase, type TopicConfigBase } from './topic-config-draft'
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
-  TopicSnapshot, TopicConfigResult } from './service'
+  TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 
@@ -43,8 +43,18 @@ export default function TopicPageContainer({ owner, repo, api }: {
   })
   const [authenticated, setAuthenticated] = useState(false)
   const [sessionRevision, setSessionRevision] = useState(0)
+  const actor=useRef<string|null>(null)
+  const actorDraft=useRef<{actor:string;title:string;body:string;config:string;dirty:boolean}|null>(null)
+  const currentDraft=useRef({title:'',body:'',config:'',dirty:false})
+  const capabilityAbort=useRef<AbortController|null>(null)
+  const [capability,setCapability]=useState<{scope:string;value:TopicConfigCapability}|null>(null)
+  const [checkingCapability,setCheckingCapability]=useState(false)
   useEffect(() => subscribeSessionChanged(() => {
+    if(actor.current)actorDraft.current={actor:actor.current,...currentDraft.current}
+    actor.current=null
     setAuthenticated(false)
+    capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
+    draftDirty.current=false;setDraft('')
     proofAbort.current?.abort()
     const reportPending=Boolean(writeAbort.current)
     const configPending=Boolean(configAbort.current)
@@ -70,6 +80,25 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const moreAbort = useRef<AbortController | null>(null)
   const moreLoading = useRef(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
+  currentDraft.current={title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
+  const capabilityScope=JSON.stringify([owner,repo,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
+  const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
+  const canManage=authenticated&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
+  async function checkConfigCapability(){
+    const snapshot=state.snapshot
+    if(!authenticated||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
+    capabilityAbort.current?.abort()
+    const abort=new AbortController();capabilityAbort.current=abort
+    setCapability(null);setCheckingCapability(true);setConfigError('')
+    try{
+      const value=await api.getConfigCapability(route,abort.signal)
+      if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
+      if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
+      setCapability({scope:capabilityScope,value})
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope)setConfigError(asError(error,'permission').message)}
+    finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
+  }
+  useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>capabilityAbort.current?.abort()},[capabilityScope])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -165,8 +194,18 @@ export default function TopicPageContainer({ owner, repo, api }: {
 
   useEffect(() => {
     const abort = new AbortController()
-    void api.getSession(abort.signal).then(connected => {
-      if (!abort.signal.aborted) setAuthenticated(connected)
+    const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null}))
+    void session.then(value => {
+      if(abort.signal.aborted)return
+      setAuthenticated(value.authenticated)
+      actor.current=value.actor
+      const saved=actorDraft.current
+      if(value.authenticated&&value.actor&&saved?.actor===value.actor){
+        setReport(prev=>({...prev,title:saved.title,body:saved.body}))
+        if(saved.dirty){draftDirty.current=true;setDraft(saved.config)}
+        else setDraft(state.snapshot?.configText??'')
+      }else if(value.authenticated)setDraft(state.snapshot?.configText??'')
+      if(value.authenticated)actorDraft.current=null
     }).catch(() => {
       if (!abort.signal.aborted) setAuthenticated(false)
     })
@@ -177,11 +216,12 @@ export default function TopicPageContainer({ owner, repo, api }: {
     writeAbort.current?.abort()
     proofAbort.current?.abort()
     configAbort.current?.abort()
+    capabilityAbort.current?.abort()
   }, [])
 
   async function saveTopicConfig() {
     const snapshot = state.snapshot
-    if (!snapshot || !authenticated || savingConfig || configAbort.current ||
+    if (!snapshot || !canManage || activeCapabilityScope.current!==capabilityScope || savingConfig || configAbort.current ||
         configUncertain || pendingConfigBase.current !== null) return
     try { parseTopicYaml(draft) }
     catch {setConfigError('Topic YAML 字段或值无效：topic、whitelist、cover（安全图片 URL）');return}
@@ -207,6 +247,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
         const failure=asError(error,'config-write')
         setConfigError(failure.message)
         if(failure.outcomeUnknown)setConfigUncertain(true)
+        if([401,403,404,409].includes(failure.status??0))setCapability(null)
       }
     } finally {
       if(configAbort.current===abort)configAbort.current=null
@@ -305,13 +346,14 @@ export default function TopicPageContainer({ owner, repo, api }: {
       draftDirty.current=true
       setDraft(next)
     }} authenticated={authenticated}
+    configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
     configPending={savingConfig} configError={configError} configResult={configResult}
     configUncertain={configUncertain}
     configAwaitingMerge={pendingConfigBase.current !== null}
     onConfigRecheck={() => setRevision(value=>value+1)}
     onConfigSave={() => { void saveTopicConfig() }}
     onConfirmConfigUnknown={() => {
-      setConfigUncertain(false);setConfigError('');setConfigResult(null)
+      setConfigUncertain(false);setConfigError('');setConfigResult(null);setCapability(null)
     }}
     report={report} canReport={authenticated && Boolean(state.error)}
     writeEnabled={authenticated&&api.reportAvailable && !!report.proof &&

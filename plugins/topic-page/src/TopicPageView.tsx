@@ -13,7 +13,7 @@ export type TopicPageViewProps = {
   error: TopicPageError | null; windowExhausted: boolean;
   canLoadMore?: boolean; loadingMore?: boolean; moreError?: TopicPageError | null;
   sentinelRef?: RefObject<HTMLDivElement | null>; onLoadMore?: () => void;
-  draft?: string; authenticated?: boolean; configPending?: boolean;
+  draft?: string; authenticated?: boolean; configPending?: boolean; configAllowed?:boolean; configChecking?:boolean; onConfigCheck?:()=>void;
   configError?: string; configResult?: TopicConfigResult | null; configUncertain?: boolean;
   configAwaitingMerge?: boolean; onConfigRecheck?: () => void;
   onDraftChange?: (value: string) => void; onConfigSave?: () => void;
@@ -73,7 +73,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       <summary>{props.authenticated?'活动管理 · 项目配置':'活动配置预览'}</summary>
       {props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
-        authenticated={props.authenticated === true}
+        authenticated={props.authenticated === true} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
         pending={props.configPending === true} uncertain={props.configUncertain === true}
         awaitingMerge={props.configAwaitingMerge === true}
         onRecheck={props.onConfigRecheck ?? (()=>{})}

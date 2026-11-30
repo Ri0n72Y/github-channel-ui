@@ -1,4 +1,4 @@
-import { readSessionStatus } from '../../github-access/src/access'
+import { readSessionStatus, readSessionPayload } from '../../github-access/src/access'
 export type TopicRoute = { owner: string; repo: string }
 export type TopicSlugRoute = { topic: string }
 export type TopicReadRoute = TopicRoute | TopicSlugRoute
@@ -30,11 +30,14 @@ export type TopicConfigResult = {
   readonly prUrl?: string; readonly branchUrl?: string;
   readonly commitSha?: string; readonly error?: string; readonly outcomeUnknown?: boolean
 }
+export type TopicConfigCapability={target:string;branch:string;headSha:string;fileSha:string|null;mode:'pr'|'commit';canSave:true}
 export interface TopicPageApi {
   readonly reportAvailable: boolean
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean): Promise<TopicSnapshot>
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
   getSession(signal: AbortSignal): Promise<boolean>
+  getSessionActor?(signal:AbortSignal):Promise<{authenticated:boolean;actor:string|null}>
+  getConfigCapability?(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>
   getReportTarget(route: TopicRoute, signal: AbortSignal): Promise<string>
   submitReport(route: TopicRoute, report: ReportIssue, proof: string, signal: AbortSignal): Promise<string>
   saveConfig(route: TopicRoute, content: string, headSha: string,
@@ -189,6 +192,17 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       windowExhausted:!moreLocal&&whole.windowExhausted}
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
+  async function getSessionActor(signal:AbortSignal){
+    const body=responseObject(await readSessionPayload(signal,request))
+    if(typeof body.authenticated!=='boolean')throw topicError('Session 响应无效',502)
+    const user=record(body.user),login=user?.login
+    return {authenticated:body.authenticated,actor:body.authenticated&&typeof login==='string'&&/^[a-z\\d-]{1,39}$/i.test(login)?login.toLowerCase():null}
+  }
+  async function getConfigCapability(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>{
+    const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1',signal))
+    if(data.state!=='ready'||data.canSave!==true||typeof data.target!=='string'||data.target.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||typeof data.branch!=='string'||!data.branch||typeof data.headSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.headSha)||data.fileSha!==null&&(typeof data.fileSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.fileSha))||data.mode!=='pr'&&data.mode!=='commit')throw topicError('Topic 管理能力响应无效',502)
+    return {target:data.target,branch:data.branch,headSha:data.headSha,fileSha:data.fileSha,mode:data.mode,canSave:true}
+  }
   async function getReportTarget(route:TopicRoute,signal:AbortSignal){
     const data=responseObject(await read(request,'/api/topic-report?'+query(route),signal))
     if(data.state!=='ready'||typeof data.proof!=='string'||!data.proof)
@@ -270,6 +284,6 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       ...(data.outcomeUnknown===true?{outcomeUnknown:true}:{})}
   }
   return Object.freeze({reportAvailable:true,getSnapshot,getProjects,getSession,
-    getReportTarget,submitReport,saveConfig})
+    getReportTarget,submitReport,saveConfig,getConfigCapability,getSessionActor})
 }
 export const topicPageApi=createTopicPageApi()

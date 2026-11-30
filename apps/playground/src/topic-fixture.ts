@@ -103,6 +103,11 @@ export function createTopicFixtureService(query: URLSearchParams,isAuthenticated
       return {state:'committed' as const,effective:true,branch:'main',
         commitSha:'c'.repeat(40)}
     },
+    async getConfigCapability(route,signal){await wait(signal);routeCheck(route)
+      if(!isAuthenticated()||mode==='config-denied')throw Object.assign(Error('Fixture 管理权限不足'),{status:403})
+      return {target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:mode==='config-missing'?null:'a'.repeat(40),mode:mode==='config-pr'?'pr':'commit',canSave:true}
+    },
+    async getSessionActor(signal){await wait(signal);return {authenticated:isAuthenticated(),actor:isAuthenticated()?'fixture-user':null}},
     async getSession(signal) { await wait(signal); return isAuthenticated() },
     async getReportTarget(route: TopicRoute, signal: AbortSignal) {
       await wait(signal); routeCheck(route)
