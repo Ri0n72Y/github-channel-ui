@@ -12,6 +12,7 @@ type Props = {
   snapshot: ChannelSnapshot | null
   error: string
   accessBlocked?: boolean
+  interactionBlocked?: boolean
   onRetry(): void
 }
 const stateText: Record<string, string> = {
@@ -27,7 +28,7 @@ function issueUrl(owner: string, repo: string, number: number) {
 }
 
 /** @summary Display one repository's Channel selection with existing Issue detail navigation. */
-export default function ChannelView({ owner, repo, loading, snapshot, error, accessBlocked=false, onRetry }: Props) {
+export default function ChannelView({ owner, repo, loading, snapshot, error, accessBlocked=false, interactionBlocked=false, onRetry }: Props) {
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   return <section className={styles.page}>
     <nav className={styles.breadcrumb} aria-label="频道导航">
@@ -70,7 +71,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
                   创建时间：<LocalTime value={channel.issue.createdAt}/> · 评论：{channel.issue.comments}</p>
               </div>
             </Link>:<>{identity}<p className={styles.empty}>暂无进行中的讨论。</p>
-              {createPath&&!accessBlocked&&!error&&<RouteLink to={createPath}>发起讨论</RouteLink>}</>}
+              {createPath&&!interactionBlocked&&!accessBlocked&&!error&&<RouteLink to={createPath}>发起讨论</RouteLink>}</>}
           </li>
         })}
       </ul>

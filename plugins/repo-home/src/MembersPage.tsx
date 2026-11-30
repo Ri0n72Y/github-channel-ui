@@ -1,5 +1,6 @@
+import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
-import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
+import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
@@ -15,18 +16,20 @@ export default function MembersPage({ api }: { api: RepoHomeApi }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const branch = readDisplayBranch(owner, repo)
-  const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
+  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const memberWrite = useMemberWriteAccess(api, owner, repo, memberWriteBranch, revision, Boolean(data))
+  const readInstalled=values.home==='installed'&&!accessReason
+  const memberWrite = useMemberWriteAccess(api, owner, repo, memberWriteBranch, revision, Boolean(data)&&readInstalled)
+  useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true); setError(''); setData(null)
+    setLoading(true); setError('')
     void api.getHome(owner, repo, branch, controller.signal).then(result => {
-      if (!controller.signal.aborted) setData(result)
-    }).catch(e => { if (!controller.signal.aborted && !report(e)) setError(e instanceof Error ? e.message : String(e)) })
+      if (!controller.signal.aborted) {observe('home',result.repositoryAccess);setData(result)}
+    }).catch(e => { if (!controller.signal.aborted) {observe('home',undefined);if(!report(e))setError(e instanceof Error ? e.message : String(e))} })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [api, owner, repo, branch, revision, report])
+  }, [api, owner, repo, branch, revision, report, observe])
   return <section className={[styles.page, styles.membersPage].join(' ')}>
     <nav className={styles.membersBreadcrumb} aria-label="成员页面导航">
       <Link to={base}>项目主页</Link><span aria-hidden="true"> / </span><span>团队成员</span>
@@ -36,11 +39,11 @@ export default function MembersPage({ api }: { api: RepoHomeApi }) {
         <h1>团队成员 {data?.team.state === 'ready' || data?.team.state === 'empty'
           ? '(' + data.team.members.length + ')' : ''}</h1>
       </div>
-      {!accessReason&&<MemberManagementLink base={base} state={memberWrite.state} />}
+      {readInstalled&&<MemberManagementLink base={base} state={memberWrite.state} />}
     </header>
-    {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
-    {!accessReason&&memberWrite.state==='denied'&&<p className={styles.memberPermission}>当前账号没有成员登记权限。</p>}
-    {!accessReason&&memberWrite.state==='error'&&<div className={styles.memberPermission} role="status">
+    {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>: (readOnly||(values.home==='unknown'&&data))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setRevision(n=>n+1)} retryDisabled={loading}/>}
+    {readInstalled&&memberWrite.state==='denied'&&<p className={styles.memberPermission}>当前账号没有成员登记权限。</p>}
+    {readInstalled&&memberWrite.state==='error'&&<div className={styles.memberPermission} role="status">
       登记权限暂无法验证：{memberWrite.error}
       <button type="button" onClick={memberWrite.retry}>重试检查</button>
     </div>}

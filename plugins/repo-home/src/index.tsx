@@ -27,7 +27,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
         const {owner='',repo=''}=useParams<'owner'|'repo'>()
         const kind=id==='repo-home'?'repository':id==='repo-home-members'?'members':'members/register'
         if(!resourcePath(owner,repo,kind))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}><Component api={api} /></Suspense>
+        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}><Component key={owner+'/'+repo} api={api} /></Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({ id, path, Component: Entry }))
     }

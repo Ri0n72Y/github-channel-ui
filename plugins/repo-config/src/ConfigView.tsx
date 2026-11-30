@@ -35,6 +35,7 @@ type Props = {
   confirmRemovals: boolean
   validationState: string
   editorEnabled: boolean
+  interactionBlocked?: boolean
   canSave: boolean
   canSync: boolean
   dirty: boolean
@@ -55,7 +56,7 @@ export default function ConfigView(props: Props) {
     result, confirmRemovals, validationState, editorEnabled, canSave, canSync, dirty, draftStale,
     retainedDraft, writeOutcomeUnknown,
     onRefresh, onUnlockUnknownWrite, onContentChange, onConfirmRemovalsChange, onSave, onSync } = props
-  const capability = snapshot?.capability
+  const capability = props.interactionBlocked?undefined:snapshot?.capability
   const plan = snapshot?.plan || null
   const state = snapshot?.state || 'loading'
   return <section className={styles.page}>
@@ -135,7 +136,7 @@ export default function ConfigView(props: Props) {
         <label className={styles.editorLabel} htmlFor="repo-config-source">Config YAML · labourchain.config.yaml</label>
         <textarea id="repo-config-source" className={styles.editor}
           value={content} onChange={event => onContentChange(event.target.value)}
-          spellCheck={false} maxLength={262144} rows={18} disabled={busy || !editorEnabled} />
+          spellCheck={false} maxLength={262144} rows={18} disabled={busy || !editorEnabled} readOnly={props.interactionBlocked} />
         {validationState === 'invalid_config' &&
           <p className={styles.error} role="alert">YAML 不符合当前 v1 Schema。请修正格式；不支持的字段不会被覆盖。</p>}
         {validationState === 'ready' &&
@@ -172,7 +173,7 @@ export default function ConfigView(props: Props) {
         </li>)}</ul>
         <label className={styles.confirm}>
           <input type="checkbox" checked={confirmRemovals}
-            onChange={event => onConfirmRemovalsChange(event.target.checked)} disabled={busy} />
+            onChange={event => onConfirmRemovalsChange(event.target.checked)} disabled={busy || props.interactionBlocked} />
           我已检查上述清理清单，确认移除这些普通 Issue 标签关联。
         </label>
       </div>}
