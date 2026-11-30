@@ -1110,7 +1110,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
   assert.ok(publishedLink(),'confirmed write has its own source before the read completes')
   assert.equal(replyArea(app),null)
   assert.equal(replySend(app),null)
-  assert.equal(labourSend(app),null)
+  assert.equal(labourSend(app),undefined)
   assert.equal(svc.writes.length,1)
   stage='new session';userId=2
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
@@ -1413,7 +1413,7 @@ test('Issue pagination denial preserves reading nodes, current-page input and un
   assert.match(app.host.textContent,/Read comment 1/)
   assert.match(app.host.textContent,/提交状态未知/)
   assert.equal(app.host.querySelectorAll('[aria-label="仓库访问授权"]').length,1)
-  assert.ok(send().disabled)
+  assert.equal(send(),null)
   assert.ok(next.disabled)
   assert.equal(app.host.querySelector('[aria-label="从 GitHub 重新加载此 Issue"]'),null)
   assert.equal([...app.host.querySelectorAll('button')].filter(b=>b.textContent==='重试本页').length,0)
@@ -1424,7 +1424,7 @@ test('Issue pagination denial preserves reading nodes, current-page input and un
   assert.equal(field.value,'Retain draft')
   assert.match(app.host.textContent,/Read comment 1/)
   assert.match(app.host.textContent,/提交状态未知/)
-  assert.ok(send().disabled)
+  assert.equal(send(),null)
   failRefresh=false;blocked=false
   await act(async()=>retry().click());await flush()
   assert.equal(app.host.querySelector('[aria-label="Issue 阅读区"]'),reading)

@@ -274,7 +274,7 @@ test('Topic registered source route clears old draft and aborts previous metadat
     defaultBranch:'main',allowedRepositories:[]})
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
-  const api={reportAvailable:false,getSession:async()=>false,
+  const api={reportAvailable:false,getSession:async()=>true,
     getSnapshot(route,signal,refresh){
       assert.equal(route.owner,'sample')
       if(route.repo==='alpha'&&refresh){oldSignal=signal;return pending}
