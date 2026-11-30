@@ -33,13 +33,13 @@ export function createRepoConfigFixtureService(query: URLSearchParams): RepoConf
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
       const denied = mode === 'denied'||mode==='unconfirmed'
       if (mode === 'missing' && content === null) return {
-        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state: 'config_missing', branch: 'main', headSha: 'a'.repeat(40),
+        repositoryAccess: 'installed', state: 'config_missing', branch: 'main', headSha: 'a'.repeat(40),
         fileSha: null, configText: null,
         config: { state: 'config_missing', defaultPreview: DEFAULT },
         capability: capability(denied),
       }
       if (mode === 'invalid') return {
-        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state: 'invalid_config', branch: 'main', headSha: 'a'.repeat(40),
+        repositoryAccess: 'installed', state: 'invalid_config', branch: 'main', headSha: 'a'.repeat(40),
         fileSha: 'b'.repeat(40), configText: content,
         config: { state: 'invalid_config', error: '受控无效 YAML' },
         capability: capability(denied),
