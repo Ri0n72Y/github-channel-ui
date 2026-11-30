@@ -54,6 +54,17 @@ export async function isGitHubRateLimited(response) {
   }
 }
 
+/** Only numeric, bounded upstream throttling hints cross the application boundary. */
+export function rateLimitHeaders(response) {
+  const headers = {}
+  for (const name of ['Retry-After', 'X-RateLimit-Reset']) {
+    const value = response.headers.get(name)
+    if (typeof value === 'string' && /^\d{1,12}$/.test(value) &&
+        Number.isSafeInteger(Number(value))) headers[name] = value
+  }
+  return headers
+}
+
 async function query(path, { token, fetcher }) {
   let response
   try {
@@ -74,7 +85,7 @@ async function query(path, { token, fetcher }) {
     throw new ProbeError('Repository path has changed; use its current GitHub URL', 409)
   }
   if (await isGitHubRateLimited(response)) {
-    throw new ProbeError('GitHub API rate limit reached', 429)
+    throw Object.assign(new ProbeError('GitHub API rate limit reached', 429), { rateLimitHeaders: rateLimitHeaders(response) })
   }
   if (response.status === 403) throw new ProbeError('GitHub verification denied', 403)
   if (response.status >= 500) {

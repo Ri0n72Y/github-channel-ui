@@ -1,4 +1,4 @@
-import { ProbeError, resolveInstalledRepository, resolvePublicReadRepository, validRepository, isGitHubRateLimited } from './_installation-probe.mjs'
+import { ProbeError, resolveInstalledRepository, resolvePublicReadRepository, validRepository, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 
 const GH = 'https://api.github.com'
 const HEADERS = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
@@ -33,7 +33,7 @@ export function issueError(error) {
   return Response.json({ error: error instanceof ProbeError || error instanceof IssueAccessError
     ? error.message : 'Issue service temporarily unavailable',
     ...((error instanceof ProbeError || error instanceof IssueAccessError) && error.state ? { state: error.state } : {}) },
-    { status, headers: { 'Cache-Control': 'no-store' } })
+    { status, headers: { 'Cache-Control': 'no-store', ...(status === 429 ? error.rateLimitHeaders : {}) } })
 }
 
 async function makeRequest(fetcher, url, init) {
@@ -53,9 +53,10 @@ async function inspectInstallationReadGrants(fetcher, resolved, owner) {
     })
   if (response.status !== 200) {
     const status = await upstreamStatus(response)
-    throw new IssueAccessError(status === 404 ?
+    throw Object.assign(new IssueAccessError(status === 404 ?
       'Repository App installation is no longer available' : upstreamMessage(status),
-      status === 404 ? 403 : status, status===404?'repo_access_required':undefined)
+      status === 404 ? 403 : status, status===404?'repo_access_required':undefined),
+      { rateLimitHeaders: status === 429 ? rateLimitHeaders(response) : {} })
   }
   let installation
   try { installation = await response.json() }
@@ -173,8 +174,9 @@ async function readAccess({
     })
   if (response.status !== 201) {
     const status = await upstreamStatus(response)
-    throw new IssueAccessError(status === 422 ?
-      await token422Reason(response) : upstreamMessage(status), status)
+    throw Object.assign(new IssueAccessError(status === 422 ?
+      await token422Reason(response) : upstreamMessage(status), status),
+      { rateLimitHeaders: status === 429 ? rateLimitHeaders(response) : {} })
   }
   let result
   try { result = await response.json() }
@@ -207,7 +209,8 @@ export async function issueGitHubGet(access, path) {
   })
   if (!response.ok) {
     const status = await upstreamStatus(response)
-    throw new IssueAccessError(upstreamMessage(status), status)
+    throw Object.assign(new IssueAccessError(upstreamMessage(status), status),
+      { rateLimitHeaders: status === 429 ? rateLimitHeaders(response) : {} })
   }
   let data
   try { data = await response.json() }

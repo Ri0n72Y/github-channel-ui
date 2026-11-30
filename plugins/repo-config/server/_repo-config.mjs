@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readSession } from '../../github-access/server/_oauth.mjs'
-import { resolveInstalledRepository, isGitHubRateLimited, ProbeError } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError } from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
 import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
 import { paramsFor, pathFor, reply } from '../../github-access/server/_repository-access.mjs'
@@ -65,8 +65,9 @@ async function githubRequest(fetcher, token, path, init = {}, missing = false) {
               status === 429 ? 'GitHub API 已限流，请稍后重新读取' :
                 'GitHub 请求失败（HTTP ' + status + ')'
     const error = new IssueAccessError(message + (detail ? '：' + detail : ''), status)
-    error.retryAfter = response.headers.get('retry-after') ||
-      (limited ? response.headers.get('x-ratelimit-reset') : null)
+    error.rateLimitHeaders = limited ? rateLimitHeaders(response) : {}
+    error.retryAfter = error.rateLimitHeaders['Retry-After'] ||
+      error.rateLimitHeaders['X-RateLimit-Reset'] || null
     error.unknownResult = method !== 'GET' && (status === 502 || status === 503)
     throw error
   }
@@ -707,9 +708,10 @@ function errorResponse(error) {
   const state = error.state || (status === 401 ? 'unauthenticated' :
     status === 403 ? 'permission_denied' :
       status === 409 ? 'stale_preview' : 'error')
-  return reply({ state, error: error instanceof IssueAccessError || error instanceof ProbeError ?
+  return Response.json({ state, error: error instanceof IssueAccessError || error instanceof ProbeError ?
     error.message : 'Config 服务暂时不可用',
-    retryAfter: error.retryAfter || null }, status)
+    retryAfter: error.retryAfter || error.rateLimitHeaders?.['Retry-After'] || error.rateLimitHeaders?.['X-RateLimit-Reset'] || null },
+    {status,headers:{'Cache-Control':'no-store',...(status===429?error.rateLimitHeaders:{})}})
 }
 
 function mainTarget(request) {

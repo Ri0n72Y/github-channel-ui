@@ -1,5 +1,5 @@
 import { issueReadAccess, publicIssueReadAccess, repositoryAccessHeaders, IssueAccessError, issueError, readAuthorizationHeaders } from './_issue-access.mjs'
-import { validRepository, isGitHubRateLimited } from './_installation-probe.mjs'
+import { validRepository, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 export { issueError }
 export const pathFor = (owner, repo) => '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
 export function paramsFor(request, pagination = false) {
@@ -42,8 +42,9 @@ export async function repoFetch(fetcher, token, path, init = {}, missing = false
       status === 409 ? 'GitHub 写入冲突（409）' :
       status === 403 ? 'GitHub 权限或分支规则拒绝请求（403）' :
       'GitHub 仓库 API 拒绝请求（' + status + '）'
-    throw new IssueAccessError(limited ? 'GitHub API 已限流' :
-      title + (explanation ? '：' + explanation : ''), status)
+    throw Object.assign(new IssueAccessError(limited ? 'GitHub API 已限流' :
+      title + (explanation ? '：' + explanation : ''), status),
+      { rateLimitHeaders: limited ? rateLimitHeaders(response) : {} })
   }
   try { return { data: await response.json(), link: response.headers.get('link') || '' } }
   catch { throw new IssueAccessError('GitHub 返回了无效 JSON', 502) }

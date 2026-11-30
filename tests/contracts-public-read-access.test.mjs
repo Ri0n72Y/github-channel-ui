@@ -67,12 +67,13 @@ function fakeGitHub(options = {}) {
     if (path === '/repos/collective/ledger/contents/team-member.json' && method === 'GET')
       return reply(404)
     if (path === '/repos/collective/ledger/contents/labourchain.config.yaml' && method === 'GET')
-      return reply(404)
+      return options.configResponse?.clone() || reply(404)
     if (path === '/repos/collective/ledger/issues/2' && method === 'GET')
       return options.issueResponse || reply(200, { id: 2, number: 2, title: 'A normal Issue', body: '',
         state: 'open', html_url: 'https://github.com/collective/ledger/issues/2' })
     if (path === '/repos/collective/ledger/issues/2/comments' && method === 'GET')
       return options.commentsResponse || reply(200, [])
+    if (path === '/repos/collective/ledger/labels' && method === 'GET') return reply(200, [])
     if (path === '/repos/collective/ledger/issues' && method === 'GET')
       return reply(200, [{ id: 2, number: 2, title: 'A normal Issue', state: 'open', comments: 0, html_url: 'https://github.com/collective/ledger/issues/2' }])
     throw Error('Unexpected mocked GitHub call ' + method + ' ' + path)
@@ -269,3 +270,47 @@ test('#72 verified public anonymous read never substitutes for OAuth on write ro
     assert.deepEqual(mock.calls.map(c=>c.path),[prefix,prefix+'/installation'])
   }
  })
+
+test('configured unconfirmed repositories preserve raw Config and comment pages, channel data and readonly preview for signed-in users',async()=>{
+ const yaml='namespaces:\\n  channel: [review]\\n'.replaceAll('\\n','\n')
+ const file={type:'file',encoding:'base64',content:Buffer.from(yaml).toString('base64'),size:Buffer.byteLength(yaml),sha:'b'.repeat(40)}
+ const next='<https://api.github.com/repos/collective/ledger/issues/2/comments?page=2>; rel="next"'
+ const mock=fakeGitHub({missingInstallation:true,configResponse:reply(200,file),commentsResponse:reply(200,[],{Link:next})})
+ await visitor(mock,async()=>{
+  const config=await get(issueConfig,'/api/issue-config'+target)
+  assert.equal(config.status,200)
+  assert.equal(config.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
+  assert.deepEqual(await config.json(),file)
+  const comments=await get(issueComments,'/api/issue-comments'+target+'&number=2')
+  assert.equal(comments.headers.get('link'),next)
+  assert.deepEqual(await comments.json(),[])
+  const channels=await get(repoChannels,'/api/repo-channels'+target)
+  assert.equal(channels.status,200)
+  assert.equal((await channels.json()).state,'ready')
+  let capabilityCalls=0
+  const preview=createRepoConfigHandler({fetcher:mock.fetcher,readSession:()=>({token:'fixture-oauth'}),
+    resolveInstalledRepository:()=>{capabilityCalls++;throw Error('must not probe write capability')}})
+  const response=await get(preview,'/api/repo-config'+target)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
+  const snapshot=await response.json()
+  assert.equal(snapshot.state,'sync_pending')
+  assert.equal(snapshot.capability.canSaveConfig,false)
+  assert.equal(snapshot.capability.canCreateLabels,false)
+  assert.equal(snapshot.capability.canRemoveLabels,false)
+  assert.equal(capabilityCalls,0)
+  assert.ok(mock.calls.every(c=>c.method==='GET'))
+  assert.ok(mock.calls.filter(c=>!c.path.endsWith('/installation')).every(c=>!c.auth))
+ })
+})
+test('public anonymous resource throttling preserves error status and numeric retry hints',async()=>{
+ const mock=fakeGitHub({missingInstallation:true,commentsResponse:reply(403,{message:'rate limit exceeded'},{'Retry-After':'60','X-RateLimit-Reset':'1796000000'})})
+ await visitor(mock,async()=>{
+  const response=await get(issueComments,'/api/issue-comments'+target+'&number=2')
+  assert.equal(response.status,429)
+  assert.equal(response.headers.get('retry-after'),'60')
+  assert.equal(response.headers.get('x-ratelimit-reset'),'1796000000')
+  assert.equal(response.headers.get('X-LabourChain-Repository-Access'),null)
+  assert.match((await response.json()).error,/rate limit/)
+ })
+})
