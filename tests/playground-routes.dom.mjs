@@ -407,8 +407,9 @@ test('generic UI owns no Header; host may explicitly place theme and session con
  }finally{await runtime.dispose()}
 }))
 
-test('real Public runtime deep link NotFound -> root -> resource -> back, same mounted host',async()=>{
+test('real Public runtime deep link and back navigation survive repeated cached pagehide events',async()=>{
  const {startRuntime}=await vite.ssrLoadModule('/apps/playground/src/runtime.tsx')
+ const {disposeOnPageExit}=await vite.ssrLoadModule('/apps/playground/src/runtime-lifecycle.ts')
  const original=globalThis.fetch
  const requests=[]
  globalThis.fetch=async(url,init)=>{
@@ -420,9 +421,10 @@ test('real Public runtime deep link NotFound -> root -> resource -> back, same m
     {number:1,title:'Real runtime controlled read',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   throw Error('Unexpected request '+path)
  }
- let runtime,view
+ let runtime,view,unbind,disposal,disposeCalls=0
  try{
   runtime=await startRuntime()
+  unbind=disposeOnPageExit(()=>{disposeCalls++;return (disposal=runtime.dispose())})
   function Back(){const nav=useNavigate();return h('button',{id:'history-back',onClick:()=>nav(-1)},'测试返回')}
   view=await mounted(h(MemoryRouter,{initialEntries:['/unknown/path/missing/extra']},h(Back),h(App,{ui:runtime.ui})))
   assert.match(view.host.textContent,/页面不存在或暂未提供/)
@@ -437,9 +439,25 @@ test('real Public runtime deep link NotFound -> root -> resource -> back, same m
   await expectLoaded(view.host,/Real runtime controlled read/,'resource from real root')
   assert.ok(requests.includes('/api/issues?owner=sample&repo=repo'))
   assert.ok(!requests.some(url=>url.includes('installation-probe')))
+  for(let i=0;i<2;i++){
+   await act(async()=>{
+    window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:true}))
+    window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true}))
+   })
+   assert.equal(disposeCalls,0)
+   assert.match(view.host.textContent,/Real runtime controlled read/)
+   assert.doesNotMatch(view.host.textContent,/页面不存在或暂未提供/)
+  }
   await act(async()=>view.host.querySelector('#history-back').click())
   await expectLoaded(view.host,/公开插件 Playground/,'back to real root')
- }finally{await view?.close();await runtime?.dispose();globalThis.fetch=original}
+  await act(async()=>{
+   window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:false}))
+   await disposal
+  })
+  assert.equal(disposeCalls,1)
+  await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:false})))
+  assert.equal(disposeCalls,1)
+ }finally{unbind?.();await view?.close();if(runtime)await (disposal??runtime.dispose());globalThis.fetch=original}
 })
 test('ordinary links never reinterpret a Topic namespace collision',async()=>{
  const {RepositoryLink}=await vite.ssrLoadModule('/plugins/repo-issues/src/RepositoryLink.tsx')
