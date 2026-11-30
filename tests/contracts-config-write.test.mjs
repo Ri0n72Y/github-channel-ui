@@ -474,7 +474,7 @@ test('Venture forbids legacy status writes and arbitrary sync branches at the re
 
 const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
 async function importPreview(mock){
- const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(http.get('/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import'))
+ const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,'config_missing');assert.ok(value.importPreview)
  return value.importPreview
 }
