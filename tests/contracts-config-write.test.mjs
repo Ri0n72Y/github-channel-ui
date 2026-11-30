@@ -516,3 +516,14 @@ test('Venture publication uses only the locked configured Issue and preserves un
   else{assert.equal(res.status,200,JSON.stringify(data));assert.equal(data.state,options.publishUnknown?'partial_failure':'published');checkWrites(mock,[['POST',BASE+'/issues/12/comments']]);if(options.publishUnknown)assert.equal(data.outcomeUnknown,true);else assert.equal(data.comment.url,'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91')}
  }
 })
+
+test('initialization read-only original-operation check returns no match or original Issue without mutations',async()=>{
+ const mock=mockFetcher({content:null,protected:false,createUnknown:true})
+ const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ const check=()=>submit(mock,{...payload,action:'check_initialize'})
+ const missing=await check();assert.equal(missing.status,200);assert.deepEqual(await missing.json(),{state:'operation_not_found',operation,outcomeUnknown:true});assert.deepEqual(writes(mock.calls),[])
+ const initial=await submit(mock,payload);assert.equal((await initial.json()).state,'partial_failure')
+ const before=writes(mock.calls).length
+ const found=await check();assert.equal(found.status,200);assert.deepEqual(await found.json(),{state:'operation_found',operation,issueNumber:22,issueUrl:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',outcomeUnknown:true})
+ assert.equal(writes(mock.calls).length,before);assert.equal(mock.getCreatedOps(),1)
+})

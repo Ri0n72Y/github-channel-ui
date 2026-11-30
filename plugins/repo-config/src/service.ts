@@ -81,6 +81,7 @@ export interface RepoConfigApi {
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
 }
 export async function readVentureActor(signal:AbortSignal,request:RequestFn=browserRequest):Promise<number|null>{
@@ -327,6 +328,265 @@ export function definitiveVentureRejection(error:unknown){return error instanceo
 function parseResult(value:unknown,action:string,owner:string,repo:string,operation?:string,issueNumber?:number):ConfigActionResult{
   const data=responseObject(value)
   let result:ConfigActionResult
+  if(action==='check_initialize'){
+    if(data.operation!==operation||data.outcomeUnknown!==true||!['operation_found','operation_not_found'].includes(String(data.state)))throw Error('初始化核查结果无效')
+    if(data.state==='operation_not_found'){
+      if(Object.keys(data).some(k=>!['state','operation','outcomeUnknown'].includes(k)))throw Error('初始化核查结果矛盾')
+      return {state:'operation_not_found',operation,outcomeUnknown:true}
+    }
+    if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'
+    if(data.state==='partial_failure'){
+      if(typeof data.error!=='string'||data.outcomeUnknown!==true)throw Error('运营发布响应不完整')
+      if(data.issueUrl!==undefined&&!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+issueNumber+'
+    }else{
+      const c=responseObject(data.comment)
+      if(data.state!=='published'||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
+        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||(c.author!==null&&typeof c.author!=='string')||
+        !sameRepo(c.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+c.id+'$')))throw Error('运营评论来源无效')
+      result={state:'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,url:c.url}}
+    }
+  }else result=parseAction(data,action==='sync_labels'?'sync_labels':'save_config')
+  if(data.outcomeUnknown!==undefined){
+    if(typeof data.outcomeUnknown!=='boolean'||data.outcomeUnknown===true&&result.state!=='partial_failure')throw Error('Venture 写入状态矛盾')
+    result.outcomeUnknown=data.outcomeUnknown
+  }
+  if(result.prUrl!==undefined&&!sameRepo(result.prUrl,owner,repo,/^\/pull\/[1-9]\d*$/))throw Error('维护 PR 来源无效')
+  if(result.branchUrl!==undefined&&(!sameRepo(result.branchUrl,owner,repo,/^\/tree\/[a-z\d._/-]+$/i)||result.branchUrl.split('/').some(x=>x==='..'||x==='.')))throw Error('维护分支来源无效')
+  if(result.commitSha!==undefined&&!SHA.test(result.commitSha))throw Error('提交 SHA 无效')
+  if(result.fileSha!==undefined&&!SHA.test(result.fileSha))throw Error('文件 SHA 无效')
+  if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some((l:string)=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
+  if(operation!==undefined){
+    if(data.operation!==operation)throw Error('初始化操作标识不匹配')
+    result.operation=operation
+    if(data.issueNumber!==undefined){
+      if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||
+        issueNumber!==undefined&&data.issueNumber!==issueNumber)throw Error('初始化 Issue 来源无效')
+      result.issueNumber=data.issueNumber;result.issueUrl=data.issueUrl
+    }else if(result.state!=='partial_failure')throw Error('初始化结果缺少运营 Issue')
+  }
+  return result
+}
+function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
+export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
+  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture'){
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view}),signal)
+    return withRepositoryAccess(parseSnapshot(body),repositoryAccess(response))
+  }
+  async function getSummary(owner:string,repo:string,signal:AbortSignal):Promise<ModuleSummary>{
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view:'summary'}),signal)
+    const data=responseObject(body),modules=responseObject(data.modules)
+    if(data.state!=='ready'||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
+    const parsed={} as ModuleSummary['modules']
+    for(const name of ['venture','labourchain','topic'] as const){
+      const item=responseObject(modules[name])
+      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error'].includes(String(item.state)))throw Error('模块配置状态响应无效')
+      parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...(typeof item.error==='string'?{error:item.error}:{})}
+    }
+    return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
+  }
+  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|undefined,fields:Record<string,unknown>,signal:AbortSignal){
+    if(!context||!stableActor(context.actorId)||!SHA.test(context.expectedHeadSha)||typeof context.branch!=='string')
+      throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
+    let response:Response,data:Record<string,unknown>|null
+    try{
+      response=await request(action==='publish_update'?'/api/repo-feed':'/api/repo-config',{
+        method:'POST',signal,credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
+        body:JSON.stringify({action,owner,repo,...context,confirmed:true,...fields})})
+      data=record(await response.json())
+    }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
+    if(!response.ok){
+      const rejection:Record<string,readonly number[]>={rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],unauthenticated:[401],permission_denied:[403],user_permission_missing:[403],repo_access_required:[403],actor_changed:[403],invalid_target:[400,409],stale_preview:[409],source_invalid:[409],snapshot_incomplete:[409],permission_check_failed:[409,502],protection_unknown:[409,502],invalid_import:[422],invalid_config:[422],confirmation_required:[400]}
+      if(data?.outcomeUnknown===false&&typeof data.state==='string'&&Object.hasOwn(rejection,data.state)&&rejection[data.state].includes(response.status)&&typeof data.error==='string'&&data.error.trim()&&
+        Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
+        throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
+      throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
+    }
+    try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined)}
+    catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
+  }
+  return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
+    save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
+      mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
+    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>
+      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed},signal),
+    initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
+    checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,'check_initialize',context,{operation,importId},signal),
+    publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
+  })
+}
+export const repoConfigApi=createRepoConfigApi()
+))||Object.keys(data).some(k=>!['state','operation','outcomeUnknown','issueNumber','issueUrl'].includes(k)))throw Error('原运营 Issue 来源无效')
+    return {state:'operation_found',operation,issueNumber:data.issueNumber,issueUrl:data.issueUrl,outcomeUnknown:true}
+  }
+  if(action==='publish_update'){
+    if(data.state==='partial_failure'){
+      if(typeof data.error!=='string'||data.outcomeUnknown!==true)throw Error('运营发布响应不完整')
+      result={state:'partial_failure',error:data.error,outcomeUnknown:true}
+    }else{
+      const c=responseObject(data.comment)
+      if(data.state!=='published'||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
+        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||(c.author!==null&&typeof c.author!=='string')||
+        !sameRepo(c.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+c.id+'$')))throw Error('运营评论来源无效')
+      result={state:'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,url:c.url}}
+    }
+  }else result=parseAction(data,action==='sync_labels'?'sync_labels':'save_config')
+  if(data.outcomeUnknown!==undefined){
+    if(typeof data.outcomeUnknown!=='boolean'||data.outcomeUnknown===true&&result.state!=='partial_failure')throw Error('Venture 写入状态矛盾')
+    result.outcomeUnknown=data.outcomeUnknown
+  }
+  if(result.prUrl!==undefined&&!sameRepo(result.prUrl,owner,repo,/^\/pull\/[1-9]\d*$/))throw Error('维护 PR 来源无效')
+  if(result.branchUrl!==undefined&&(!sameRepo(result.branchUrl,owner,repo,/^\/tree\/[a-z\d._/-]+$/i)||result.branchUrl.split('/').some(x=>x==='..'||x==='.')))throw Error('维护分支来源无效')
+  if(result.commitSha!==undefined&&!SHA.test(result.commitSha))throw Error('提交 SHA 无效')
+  if(result.fileSha!==undefined&&!SHA.test(result.fileSha))throw Error('文件 SHA 无效')
+  if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some((l:string)=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
+  if(operation!==undefined){
+    if(data.operation!==operation)throw Error('初始化操作标识不匹配')
+    result.operation=operation
+    if(data.issueNumber!==undefined){
+      if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||
+        issueNumber!==undefined&&data.issueNumber!==issueNumber)throw Error('初始化 Issue 来源无效')
+      result.issueNumber=data.issueNumber;result.issueUrl=data.issueUrl
+    }else if(result.state!=='partial_failure')throw Error('初始化结果缺少运营 Issue')
+  }
+  return result
+}
+function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
+export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
+  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture'){
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view}),signal)
+    return withRepositoryAccess(parseSnapshot(body),repositoryAccess(response))
+  }
+  async function getSummary(owner:string,repo:string,signal:AbortSignal):Promise<ModuleSummary>{
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view:'summary'}),signal)
+    const data=responseObject(body),modules=responseObject(data.modules)
+    if(data.state!=='ready'||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
+    const parsed={} as ModuleSummary['modules']
+    for(const name of ['venture','labourchain','topic'] as const){
+      const item=responseObject(modules[name])
+      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error'].includes(String(item.state)))throw Error('模块配置状态响应无效')
+      parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...(typeof item.error==='string'?{error:item.error}:{})}
+    }
+    return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
+  }
+  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|undefined,fields:Record<string,unknown>,signal:AbortSignal){
+    if(!context||!stableActor(context.actorId)||!SHA.test(context.expectedHeadSha)||typeof context.branch!=='string')
+      throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
+    let response:Response,data:Record<string,unknown>|null
+    try{
+      response=await request(action==='publish_update'?'/api/repo-feed':'/api/repo-config',{
+        method:'POST',signal,credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
+        body:JSON.stringify({action,owner,repo,...context,confirmed:true,...fields})})
+      data=record(await response.json())
+    }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
+    if(!response.ok){
+      if(data?.outcomeUnknown===false&&[400,401,403,404,405,409,410,413,415,422,429,502,503].includes(response.status)&&typeof data.state==='string'&&typeof data.error==='string'&&data.error.trim()&&
+        Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
+        throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
+      throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
+    }
+    try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined)}
+    catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
+  }
+  return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
+    save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
+      mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
+    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>
+      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed},signal),
+    initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
+    publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
+  })
+}
+export const repoConfigApi=createRepoConfigApi()
+)))throw Error('运营核查来源无效')
+      result={state:'partial_failure',error:data.error,outcomeUnknown:true,...(typeof data.issueUrl==='string'?{issueUrl:data.issueUrl}:{})}
+    }else{
+      const c=responseObject(data.comment)
+      if(data.state!=='published'||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
+        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||(c.author!==null&&typeof c.author!=='string')||
+        !sameRepo(c.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+c.id+'$')))throw Error('运营评论来源无效')
+      result={state:'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,url:c.url}}
+    }
+  }else result=parseAction(data,action==='sync_labels'?'sync_labels':'save_config')
+  if(data.outcomeUnknown!==undefined){
+    if(typeof data.outcomeUnknown!=='boolean'||data.outcomeUnknown===true&&result.state!=='partial_failure')throw Error('Venture 写入状态矛盾')
+    result.outcomeUnknown=data.outcomeUnknown
+  }
+  if(result.prUrl!==undefined&&!sameRepo(result.prUrl,owner,repo,/^\/pull\/[1-9]\d*$/))throw Error('维护 PR 来源无效')
+  if(result.branchUrl!==undefined&&(!sameRepo(result.branchUrl,owner,repo,/^\/tree\/[a-z\d._/-]+$/i)||result.branchUrl.split('/').some(x=>x==='..'||x==='.')))throw Error('维护分支来源无效')
+  if(result.commitSha!==undefined&&!SHA.test(result.commitSha))throw Error('提交 SHA 无效')
+  if(result.fileSha!==undefined&&!SHA.test(result.fileSha))throw Error('文件 SHA 无效')
+  if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some((l:string)=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
+  if(operation!==undefined){
+    if(data.operation!==operation)throw Error('初始化操作标识不匹配')
+    result.operation=operation
+    if(data.issueNumber!==undefined){
+      if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||
+        issueNumber!==undefined&&data.issueNumber!==issueNumber)throw Error('初始化 Issue 来源无效')
+      result.issueNumber=data.issueNumber;result.issueUrl=data.issueUrl
+    }else if(result.state!=='partial_failure')throw Error('初始化结果缺少运营 Issue')
+  }
+  return result
+}
+function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
+export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
+  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture'){
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view}),signal)
+    return withRepositoryAccess(parseSnapshot(body),repositoryAccess(response))
+  }
+  async function getSummary(owner:string,repo:string,signal:AbortSignal):Promise<ModuleSummary>{
+    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view:'summary'}),signal)
+    const data=responseObject(body),modules=responseObject(data.modules)
+    if(data.state!=='ready'||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
+    const parsed={} as ModuleSummary['modules']
+    for(const name of ['venture','labourchain','topic'] as const){
+      const item=responseObject(modules[name])
+      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error'].includes(String(item.state)))throw Error('模块配置状态响应无效')
+      parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...(typeof item.error==='string'?{error:item.error}:{})}
+    }
+    return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
+  }
+  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|undefined,fields:Record<string,unknown>,signal:AbortSignal){
+    if(!context||!stableActor(context.actorId)||!SHA.test(context.expectedHeadSha)||typeof context.branch!=='string')
+      throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
+    let response:Response,data:Record<string,unknown>|null
+    try{
+      response=await request(action==='publish_update'?'/api/repo-feed':'/api/repo-config',{
+        method:'POST',signal,credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
+        body:JSON.stringify({action,owner,repo,...context,confirmed:true,...fields})})
+      data=record(await response.json())
+    }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
+    if(!response.ok){
+      if(data?.outcomeUnknown===false&&[400,401,403,404,405,409,410,413,415,422,429,502,503].includes(response.status)&&typeof data.state==='string'&&typeof data.error==='string'&&data.error.trim()&&
+        Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
+        throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
+      throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
+    }
+    try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined)}
+    catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
+  }
+  return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
+    save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
+      mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
+    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>
+      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed},signal),
+    initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
+    publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
+  })
+}
+export const repoConfigApi=createRepoConfigApi()
+))||Object.keys(data).some(k=>!['state','operation','outcomeUnknown','issueNumber','issueUrl'].includes(k)))throw Error('原运营 Issue 来源无效')
+    return {state:'operation_found',operation,issueNumber:data.issueNumber,issueUrl:data.issueUrl,outcomeUnknown:true}
+  }
   if(action==='publish_update'){
     if(data.state==='partial_failure'){
       if(typeof data.error!=='string'||data.outcomeUnknown!==true)throw Error('运营发布响应不完整')

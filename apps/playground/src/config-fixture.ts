@@ -32,6 +32,9 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
     if(mode==='partial')return {state:'partial_failure',createdLabels:['channel:wishlist'],removedAssociations:[],outcomeUnknown:true,error:'受控限流'}
     synced=true;return {state:'ready',createdLabels:['channel:wishlist'],removedAssociations:[{number:12,label:'channel:obsolete'}]}
   },
+  async checkInitialization(owner,repo,operation,_importId,signal){
+    write(signal);return query.get('initCase')==='not-found'?{state:'operation_not_found',operation,outcomeUnknown:true}:{state:'operation_found',operation,issueNumber,issueUrl:'https://github.com/'+owner+'/'+repo+'/issues/'+issueNumber,outcomeUnknown:true}
+  },
   async initialize(owner,repo,operation,_importId,number,signal){
     write(signal);issueNumber=number??12
     const common={operation,issueNumber,issueUrl:'https://github.com/'+owner+'/'+repo+'/issues/'+issueNumber}
