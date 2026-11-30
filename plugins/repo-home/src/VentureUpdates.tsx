@@ -49,22 +49,20 @@ export default function VentureUpdates({owner,repo,api,fixture,feed,accessBlocke
    finally{writes.finish(job)}
  }
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
-  <h2 id="feed-heading">项目运营动态</h2>
+  <div className={styles.sectionHead}><h2 id="feed-heading">运营动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="运营 Issue 原文（GitHub）" title="查看 GitHub 原记录">↗</a>}<button className={styles.iconAction} type="button" disabled={loading||writes.pending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态">↻</button></div></div>
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<p role="alert">动态读取失败：{error}</p>}
   {feed&&states[feed.state]&&<p role="status">{states[feed.state]}</p>}
-  {feed?.url&&<a href={feed.url} target="_blank" rel="noopener noreferrer">运营 Issue 原文（GitHub）</a>}
   {feed&&['config_missing','invalid_config','source_invalid','source_unlocked'].includes(feed.state)&&<p><Link to={'/'+owner+'/'+repo+'/config/venture'}>查看 Venture 配置</Link></p>}
-  <button type="button" disabled={loading||writes.pending} onClick={onReload}>重新读取动态</button>
   {ready&&writes.actor===null&&!writes.checking&&<p><a href={loginHref('/'+owner+'/'+repo)}>登录 GitHub 核验运营发布权限</a></p>}
   {problem&&<p role="alert">{problem}</p>}{writes.error&&<p role="alert">{writes.error}</p>}{notice&&<p role="status">{notice}</p>}
   {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次发布来源</a></p>}
   {locked&&<div role="alert"><p>上次发布结果未知，请核查原 Issue，禁止重复提交。</p><button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查，确认允许手动再次提交？')&&writes.clear('venture-update'))writes.refresh()}}>已核查，解除锁定</button></div>}
-  {allowed&&!locked&&<form onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">运营动态（Markdown）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={writes.pending} onChange={e=>setDraft(e.target.value)}/><p>锁定遵循 GitHub 原生权限；其他经 GitHub 许可的评论也会成为动态。离开或重新登录前请复制草稿。</p><button type="submit" disabled={writes.pending||!draft.trim()}>发布运营动态</button></form>}
+  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">发布动态（支持文字格式）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={writes.pending} onChange={e=>setDraft(e.target.value)}/><small>离开或重新登录前请复制草稿。</small><details className={styles.secondaryDetails}><summary>谁可以发布动态？</summary><p>锁定遵循 GitHub 原生权限；其他经 GitHub 许可的评论也会成为动态。团队展示不决定权限。</p></details><button type="submit" disabled={writes.pending||!draft.trim()}>发布运营动态</button></form>}
   {!allowed&&draft&&<section aria-label="保留的运营草稿"><p>权限未确认，草稿已保留。</p><pre>{draft}</pre></section>}
-  <div className={styles.feed}>{feed?.items.map(item=><article className={styles.card} key={item.id}>
-    <div className={styles.cardMeta}><span>{item.author||'未知作者'}</span><span>发布于 <LocalTime value={item.createdAt}/></span>{item.createdAt!==item.updatedAt&&<span>编辑于 <LocalTime value={item.updatedAt}/></span>}</div>
-    <SafeMarkdown body={item.body} article/><a href={item.url} target="_blank" rel="noopener noreferrer">GitHub 评论原文</a>
+  <div className={styles.feed}>{feed?.items.map(item=><article className={[styles.card,styles.ventureEvent].join(' ')} key={item.id}><span className={styles.timelineAvatar} aria-hidden="true">{item.author?.charAt(0).toUpperCase()||'?'}</span><div className={styles.timelineBody}>
+    <div className={styles.cardMeta}><strong>{item.author||'未知作者'}</strong><span>发布于 <LocalTime value={item.createdAt}/></span>{item.createdAt!==item.updatedAt&&<span>编辑于 <LocalTime value={item.updatedAt}/></span>}</div>
+    <SafeMarkdown body={item.body} article/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">GitHub 评论原文 ↗</a></div>
   </article>)}</div>
   {feed&&['ready','closed'].includes(feed.state)&&!feed.items.length&&!loading&&<p>暂无项目运营动态。</p>}
  </section>

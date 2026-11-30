@@ -103,7 +103,7 @@ const expected = {
 const visible = {
   'repo-panel': /LabourChain/,
   'repo-home': /sample\/repo|仓库主页|项目主页/i,
-  'repo-config': /项目配置|Venture 配置/,
+  'repo-config': /项目设置|项目运营设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
   'topic-page': /Topic 样例活动/,

@@ -539,3 +539,14 @@
   .registerPage .registerGroup + .registerGroup {padding-top:0;border-top:0}
   .registerPage .memberForm > :not(.registerGroup) {grid-column:1/-1}
 }
+
+.homePage .timelineActions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.homePage .timelineActions .iconAction{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none}
+.homePage .ventureComposer{display:grid;gap:8px;padding:14px;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);background:var(--lc-surface);min-width:0}
+.homePage .ventureComposer textarea{box-sizing:border-box;width:100%;min-height:100px;max-width:100%;padding:10px;resize:vertical;border:1px solid var(--lc-stroke-strong);border-radius:8px;background:var(--lc-surface-input);color:var(--lc-text);font:inherit;overflow-wrap:anywhere}
+.homePage .ventureComposer button{justify-self:end;min-height:44px;background:var(--lc-primary);color:var(--lc-on-primary)}
+.homePage .ventureEvent{display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;align-items:start;min-width:0}
+.homePage .timelineAvatar{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--lc-accent-soft);color:var(--lc-accent-ink);font-weight:700}
+.homePage .timelineBody{min-width:0;overflow-wrap:anywhere}
+.homePage .timelineBody pre{max-width:100%;overflow:auto}
+.homePage .timelineBody a{overflow-wrap:anywhere}

@@ -42,6 +42,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const blocked=loading||writes.pending||!writes.ready||!context||!cap
   const init=writes.records['venture-init']
   const anyLock=kinds.some(k=>locked(writes.records[k]))
+  const effective=parseVentureConfig(snapshot?.configText??null,owner,repo)
   const validation=parseVentureConfig(draft,owner,repo)
   const changed=draft!==(snapshot?.configText??'')
   const plan=snapshot?.plan
@@ -100,7 +101,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   }
   return <main className={styles.page}>
     <nav className={styles.breadcrumb}><Link to={base}>项目</Link><Link to={base+'/config'}>Config</Link><span>Venture</span></nav>
-    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>Venture 配置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
+    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目运营设置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel}><div className={styles.panelHead}><h2>配置状态</h2><button disabled={loading||writes.pending} onClick={()=>reload(true)}>重新读取</button></div>
     {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
@@ -110,22 +111,25 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'写入结果未知，等待核查':record.state==='pending_pr'?'等待 GitHub 审核与合并':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
     {record.operation&&<p>初始化操作标识：<code>{record.operation}</code>{record.issueNumber&&' · Issue #'+record.issueNumber}</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending'&&snapshot?.state==='config_missing')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
-    {result&&<p role="status">{result.state}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看 PR</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看运营 Issue</a>}</p>}
+    {result&&<p role="status">{result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?'设置尚未确认生效':result.state==='sync_pending'?'设置已提交，请核对频道同步':result.state}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看 PR</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看运营 Issue</a>}</p>}
     </section>
-    {snapshot?.state==='config_missing'&&<section className={styles.panel}><h2>初始化 Venture</h2><p>初始化将显式读取 main 的旧团队与 Channel 配置；不会迁移 status 或覆盖 LabourChain 配置。运营 Issue 必须锁定后才能提交配置。</p>
+    {effective.state==='ready'&&<section className={styles.panel}><h2>当前生效设置</h2><dl className={styles.metadata}><div><dt>项目简介</dt><dd>{effective.config.description||'未设置'}</dd></div><div><dt>封面</dt><dd>{effective.config.cover?'已设置安全封面':'未设置'}</dd></div><div><dt>团队成员</dt><dd>{effective.config.team.length} 人 · <Link to={base+'/members'}>查看团队</Link></dd></div><div><dt>讨论频道</dt><dd>{effective.namespaces.channel===undefined?'未管理':effective.namespaces.channel.length?effective.namespaces.channel.length+' 个 · '+effective.namespaces.channel.join('、'):'明确设为空（0 个）'}</dd></div></dl><details className={styles.secondaryDetails}><summary>查看技术详情</summary><p>venture.config.yaml · 默认分支 {snapshot?.branch} · 配置引用 Issue #{effective.config.updates}（锁定状态需另行核验）</p></details></section>}
+    {snapshot?.state==='config_missing'&&<section className={styles.panel}><h2>开通项目运营</h2>{init?.state==='pending'&&<p role="status">{init.issueNumber?'动态发布位置 #'+init.issueNumber+' 已创建，设置尚未生效；仍需核验锁定。':'创建结果尚未确认，请核查原操作，不要重复创建。'}</p>}<p>初始化将显式读取 main 的旧团队与 Channel 配置；不会迁移 status 或覆盖 LabourChain 配置。运营 Issue 必须锁定后才能提交配置。</p>
       <button disabled={blocked||importLoading||cap?.canInitialize!==true} onClick={()=>void previewImport()}>读取迁移预览</button>
-      {imported?.importPreview&&<><p>来源：{imported.importPreview.source}</p><pre>{JSON.stringify(imported.importPreview.data,null,2)}</pre>
+      {imported?.importPreview&&<><p>已读取迁移预览。来源：{imported.importPreview.source}；成员 {imported.importPreview.data.team.length} 人；频道 {imported.importPreview.data.namespaces?.channel?.join('、')||'无或未管理'}。</p><details className={styles.secondaryDetails}><summary>查看迁移详情</summary><pre className={styles.raw}>{JSON.stringify(imported.importPreview.data,null,2)}</pre></details>
       {init?.state==='pending'?<><label>已核查的运营 Issue 编号（必须填写；不会重新创建）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>setIssue(e.target.value)} placeholder={init.issueNumber?.toString()}/></label><button disabled={blocked} onClick={()=>void execute('venture-init',true)}>恢复原初始化</button></>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认初始化 Venture</button>}</>}
     </section>}
-    {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>venture.config.yaml</h2>
-      <label htmlFor="repo-config-source">YAML 配置</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
+    <div className={styles.configGrid}>
+    {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>编辑项目设置</h2>
+      <label className={styles.editorLabel} htmlFor="repo-config-source">设置文件（高级 YAML）</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
       {validation.state==='invalid_config'&&<p role="alert">{validation.error}</p>}
-      <button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>提交 Config 变更</button>
+      <p>离开或重新登录前，请复制尚未提交的草稿。</p><div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>提交 Config 变更</button></div>
     </section>}
-    {snapshot&&snapshot.state!=='config_missing'&&<section className={styles.panel}><h2>Channel Label 同步</h2>
-      {!plan?<p>没有可执行的 Channel 同步计划。</p>:<><p>创建 {plan.impact.definitions} 个标签；移除 {plan.impact.removals} 个 Issue 关联。保留标签定义及其他命名空间。</p><ul>{plan.createLabels.map(x=><li key={x.name}>创建 {x.name}</li>)}{plan.removeIssueLabels.map(x=><li key={x.number}>#{x.number}：移除 {x.labels.join('、')}</li>)}</ul>
+    {snapshot&&snapshot.state!=='config_missing'&&<section className={styles.panel}><h2>同步讨论频道</h2>
+      {!plan?<p>没有可执行的 Channel 同步计划。</p>:<><p>创建 {plan.impact.definitions} 个标签；移除 {plan.impact.removals} 个 Issue 关联。保留标签定义及其他命名空间。</p><details className={styles.secondaryDetails} open={plan.requiresConfirmation||undefined}><summary>查看影响范围</summary><ul>{plan.createLabels.map(x=><li key={x.name}>创建 {x.name}</li>)}{plan.removeIssueLabels.map(x=><li key={x.number}>#{x.number}：移除 {x.labels.join('、')}</li>)}</ul></details>
       {plan.requiresConfirmation&&<label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述关联</label>}
       <button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}>确认并执行 Label 同步</button></>}
     </section>}
+    </div>
   </main>
 }
