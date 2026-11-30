@@ -2425,3 +2425,40 @@ test('unconfirmed Config remains readable and cannot save or sync even with affi
   assert.deepEqual(j.posts(),[])
  }finally{await j.app.close()}
 })
+
+test('project home keeps public data while conflicting read evidence blocks interaction and member permission checks',async()=>{
+ const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ let state='unconfirmed'
+ const calls=[]
+ const api=createRepoHomeApi(async(address,init={})=>{
+  const url=new URL(address,'https://local.test')
+  calls.push(url.pathname)
+  if(url.pathname==='/api/repo-home')return Response.json({
+   repository:{full_name:'sample/repo',name:'repo',description:'Public introduction',html_url:'https://github.com/sample/repo',default_branch:'main'},
+   branch:'main',readme:{state:'missing'},team:{state:'ready',members:[{id:'1',name:'Public member'}]}
+  },{headers:{'X-LabourChain-Repository-Access':state}})
+  if(url.pathname==='/api/repo-feed')return Response.json({page:1,hasMore:false,items:[{
+   id:1,number:1,title:'Public discussion',body:'Public content',state:'open',html_url:'https://github.com/sample/repo/issues/1',updated_at:'2026-11-17T00:00:00Z'
+  }]},{headers:installedHeaders})
+  if(url.pathname==='/api/repo-member-permission')return Response.json({user:{id:1,login:'operator'},branch:'main',protected:false,mode:'commit'})
+  throw Error('Unexpected read '+address)
+ })
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api})
+ try{
+  assert.match(app.host.textContent,/Public introduction/)
+  assert.match(app.host.textContent,/Public member/)
+  assert.match(app.host.textContent,/Public discussion/)
+  assert.equal(app.host.querySelectorAll('[aria-label="仓库只读访问"]').length,1)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
+  assert.equal(calls.includes('/api/repo-member-permission'),false)
+  state='installed'
+  await act(async()=>buttonWith(app.host,'重新核验并读取').click())
+  await flush()
+  assert.equal(app.host.querySelector('[aria-label="仓库只读访问"]'),null)
+  assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
+  assert.ok(app.host.querySelector('a[href="/sample/repo/members/register"]'))
+  assert.ok(calls.includes('/api/repo-member-permission'))
+  assert.ok(calls.every(path=>['/api/repo-home','/api/repo-feed','/api/repo-member-permission'].includes(path)))
+ }finally{await app.close()}
+})
