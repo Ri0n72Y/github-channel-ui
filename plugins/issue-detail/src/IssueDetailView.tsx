@@ -18,7 +18,7 @@ export function issueTabForKey(current: IssueTab, key: string): IssueTab | null 
 }
 
 function PermissionHint({ permission }: { permission: PermissionView }) {
-  if (permission.allowed) return <p className={styles.permission}>以 GitHub 身份公开提交，以确认结果为准。</p>
+  if (permission.allowed) return <p className={styles.permission}>以 GitHub 身份公开提交，以确认结果为准。离开页面或重新登录前请复制未提交草稿。</p>
   return <p className={styles.permission} role={permission.state === 'error' ? 'alert' : 'status'}>
     {permission.reason}
     {permission.loginHref && <> · <a href={permission.loginHref}>{permission.loginText}</a></>}
@@ -86,6 +86,7 @@ function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRe
       <PermissionHint permission={form.permission}/>
       {form.pending && form.pendingKind === 'comment' && <p role="status" className={styles.meta}>正在提交评论，请勿重复操作。</p>}
       <FormFeedback notice={form.notices.comment} kind="comment"/>
+      {form.unknownKinds.includes('comment')&&<button type="button" disabled={form.pending} onClick={()=>actions.onConfirmUnknown?.('comment')}>我已在 GitHub 核查，允许再次发表评论</button>}
 
     </div>
     <div className={styles.commentComposerRow}>
@@ -182,6 +183,7 @@ function LabourHistoryView({ model, actions }: Props) {
       </div>
       <PermissionHint permission={form.permission}/>
       <FormFeedback notice={form.notices.labour} kind="labour"/>
+      {form.unknownKinds.includes('labour')&&<button type="button" disabled={form.pending} onClick={()=>actions.onConfirmUnknown?.('labour')}>我已在 GitHub 核查，允许再次登记劳动</button>}
 
     </form>}
   </>
