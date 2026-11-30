@@ -1,14 +1,11 @@
-import {useRef} from 'react'
 import {useCreationSession} from './useCreationSession'
 import {repositoryCreateApi,type RepositoryCreateApi} from './service'
 import {readWriteCheck,repositoryCreationScopes,type WriteCheck} from '../../shared/src/write-check'
 /** No session read on an ordinary visit without a matching creation record. */
 export function useCreationReceipt(owner:string,repo:string,api:RepositoryCreateApi=repositoryCreateApi,fixture=false){
   let available=false
-  try{available=repositoryCreationScopes(owner,undefined,fixture).some(s=>s.repo===repo.toLowerCase())}catch{}
+  try{available=repositoryCreationScopes(owner,undefined,fixture).some(s=>s.repo===repo.toLowerCase()&&readWriteCheck(s)?.state==='confirmed')}catch{}
   const session=useCreationSession(api,available)
-  const initiallyChecked=useRef(!available)
-  if(!session.checking)initiallyChecked.current=true
   let receipt:WriteCheck|null=null
   if(available&&session.user&&session.current.current===session.user){
     try{
@@ -16,7 +13,7 @@ export function useCreationReceipt(owner:string,repo:string,api:RepositoryCreate
       if(record?.state==='confirmed')receipt=record
     }catch{}
   }
-  return {receipt,checking:available&&session.checking&&!initiallyChecked.current}
+  return receipt
 }
 export function CreationReceipt({receipt,unavailable,retry}:{receipt:WriteCheck;unavailable:boolean;retry:()=>void}){
   return <section role="status">

@@ -2,9 +2,10 @@ import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {Link,useNavigate} from 'react-router'
 import {loginHref} from '../../github-access/src/access'
 import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,repositoryCreationScopes,WRITE_CHECK_ERROR,type WriteCheckScope,type WriteCheck} from '../../shared/src/write-check'
-import {requestState,requestStatus,uncertainWriteResult} from '../../shared/src/browser-http'
+import {requestState,requestStatus} from '../../shared/src/browser-http'
 import {creationPath,validCreationName,validDescription,DESCRIPTION_LIMIT,parseCreationReceipt} from './domain.mjs'
-import type {CreationUser,RepositoryCreateApi} from './service'
+import {definitiveCreationRejection,type CreationUser,type RepositoryCreateApi} from './service'
+import type {CreationReceipt} from './domain.mjs'
 import {useCreationSession} from './useCreationSession'
 import {displayBranchKey} from '../../repo-home/src/service'
 import styles from './repository-create.module.css'
@@ -14,6 +15,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   const [name,setName]=useState(''),[description,setDescription]=useState('')
   const [error,setError]=useState(''),[nameError,setNameError]=useState(''),[pending,setPending]=useState(false)
   const [records,setRecords]=useState<Item[]>([]),[storageError,setStorageError]=useState('')
+  const [unsavedReceipt,setUnsavedReceipt]=useState<CreationReceipt|null>(null)
   const [diagnostic,setDiagnostic]=useState<{key:string;text:string;connected:boolean}|null>(null)
   const [checking,setChecking]=useState(false),[avatarFailed,setAvatarFailed]=useState(false)
   const [permissionBlocked,setPermissionBlocked]=useState(false)
@@ -49,6 +51,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     if(saved.current?.actor===user.id&&saved.current.login.toLowerCase()===user.login.toLowerCase()){
       setName(saved.current.name);setDescription(saved.current.description)
     }else{setError('');setPermissionBlocked(false)}
+    if(unsavedReceipt&&(unsavedReceipt.owner.id!==user.id||unsavedReceipt.owner.login.toLowerCase()!==user.login.toLowerCase()))setUnsavedReceipt(null)
     saved.current=null;loadRecords(user)
   },[session.user,fixture])
   useEffect(()=>()=>{flight.current?.abort();checkFlight.current?.abort()},[])
@@ -56,7 +59,8 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   const user=session.user,target=user&&creationPath(user.login,name)
   const matching=records.find(item=>item.scope.repo.toLowerCase()===name.toLowerCase())
   const targetLabel=user?user.login+'/'+name:''
-  const locked=Boolean(matching)
+  const confirmedHere=unsavedReceipt&&user?.id===unsavedReceipt.owner.id&&user.login.toLowerCase()===unsavedReceipt.owner.login.toLowerCase()?unsavedReceipt:null
+  const locked=Boolean(matching||confirmedHere)
   function cancel(){
     if(flight.current)return
     if(dirty&&!window.confirm('尚未提交的草稿将丢失。确认返回？'))return
@@ -81,7 +85,11 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       if(abort.signal.aborted||session.current.current!==user)return
       const receipt=parseCreationReceipt(outcome,user,name)
       if(!receipt)throw Error('仓库创建结果尚未确认，请先在 GitHub 核查。')
-      putWriteCheck(scope,{state:'confirmed',source:receipt.html_url,defaultBranch:receipt.default_branch})
+      try{putWriteCheck(scope,{state:'confirmed',source:receipt.html_url,defaultBranch:receipt.default_branch})}
+      catch{
+        // GitHub has confirmed creation; local persistence failure must not undo that evidence.
+        setUnsavedReceipt(receipt);return
+      }
       loadRecords(user)
       // Reuse the existing display preference for this newly created repository.
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
@@ -89,15 +97,14 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     }catch(failure){
       if(abort.signal.aborted||session.current.current!==user)return
       const status=requestStatus(failure),state=requestState(failure)
-      const definitive=(state==='preflight_failed'&&[502,503].includes(status))||(state==='rate_limited'&&status===429)||!uncertainWriteResult(failure)
+      const definitive=definitiveCreationRejection(failure)
       if(definitive){
-        try{clearWriteCheck(scope)}catch{setStorageError(WRITE_CHECK_ERROR)}
-      }
-      loadRecords(user)
+        try{clearWriteCheck(scope);loadRecords(user)}catch{setStorageError(WRITE_CHECK_ERROR)}
+      }else loadRecords(user)
       const message=failure instanceof Error?failure.message:'创建结果尚未确认'
       if(state==='name_conflict'){setNameError(message);nameRef.current?.focus()}
       else{
-        if(status===401||status===403){session.refresh();setPermissionBlocked(true)}
+        if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
         setError(definitive?message:'创建结果尚未确认，请先在 GitHub 核查目标仓库。')
       }
     }finally{
@@ -119,7 +126,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     }finally{if(checkFlight.current===abort){checkFlight.current=null;setChecking(false)}}
   }
   function acknowledge(scope:WriteCheckScope){
-    if(!owns(scope)||!user||flight.current||checkFlight.current)return
+    if(!owns(scope)||!user||flight.current||checkFlight.current||confirmedHere?.name.toLowerCase()===scope.repo.toLowerCase())return
     if(!window.confirm('确认已在 GitHub 核查 '+scope.owner+'/'+scope.repo+'，了解原请求可能已成功，并允许再次手动提交？'))return
     if(!owns(scope))return
     try{if(readWriteCheck(scope)?.state!=='pending')return;clearWriteCheck(scope);loadRecords(user);setDiagnostic(null);setError('')}
@@ -142,7 +149,13 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {permissionBlocked&&<button type="button" onClick={session.refresh}>重新核验账号</button>}
-        {records.filter(item=>item.record.state==='pending').map(({scope})=><section key={scope.repo} className={styles.initial} role="status">
+        {confirmedHere&&<section role="status" className={styles.initial}>
+          <strong>仓库已创建：{confirmedHere.full_name}</strong>
+          <p>核查记录保存失败，当前页面已确认创建成功。离开后可能需要重新核查，禁止重复提交。</p>
+          <p>默认分支：{confirmedHere.default_branch}</p>
+          <p><Link to={confirmedHere.path}>打开已创建仓库</Link> · <a href={confirmedHere.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>
+        </section>}
+        {records.filter(item=>item.record.state==='pending'&&item.scope.repo.toLowerCase()!==confirmedHere?.name.toLowerCase()).map(({scope})=><section key={scope.repo} className={styles.initial} role="status">
           <strong>创建结果尚未确认</strong><p>{scope.owner}/{scope.repo} · 请先核查目标仓库，不要重复创建。</p>
           <p><a href={'https://github.com/'+scope.owner+'/'+scope.repo} target="_blank" rel="noopener noreferrer">在 GitHub 核查</a></p>
           <button type="button" disabled={checking||pending} onClick={()=>void check(scope)}>重新检查</button>

@@ -2,6 +2,16 @@ import {readSessionPayload} from '../../github-access/src/access'
 import {browserRequest,readResponse,record,requestFailure,type RequestFn} from '../../shared/src/browser-http'
 import {validCreationActor,creationPath,validDescription,parseCreationReceipt,type CreationActor,type CreationReceipt} from './domain.mjs'
 export type CreationUser=CreationActor&{avatarUrl:string|null}
+// Only the creation endpoint's explicit, consistent rejection contract can release a pending write.
+const rejectionStatus:Readonly<Record<string,readonly number[]>>=Object.freeze({
+  rejected:[400,401,403,405,413,415],actor_changed:[403],name_conflict:[422],
+  validation:[422],rate_limited:[429],preflight_failed:[502,503],
+})
+function unknownCreation(){return requestFailure('仓库创建结果尚未确认，请先在 GitHub 核查。',502,{outcomeUnknown:true})}
+export function definitiveCreationRejection(error:unknown):boolean{
+  return error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false
+}
+
 export function createRepositoryCreateApi(request:RequestFn=browserRequest){
   async function getSession(signal:AbortSignal):Promise<CreationUser|null>{
     const body=record(await readSessionPayload(signal,request))
@@ -16,12 +26,26 @@ export function createRepositoryCreateApi(request:RequestFn=browserRequest){
     return {id:user.id,login:user.login,avatarUrl}
   }
   async function create(actor:CreationActor,name:string,description:string,signal:AbortSignal):Promise<CreationReceipt>{
-    if(!validCreationActor(actor)||!creationPath(actor.login,name)||!validDescription(description))throw requestFailure('仓库创建参数无效',400)
-    const {body,response}=await readResponse(request,'/api/repos',signal,{method:'POST',
-      headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({actorId:actor.id,expectedLogin:actor.login,name,description,confirmed:true})})
-    const data=record(body),receipt=parseCreationReceipt(data?.repository,actor,name)
-    if(response.status!==201||data?.state!=='created'||!receipt)throw requestFailure('仓库创建结果尚未确认，请先在 GitHub 核查。',502,{outcomeUnknown:true})
+    if(!validCreationActor(actor)||!creationPath(actor.login,name)||!validDescription(description))
+      throw requestFailure('仓库创建参数无效',400,{state:'rejected',outcomeUnknown:false})
+    let response:Response,data:Record<string,unknown>|null
+    try{
+      response=await request('/api/repos',{method:'POST',signal,credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
+        body:JSON.stringify({actorId:actor.id,expectedLogin:actor.login,name,description,confirmed:true})})
+      data=record(await response.json())
+    }catch{throw unknownCreation()}
+    if(!response.ok){
+      const state=data?.state
+      if(data?.outcomeUnknown===false&&typeof state==='string'&&Object.hasOwn(rejectionStatus,state)&&
+        rejectionStatus[state].includes(response.status)&&typeof data.error==='string'&&data.error.trim()&&
+        Object.keys(data).every(key=>['error','state','outcomeUnknown'].includes(key)))
+        throw requestFailure(data.error,response.status,{state,outcomeUnknown:false})
+      throw unknownCreation()
+    }
+    const receipt=parseCreationReceipt(data?.repository,actor,name)
+    if(response.status!==201||data?.state!=='created'||!receipt||
+      Object.keys(data).some(key=>!['state','repository'].includes(key)))throw unknownCreation()
     return receipt
   }
   async function check(owner:string,name:string,signal:AbortSignal):Promise<boolean>{

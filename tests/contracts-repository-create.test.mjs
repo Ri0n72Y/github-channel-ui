@@ -43,7 +43,8 @@ test('Creation rejects invalid confirmation, settings, names, origin and session
  assert.equal((await handler.fetch(http.post('/api/repos',intent,{requestOrigin:'https://evil.test'}))).status,403)
  assert.equal((await handler.fetch(http.post('/api/repos?owner=other',intent))).status,400)
  const base=http.post('/api/repos',intent),headers=new Headers(base.headers);headers.delete('x-labourchain-write')
- assert.equal((await handler.fetch(new Request(base.url,{method:'POST',headers,body:JSON.stringify(intent)}))).status,403)
+ const invalidOrigin=await handler.fetch(new Request(base.url,{method:'POST',headers,body:JSON.stringify(intent)}))
+ assert.equal(invalidOrigin.status,403);assert.deepEqual(await invalidOrigin.json(),{error:'写入请求来源校验失败',state:'rejected',outcomeUnknown:false})
  assert.deepEqual(calls,[])
 })
 test('Changed actor/login or non-personal upstream user cannot create repository',async()=>{

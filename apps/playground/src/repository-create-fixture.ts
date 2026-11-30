@@ -13,11 +13,11 @@ export function createRepositoryCreationFixture(session:RequestFn,query:URLSearc
     const profile=await (await session('/api/github-session',init.signal?{signal:init.signal}:{})).json()
     const body=JSON.parse(String(init.body))
     if(!profile.authenticated||body.actorId!==profile.user.id||body.expectedLogin!==profile.user.login)
-      return Response.json({error:'Fixture 账号未核验'},{status:401})
-    if(query.get('createCase')==='unknown')return Response.json({error:'受控未知结果',outcomeUnknown:true},{status:502})
-    if(query.get('createCase')==='denied')return Response.json({error:'受控权限拒绝'},{status:403})
+      return Response.json({error:'Fixture 账号未核验',state:'rejected',outcomeUnknown:false},{status:401})
+    if(query.get('createCase')==='unknown')return Response.json({error:'受控未知结果',state:'unknown',outcomeUnknown:true},{status:502})
+    if(query.get('createCase')==='denied')return Response.json({error:'受控权限拒绝',state:'rejected',outcomeUnknown:false},{status:403})
     if(query.get('createCase')==='conflict'||created.has(body.name.toLowerCase()))
-      return Response.json({error:'该名称已被使用',state:'name_conflict'},{status:422})
+      return Response.json({error:'该名称已被使用',state:'name_conflict',outcomeUnknown:false},{status:422})
     created.add(body.name.toLowerCase())
     const full=profile.user.login+'/'+body.name
     return Response.json({state:'created',repository:{id:4321,name:body.name,full_name:full,html_url:'https://github.com/'+full,

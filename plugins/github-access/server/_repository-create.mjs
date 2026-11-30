@@ -9,7 +9,10 @@ function limited(response){
 /** Only a user OAuth token, for the authenticated personal account. */
 export async function createPersonalRepository(request){
   const parsed=await writeRequestBody(request)
-  if(parsed.error)return parsed.error
+  if(parsed.error){
+    const body=await parsed.error.json()
+    return rejected(body.error,parsed.error.status,parsed.error.status===503?'preflight_failed':'rejected')
+  }
   const {body}=parsed
   if(new URL(request.url).search||!body||typeof body!=='object'||Array.isArray(body)||
       Object.keys(body).some(key=>!['actorId','expectedLogin','name','description','confirmed'].includes(key))||

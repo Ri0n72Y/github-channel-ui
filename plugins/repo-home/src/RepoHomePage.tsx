@@ -61,9 +61,8 @@ function ReadmeDetails({content}:{content:string}) {
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
 export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationApi?:RepositoryCreateApi;creationFixture?:boolean }) {
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
-  const {receipt,checking}=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
+  const receipt=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
   const branch=readDisplayBranch(owner,repo,receipt?.defaultBranch)
-  if(checking)return <p role="status">正在核验仓库创建结果…</p>
   return <RepoHomeContent key={owner+'/'+repo+'/'+branch} {...props} creationReceipt={receipt}/>
 }
 function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null }) {
