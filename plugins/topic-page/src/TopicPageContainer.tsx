@@ -51,6 +51,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const [configChecked,setConfigChecked]=useState('')
   const [ledgerError,setLedgerError]=useState({report:'',config:''})
   const [configReceipt,setConfigReceipt]=useState('')
+  const previousConfigKey=useRef('')
   const sessionCurrent=useRef(false)
   const actorDraft=useRef<{actor:number;initialized:boolean;title:string;body:string;config:string;dirty:boolean}|null>(null)
   const currentDraft=useRef({initialized:false,title:'',body:'',config:'',dirty:false})
@@ -114,6 +115,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   useEffect(()=>{
     setConfigChecked('');setLedgerError(prev=>({...prev,config:''}))
     if(!configScope)return
+    if(previousConfigKey.current!==configKey){pendingConfigBase.current=null;setConfigResult(null);setConfigReceipt('');previousConfigKey.current=configKey}
     try{
       const record=readWriteCheck(configScope)
       setConfigUncertain(record?.state==='pending')

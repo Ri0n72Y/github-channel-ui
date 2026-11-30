@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test'
+import test, { before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
@@ -44,6 +44,7 @@ before(async () => {
  createIssueDetailApi=(await server.ssrLoadModule('/plugins/issue-detail/src/service.ts')).createIssueDetailApi
  createRepoIssuesApi=(await server.ssrLoadModule('/plugins/repo-issues/src/api.ts')).createRepoIssuesApi
 })
+beforeEach(()=>window.sessionStorage.clear())
 after(async () => {await server?.close();dom.window.close()})
 // Mount resource routes through their actual Cordis plugin registration.
 // A direct render is reserved for independently owned components/host slots.
@@ -1287,7 +1288,7 @@ test('structured repository denial coalesces read failures and retry adds no suc
  const request=async(path,init)=>{
    requests.push(path)
    assert.ok(init.signal)
-   if(path==='/api/github-session')return Response.json({authenticated:true})
+   if(path==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
    assert.match(path,/github-installation-probe/)
    return Response.json({state:'needs_installation',repository:'sample/repo',action_url:'https://github.com/apps/labourchain/installations/new'})
  }
@@ -1460,7 +1461,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   const url=new URL(address,'https://local.test'),method=init.method||'GET'
   requests.push({path:url.pathname,method})
   assert.equal(url.origin,'https://local.test')
-  if(url.pathname==='/api/github-session'&&method==='GET')return Response.json({authenticated:true})
+  if(url.pathname==='/api/github-session'&&method==='GET')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
   if(url.pathname==='/api/topic-page'&&method==='GET'){
    assert.equal(url.searchParams.get('owner'),'sample')
    assert.equal(url.searchParams.get('repo'),'repo')
@@ -1639,7 +1640,7 @@ test('Topic report controller blocks duplicate and unknown POSTs until explicit 
  let proofs=0
  const api=createTopicPageApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:true})
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
   if(url.pathname==='/api/topic-page')return Response.json({error:'controlled source 503',stage:'source'},{status:503})
   if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){
    preflights.push([url.searchParams.get('owner'),url.searchParams.get('repo')])
@@ -1697,7 +1698,7 @@ test('Topic denied report preflight cannot dispatch a write and offers the exact
  const api=createTopicPageApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
   requests.push({path:url.pathname,query:url.search,method:init.method||'GET'})
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:true})
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
   if(url.pathname==='/api/topic-page')return Response.json({error:'source unavailable',stage:'source'},{status:503})
   if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET')
    return Response.json({error:'permission denied'},{status:403})
@@ -2509,7 +2510,7 @@ test('Members isolates a changed display branch before reads settle but retains 
 test('temporary discussion list refresh failure keeps visible discussions and hides publication until recovery',async()=>{
  let failure=0
  const api=createRepoIssuesApi(async address=>{
-  if(address==='/api/github-session')return Response.json({authenticated:true})
+  if(address==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
   if(String(address).startsWith('/api/github-verify?'))return Response.json(verifiedRepo('sample','repo'))
   if(String(address).startsWith('/api/issues?'))return failure?Response.json({error:'Controlled upstream '+failure},{status:failure}):
     Response.json({issues:[{number:1,title:'Previously loaded discussion',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:installedHeaders})
@@ -2626,6 +2627,7 @@ test('L01 Issue definitive permission denial closes tools; in-flight session cha
   assert.equal(replyArea(app),null);assert.ok(svc.writes[1].signal.aborted)
   signedIn=true;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.match(app.host.textContent,/提交状态未知/)
+  assert.equal(replyArea(app).value,'private draft')
   await act(async()=>input(replyArea(app),'new input'))
   assert.equal(replySend(app).disabled,true)
   await act(async()=>late.resolve({id:999}));await flush()
@@ -2658,7 +2660,7 @@ test('L01 Topic report 403 invalidates proof, close/reopen and manual check reta
  let checks=0,writes=0,actor='alice',pending=null
  const api=createTopicPageApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{login:actor,avatarUrl:null}})
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor==='alice'?1:2,login:actor,avatarUrl:null}})
   if(url.pathname==='/api/topic-page')return Response.json({error:'source unavailable'},{status:503})
   if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){checks++;return pending?pending.promise:Response.json({state:'ready',proof:'proof-'+checks})}
   if(url.pathname==='/api/topic-report'&&init.method==='POST'){writes++;return Response.json({error:'proof expired'},{status:403})}
@@ -2724,7 +2726,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
  let actor='alice',capability='denied',pending=null,checks=0,writes=0
  const api=createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{login:actor,avatarUrl:null}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor==='alice'?1:2,login:actor,avatarUrl:null}})
   if(u.pathname==='/api/topic-page')return Response.json(baseline)
   if(u.pathname==='/api/topic-projects')return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
   if(u.pathname==='/api/topic-config'&&method==='GET'){
@@ -2756,4 +2758,90 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
   assert.equal(field(),null);assert.doesNotMatch(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/topic: changed/)
   assert.equal(writes,1)
  }finally{await app.close()}
+})
+
+test('L01 Issue cross-document reconciliation survives remount without persisting draft text',async()=>{
+ let actor=1,login='alice',phase='pending'
+ const pending=deferred()
+ const svc=issueService({userId:()=>actor,postComment:async()=>phase==='pending'?pending.promise:{id:77,html_url:'https://github.com/sample/repo/issues/1#issuecomment-77'}})
+ let app=await issueMount(svc)
+ try{
+  await act(async()=>input(replyArea(app),'never store this draft'))
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(svc.writes.length,1)
+  const raw=Object.keys(window.sessionStorage).map(key=>window.sessionStorage.getItem(key)).join(' ')
+  assert.match(raw,/"state":"pending"/);assert.doesNotMatch(raw,/never store this draft/)
+  await app.close();app=null
+  // A fresh mount models the new document's component state while retaining same-tab storage.
+  login='renamed';app=await issueMount(svc)
+  assert.match(app.host.textContent,/提交状态未知/)
+  assert.equal(replyArea(app).value,'')
+  await act(async()=>input(replyArea(app),'manual recovery'))
+  assert.equal(replySend(app).disabled,true)
+  await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次发表评论').click());await flush()
+  assert.equal(svc.writes.length,1)
+  phase='confirmed'
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(svc.writes.length,2)
+  await app.close();app=null
+  app=await issueMount(svc)
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-77"]'))
+  await app.close();app=null
+  actor=2;app=await issueMount(svc)
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-77"]'),null)
+ }finally{await app?.close();pending.resolve({id:999})}
+})
+
+test('L01 write-check storage failure prevents Issue dispatch',async()=>{
+ const svc=issueService()
+ const app=await issueMount(svc)
+ const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
+ try{
+  await act(async()=>input(replyArea(app),'copy before leaving'))
+  proto.setItem=function(key,value){if(key.startsWith('labourchain:write-check:'))throw Error('storage full');return original.call(this,key,value)}
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(svc.writes.length,0)
+  assert.match(app.host.textContent,/无法可靠保存提交核查记录/)
+  assert.match(app.host.textContent,/copy before leaving/)
+ }finally{proto.setItem=original;await app.close()}
+})
+
+test('L01 Topic partial failure revokes capability and persists scoped reconciliation across fresh mounts',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
+  readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
+  configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ let actor=7,login='alice',writes=0
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test'),method=init.method||'GET'
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null}})
+  if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(u.pathname==='/api/topic-projects')return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
+  if(u.pathname==='/api/topic-config'&&method==='GET')return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'pr',canSave:true})
+  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json({state:'partial_failure',effective:false,branch:'maintenance',branchUrl:'https://github.com/sample/repo/tree/maintenance',error:'permission denied'})}
+  throw Error('Unexpected '+address)
+ })
+ const mountTopic=()=>mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ let app=await mountTopic()
+ const authorize=async()=>{await act(async()=>buttonWith(app.host,'检查活动管理权限').click());await flush()}
+ try{
+  await authorize()
+  await act(async()=>input(app.host.querySelector('#topic-config-yaml'),'topic: private-draft\n'))
+  await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
+  assert.equal(writes,1)
+  assert.equal(app.host.querySelector('#topic-config-yaml'),null)
+  assert.match(app.host.textContent,/permission denied/)
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'))
+  assert.doesNotMatch(Object.keys(window.sessionStorage).map(k=>window.sessionStorage.getItem(k)).join(' '),/private-draft/)
+  await app.close();app=null;login='renamed';app=await mountTopic()
+  assert.doesNotMatch(app.host.textContent,/private-draft/)
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'))
+  await authorize();assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
+  await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
+  assert.equal(writes,1);await authorize()
+  assert.equal(buttonWith(app.host,'确认提交配置').disabled,false)
+  await app.close();app=null;actor=8;login='renamed';app=await mountTopic()
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
+ }finally{await app?.close()}
 })

@@ -471,9 +471,9 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
         invalidCount: summary.invalidCandidates.length,
       },
     } : null,
-    form: { draft, quote, commentLength: commentBody.length, refreshing: state.refreshing,
-      labour, pending: Boolean(pendingKind), pendingKind,
-      notices, permission, unknownKinds },
+    form: { draft:activeScope.current===scope?draft:'', quote:activeScope.current===scope?quote:null, commentLength: commentBody.length, refreshing: state.refreshing,
+      labour:activeScope.current===scope?labour:initialLabour, pending: Boolean(pendingKind), pendingKind,
+      notices:activeScope.current===scope?notices:{comment:null,labour:null}, permission, unknownKinds:activeScope.current===scope?unknownKinds:[] },
   }
 
   function retryRead(){
