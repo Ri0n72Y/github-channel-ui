@@ -79,6 +79,7 @@ export function createRepoConfigFixtureService(query: URLSearchParams,isAuthenti
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
       if(!isAuthenticated())throw configError('请先登录 GitHub',401,'unauthenticated')
       if(mode==='unconfirmed')throw configError('项目尚未授权 GitHub App',403,'repo_access_required')
+      if(mode==='denied'&&plan.createLabels.length)throw configError('模拟：当前用户不能创建 Label',403,'user_permission_missing')
       if (plan.requiresConfirmation && !confirmed) {
         throw configError('请先确认清理清单', 400, 'confirmation_required')
       }

@@ -7,7 +7,7 @@ import type { ConfigActionResult, ConfigSnapshot, RepoConfigApi } from './servic
 import { configState } from './service'
 import ConfigView from './ConfigView'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult } from '../../shared/src/browser-http'
+import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 
 /** @summary Own Config requests, validation, confirmations and state transitions; the View only renders props. */
@@ -27,6 +27,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
   const [result, setResult] = useState<ConfigActionResult | null>(null)
   const [confirmRemovals, setConfirmRemovals] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [permissionRejected,setPermissionRejected]=useState(false)
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+revision)
   const readController = useRef<AbortController | null>(null)
   const edited = useRef(false)
@@ -68,6 +69,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
         }
       }
       setSnapshot(next)
+      setPermissionRejected(false)
       if (edited.current) {
         if (draftBase.current && (draftBase.current.head !== (next.headSha ?? null) ||
             draftBase.current.file !== (next.fileSha ?? null))) setDraftStale(true)
@@ -100,7 +102,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
 
   const validation = useMemo(() => parseConfigNamespaces(content), [content])
   const readInstalled=values.config==='installed'&&!accessReason
-  const capability = readInstalled?snapshot?.capability:undefined
+  const capability = readInstalled&&!permissionRejected?snapshot?.capability:undefined
   const plan = snapshot?.plan || null
   const editorEnabled = snapshot?.state === 'config_missing' ||
     snapshot?.state === 'ready' || snapshot?.state === 'sync_pending'
@@ -180,6 +182,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
       if (writeGate.isCurrent(controller)) {
         setError(e instanceof Error ? e.message : 'Config 提交失败')
         if (uncertainWriteResult(e)) writeGate.markUnknown(controller)
+        if(writePermissionDenied(e)){setPermissionRejected(true);report(e)}
         if (configState(e) === 'stale_preview') {
           setRevision(value => value + 1)
         }
@@ -206,6 +209,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
       if (writeGate.isCurrent(controller)) {
         setError(e instanceof Error ? e.message : 'Label 同步失败')
         if (uncertainWriteResult(e)) writeGate.markUnknown(controller)
+        if(writePermissionDenied(e)){setPermissionRejected(true);report(e)}
         if (configState(e) === 'stale_preview') {
           setRevision(value => value + 1)
         }
@@ -216,6 +220,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
   }
 
   return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>{if(!busy){setError('');setRevision(n=>n+1)}}}/>: (readOnly||(values.config==='unknown'&&snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>{if(!busy&&!loading){discardOnRefresh.current=false;setError('');setRevision(n=>n+1)}}} retryDisabled={busy||loading}/>}
+    {permissionRejected&&!accessReason&&<p role="status">写入权限已失效，草稿保留。 <button type="button" disabled={busy||loading} onClick={()=>{discardOnRefresh.current=false;setRevision(n=>n+1)}}>重新核验写入权限</button></p>}
     <ConfigView
     owner={owner}
     repo={repo}
@@ -231,7 +236,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
     confirmRemovals={confirmRemovals}
     validationState={validation.state}
     editorEnabled={editorEnabled}
-    interactionBlocked={!readInstalled}
+    interactionBlocked={!readInstalled||permissionRejected}
     canSave={canSave}
     canSync={canSync}
     dirty={Boolean(dirty)}

@@ -68,3 +68,8 @@ export async function readResponse(request: RequestFn, url: string,
   }
   return { body, response }
 }
+
+/** A definitive authentication/authorization failure invalidates prior write evidence. */
+export function writePermissionDenied(error:unknown):boolean {
+  return !uncertainWriteResult(error)&&[401,403].includes(requestStatus(error))
+}

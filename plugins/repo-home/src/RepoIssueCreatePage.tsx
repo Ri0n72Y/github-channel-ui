@@ -8,7 +8,7 @@ import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi } 
 import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useLocation, useNavigate } from 'react-router'
 import { publicationChannelMessage, type PublicationReceipt } from '../../repo-issues/src/publication-receipt'
-import { uncertainWriteResult } from '../../shared/src/browser-http'
+import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 import styles from './RepoIssueCreatePage.module.css'
@@ -80,10 +80,14 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const { gate, pending, unknown } = useWriteGate()
   const [unknownMessage, setUnknownMessage] = useState('')
   const [created, setCreated] = useState<PublicationReceipt | null>(null)
-  const authorizationReady = useRef(false)
+  const authorizationReady = useRef<string|null>(null)
+  const permissionScope=JSON.stringify([owner,repo,channel,revision])
+  const currentPermissionScope=useRef(permissionScope)
+  currentPermissionScope.current=permissionScope
+  const [verifiedScope,setVerifiedScope]=useState<string|null>(null)
   const permissionRead = useRef<AbortController | null>(null)
   useEffect(() => subscribeSessionChanged(() => {
-    authorizationReady.current = false
+    authorizationReady.current = null
     permissionRead.current?.abort()
     gate.invalidate()
     setVerified(null); setStatus('checking')
@@ -96,7 +100,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   useEffect(() => {
     const controller = new AbortController()
     permissionRead.current = controller
-    authorizationReady.current = false
+    authorizationReady.current = null
     setVerified(null); setStatus('checking'); setMessage('')
     if (!target) {
       setStatus('error'); setMessage('仓库地址无效')
@@ -108,9 +112,10 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       if(!loggedIn){setStatus('anonymous');return}
       if(channel===null)throw Error('频道参数无效')
       const evidence=await api.verify(target.owner,target.name,controller.signal)
-      if(controller.signal.aborted)return
+      if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
       if(!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'当前账号没有发起频道讨论所需的仓库写权限。':'当前账号未取得此仓库互动权限。')
-      authorizationReady.current=true
+      authorizationReady.current=permissionScope
+      setVerifiedScope(permissionScope)
       setVerified(target);setStatus('ready')
     })().catch(error => {
       if (!controller.signal.aborted) {
@@ -119,7 +124,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       }
     })
     return () => controller.abort()
-  }, [api, target, revision, report, channel])
+  }, [api, target, revision, report, channel, permissionScope])
 
   useEffect(() => {
     if (created || unknown) resultHeading.current?.focus()
@@ -130,7 +135,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     const submittedTitle = title
     const name = submittedTitle.trim()
     const body = description
-    if (!verified || status !== 'ready' || !authorizationReady.current || pending ||
+    if (!verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
         created || unknown || channel===null || !name || name.length > 256 || description.length > 20000 ||
         !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发布此动态'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
@@ -168,12 +173,18 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         if (uncertainWriteResult(error)) {
           gate.markUnknown(controller)
           setUnknownMessage(detail)
-        } else setMessage(detail)
+        } else {
+          setMessage(detail)
+          if(writePermissionDenied(error)){
+            authorizationReady.current=null;setVerified(null);setVerifiedScope(null)
+            setStatus(requestStatus(error)===401?'anonymous':'error');report(error)
+          }
+        }
       }
     } finally { gate.finish(controller) }
   }
 
-  const canEdit = status === 'ready' && verified && !created && !unknown && channel!==null
+  const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && channel!==null
 
   return <section className={styles.page}>
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发布动态</nav>
@@ -186,7 +197,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {status === 'error' && !accessReason && <p role="alert">{message}
       <button type="button" onClick={() => setRevision(n => n + 1)}>重新核验</button></p>}
-    {status === 'anonymous' && <p>登录 GitHub 后才能发布动态，提交仍需要相应项目权限。
+    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后才能发布动态，提交仍需要相应项目权限。
       <a href={login}>登录 GitHub 后返回此仓库</a></p>}
     {unknown && <section className={styles.warning} role="alert">
       <h2 ref={resultHeading} tabIndex={-1}>发布结果尚未确认</h2>
@@ -203,9 +214,9 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}
-    {!canEdit && unsavedDraft && (title || description) &&
+    {!canEdit && (unsavedDraft||status==='error'||status==='anonymous') && (title || description) && !created &&
       <section className={styles.form} aria-labelledby="unsaved-issue-heading">
-        <h2 id="unsaved-issue-heading">未保存的本机草稿</h2>
+        <h2 id="unsaved-issue-heading">{unsavedDraft?'未保存的本机草稿':'保留的本机草稿'}</h2>
         <p>当前无法编辑或提交，请在离开页面前选择并复制需要保留的内容。</p>
         <label htmlFor="unsaved-issue-title">标题
           <input id="unsaved-issue-title" readOnly value={title} />

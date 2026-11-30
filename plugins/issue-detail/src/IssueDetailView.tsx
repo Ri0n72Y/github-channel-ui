@@ -137,7 +137,7 @@ function LabourHistoryView({ model, actions }: Props) {
       {issue.labour.invalidCount} 条候选劳动评论格式无效，仍保留在普通讨论中；统计不能视为完整。
     </p>}
     {!form.permission.allowed?<>
-      {(form.labour.work||form.labour.outcome||form.labour.commits||form.labour.start||form.labour.end)&&<section aria-label="保留的劳动草稿"><p>当前不可提交，已保留劳动草稿。</p><pre>{Object.entries(form.labour).map(([key,value])=>key+': '+value).join('\n')}</pre></section>}
+      {(form.labour.hours!=='0.5'||form.labour.work||form.labour.outcome||form.labour.commits||form.labour.start||form.labour.end)&&<section aria-label="保留的劳动草稿"><p>当前不可提交，已保留劳动草稿。</p><pre>{Object.entries(form.labour).map(([key,value])=>key+': '+value).join('\n')}</pre></section>}
       <FormFeedback notice={form.notices.labour} kind="labour"/>
     </>:<form className={styles.composer} onSubmit={(event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
@@ -340,7 +340,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
 
       </header>
       {accessNotice}
-      {!model.form.permission.allowed&&!accessNotice&&<PermissionHint permission={model.form.permission}/>}
+      {!model.form.permission.allowed&&!accessNotice&&<><PermissionHint permission={model.form.permission}/>{['denied','error','anonymous'].includes(model.form.permission.state)&&<button type="button" disabled={model.form.pending||model.form.refreshing} onClick={actions.onRetry}>重新核验写入权限</button>}</>}
       {model.issue.pagination.warnings.length>0&&<ul className={styles.warnings}>{model.issue.pagination.warnings.map(message=><li key={message}>{message}</li>)}</ul>}
       {model.form.refreshing&&<p role="status" className={styles.meta}>正在重新读取讨论，暂保留上次读取内容。</p>}
       {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessBlocked&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}

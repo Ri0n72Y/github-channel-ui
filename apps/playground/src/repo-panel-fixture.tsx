@@ -64,10 +64,11 @@ return Object.freeze<RepoIssuesApi>({
         permissions: { admin: false, maintain: false, push: query.get('fixturePush')==='1',
           triage: true, pull: true } } }
   },
-  async createIssue(target: Repo, title: string, _body: string, signal: AbortSignal) {
+  async createIssue(target: Repo, title: string, _body: string, signal: AbortSignal, channel?:string) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     requireInstallation()
-    if (!isAuthenticated()) throw new Error('Fixture 未授权，不能创建 Issue')
+    if (!isAuthenticated()) throw requestFailure('Fixture 未授权，不能创建 Issue',401)
+    if(channel&&query.get('fixturePush')!=='1')throw requestFailure('Fixture 缺少频道写权限',403)
     const list = issues[target.name] || (issues[target.name] = [])
     const number = list.reduce((max, item) => Math.max(max, item.number), 0) + 1
     list.push({ number, title, comments: 0,

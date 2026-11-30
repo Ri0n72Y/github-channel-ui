@@ -9,7 +9,7 @@ import { memberWriteBranch, readDisplayBranch, repoHomeStatus, type MemberCapabi
   type RepoHomeApi } from './service'
 import styles from './RepoHome.module.css'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult } from '../../shared/src/browser-http'
+import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 type Fields = { name: string; githubUsername: string; role: string; bio: string; avatarUrl: string;
   links: Array<{ label: string; url: string }> }
@@ -130,7 +130,7 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
       if (writeGate.isCurrent(controller)) {
         setError(e instanceof Error ? e.message : '提交失败，请先核查 GitHub 状态')
         if (uncertainWriteResult(e)) writeGate.markUnknown(controller)
-        if (repoHomeStatus(e) === 401) { setAuthStatus(401); setCapability(null) }
+        if(writePermissionDenied(e)){setAuthStatus(requestStatus(e));setCapability(null);report(e)}
       }
     } finally {
       writeGate.finish(controller)
@@ -195,6 +195,7 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
     {authStatus === 401 && <a href={login}>登录 GitHub 后返回此表单</a>}
     {authStatus !== null && authStatus !== 401 && !accessReason && <button type="button"
       onClick={() => setRevision(n => n + 1)}>重新检查权限</button>}
+    {!capability&&Object.entries(fields).some(([key,value])=>key==='links'?fields.links.some(link=>link.label||link.url):Boolean(value))&&<section aria-label="保留的成员草稿"><p>当前不能提交，成员草稿已保留。</p><pre>{JSON.stringify(fields,null,2)}</pre></section>}
     {capability && <><p className={styles.registerOperator}>GitHub 操作者：<strong>@{capability.user.login}</strong>。由 LabourChain Bot
       {capability.mode === 'pr' ? ' 创建维护 PR，待审核合并后生效。' : ' 提交 Commit。'}</p>
       <form className={styles.memberForm} onSubmit={submit} noValidate>
