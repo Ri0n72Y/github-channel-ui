@@ -7,7 +7,7 @@ export type TopicReportDialogProps = {
   uncertain: boolean; message: string;
   writeEnabled: boolean; githubNewIssueUrl: string; githubIssuesUrl: string; loginUrl: string;
   onTitleChange(value: string): void; onBodyChange(value: string): void;
-  onCancel(): void; onConfirmUnknown(): void;
+  onCancel(): void; onConfirmUnknown(): void; onRecheck?():void;
   onSubmit(event: FormEvent<HTMLFormElement>): void;
 }
 
@@ -92,7 +92,7 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
         <div className={styles.errorActions}>
           <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
           {!props.writeEnabled && !props.checking && !props.uncertain &&
-            <a href={props.loginUrl}>重新登录 GitHub</a>}
+            <><button type="button" onClick={props.onRecheck} disabled={!props.onRecheck||props.pending}>重新核验报告权限</button><a href={props.loginUrl}>重新登录 GitHub</a></>}
           <a href={props.githubNewIssueUrl} target="_blank" rel="noopener noreferrer">
             在 GitHub 手动提交
           </a>

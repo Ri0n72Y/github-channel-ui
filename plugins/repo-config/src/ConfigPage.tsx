@@ -7,7 +7,7 @@ import type { ConfigActionResult, ConfigSnapshot, RepoConfigApi } from './servic
 import { configState } from './service'
 import ConfigView from './ConfigView'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
+import { uncertainWriteResult, writePermissionDenied } from '../../shared/src/browser-http'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 
 /** @summary Own Config requests, validation, confirmations and state transitions; the View only renders props. */

@@ -3,7 +3,7 @@ import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { browserRequest, record, type RequestFn } from '../../shared/src/browser-http'
-import { emitSessionChanged } from '../../shared/src/session-change'
+import { emitSessionChanged, subscribeSessionChanged } from '../../shared/src/session-change'
 import styles from './SessionMenu.module.css'
 
 interface PublicUser { readonly login: string; readonly avatarUrl: string | null }
@@ -34,6 +34,11 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
   const [actionError,setActionError]=useState('')
   const wrapper=useRef<HTMLDivElement>(null)
   const trigger=useRef<HTMLButtonElement>(null)
+  const ownLogout=useRef(false)
+  useEffect(()=>subscribeSessionChanged(()=>{
+    if(ownLogout.current)return
+    setSession(INITIAL);setOpen(false);setRevision(n=>n+1)
+  }),[])
   useEffect(()=>{
     const abort=new AbortController()
     setSession(INITIAL)
@@ -85,7 +90,8 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
         throw new Error('退出登录失败，请重试')
       }
       setSession({state:'anonymous',user:null});setOpen(false);setAvatarFailed(false)
-      emitSessionChanged()
+      ownLogout.current=true
+      try{emitSessionChanged()}finally{ownLogout.current=false}
     }catch{
       setActionError('退出登录失败，请重试')
     }finally{setPending(false)}

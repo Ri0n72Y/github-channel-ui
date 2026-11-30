@@ -22,7 +22,7 @@ export type TopicPageViewProps = {
     checking: boolean; uncertain: boolean; message: string; url: string };
   writeEnabled: boolean; canReport: boolean;
   onRetry(): void; onOpenReport(): void; onCloseReport(): void;
-  onConfirmUnknown(): void;
+  onConfirmUnknown(): void; onRecheckReport?():void;
   onReportTitleChange(value: string): void; onReportBodyChange(value: string): void;
   onSubmitReport(event: FormEvent<HTMLFormElement>): void;
 }
@@ -90,7 +90,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       writeEnabled={props.writeEnabled} githubNewIssueUrl={base}
       githubIssuesUrl={githubIssuesUrl} loginUrl={login}
       onTitleChange={props.onReportTitleChange} onBodyChange={props.onReportBodyChange}
-      onCancel={props.onCloseReport} onConfirmUnknown={props.onConfirmUnknown}
+      onCancel={props.onCloseReport} onConfirmUnknown={props.onConfirmUnknown} onRecheck={props.onRecheckReport}
       onSubmit={props.onSubmitReport}/>}
   </div>
 }

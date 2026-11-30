@@ -12,14 +12,16 @@ type ReadState = {
   loading: boolean; loadingMore: boolean; error: TopicPageError | null;
   moreError: TopicPageError | null; cursor: Cursor | null; windowExhausted: boolean
 }
+// Server proofs expire after ten minutes; stop using them earlier, measured from GET start.
+const REPORT_CLIENT_TTL_MS=9*60*1000
 type ReportState = {
   open: boolean; title: string; body: string; pending: boolean;
-  checking: boolean; uncertain: boolean; proof: string;
+  checking: boolean; uncertain: boolean; proof: string; proofDeadline: number;
   message: string; url: string
 }
 const EMPTY_REPORT: ReportState = {
   open: false, title: '', body: '', pending: false, checking: false,
-  uncertain: false, proof: '', message: '', url: '',
+  uncertain: false, proof: '', proofDeadline:0, message: '', url: '',
 }
 function asError(value: unknown, stage = 'source'): TopicPageError {
   if (value instanceof Error) return Object.assign(value,
@@ -47,8 +49,9 @@ export default function TopicPageContainer({ owner, repo, api }: {
     const reportPending=Boolean(writeAbort.current)
     const configPending=Boolean(configAbort.current)
     writeAbort.current?.abort();configAbort.current?.abort()
-    setReport(prev => ({ ...prev, proof: '', open: false, checking:false,pending:false,
-      uncertain:prev.uncertain||reportPending }))
+    // No stable operator identifier is supplied by this session port. Do not expose old drafts to a new session.
+    setReport(prev => ({ ...EMPTY_REPORT, uncertain:prev.uncertain||reportPending, url:prev.url,
+      message:prev.uncertain||reportPending?'上次提交结果未知，请先核查 GitHub。':'' }))
     if(configPending)setConfigUncertain(true)
     setSavingConfig(false)
     setSessionRevision(n => n + 1)
@@ -211,16 +214,25 @@ export default function TopicPageContainer({ owner, repo, api }: {
     }
   }
 
+  useEffect(()=>{
+    if(!report.proof||!report.proofDeadline)return
+    const id=setTimeout(()=>setReport(prev=>prev.proof===report.proof?{...prev,proof:'',proofDeadline:0,message:'报告权限凭证已过期，请重新核验。草稿已保留。'}:prev),Math.max(0,report.proofDeadline-Date.now()))
+    return ()=>clearTimeout(id)
+  },[report.proof,report.proofDeadline])
+
   async function checkReportTarget() {
+    if(!authenticated||writeAbort.current)return
     proofAbort.current?.abort()
     const controller = new AbortController()
     proofAbort.current = controller
-    setReport(prev => ({ ...prev, checking: true, proof: '',
+    const deadline=Date.now()+REPORT_CLIENT_TTL_MS
+    setReport(prev => ({ ...prev, checking: true, proof: '',proofDeadline:0,
       message: prev.uncertain ? prev.message : '' }))
     try {
       const proof = await api.getReportTarget(route, controller.signal)
-      if (!controller.signal.aborted) setReport(prev => ({
-        ...prev, checking: false, proof,
+      if (!controller.signal.aborted&&proofAbort.current===controller) setReport(prev => ({
+        ...prev, checking: false, proof:Date.now()<deadline?proof:'',proofDeadline:deadline,
+        ...(Date.now()>=deadline?{message:'报告权限凭证已过期，请重新核验。'}:{})
       }))
     } catch (error) {
       if (!controller.signal.aborted) setReport(prev => ({
@@ -236,12 +248,12 @@ export default function TopicPageContainer({ owner, repo, api }: {
     const stage = issueError.stage || 'source'
     setReport(prev => ({
       open: true, pending: false, checking: true,
-      uncertain: prev.uncertain, proof: '', url: prev.url,
+      uncertain: prev.uncertain, proof: '', proofDeadline:0, url: prev.url,
       message: prev.uncertain ?
         '上次提交结果未知。请先在 GitHub 检查是否已创建，再确认允许重试。' : '',
-      title: prev.uncertain ? prev.title :
+      title: prev.title ||
         '[TopicPage] ' + stage + ' 失败：' + owner + '/' + repo,
-      body: prev.uncertain ? prev.body :
+      body: prev.body ||
         '页面：/topic/' + owner + '/' + repo + '\n阶段：' + stage +
         '\nHTTP：' + (issueError.status || 'unknown') +
         '\n说明：' + issueError.message.slice(0, 600) +
@@ -252,7 +264,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (writeAbort.current || !api.reportAvailable || !authenticated || report.pending || report.checking ||
-        report.uncertain || !report.proof || !report.title.trim() ||
+        report.uncertain || !report.proof || Date.now()>=report.proofDeadline || !report.title.trim() ||
         !report.body.trim()) return
     const controller = new AbortController()
     writeAbort.current = controller
@@ -261,13 +273,14 @@ export default function TopicPageContainer({ owner, repo, api }: {
       const url = await api.submitReport(route,
         { title: report.title, body: report.body }, report.proof, controller.signal)
       if (!controller.signal.aborted) setReport(prev =>
-        ({ ...prev, open: false, pending: false, proof: '', url }))
+        ({ ...EMPTY_REPORT, url }))
     } catch (error) {
       if (!controller.signal.aborted) {
         const failure = asError(error, 'report')
         setReport(prev => ({
           ...prev, pending: false, uncertain: failure.outcomeUnknown === true,
-          proof: failure.outcomeUnknown ? '' : prev.proof,
+          proof: failure.outcomeUnknown || [401,403,404,410].includes(failure.status??0) ? '' : prev.proof,
+          proofDeadline: failure.outcomeUnknown || [401,403,404,410].includes(failure.status??0) ? 0 : prev.proofDeadline,
           message: failure.message + (failure.outcomeUnknown ?
             '。请在 GitHub 核查后，明确点击“已核查，允许再次提交”。' :
             '。草稿已保留，请修改或稍后重试。'),
@@ -302,14 +315,15 @@ export default function TopicPageContainer({ owner, repo, api }: {
     }}
     report={report} canReport={authenticated && Boolean(state.error)}
     writeEnabled={authenticated&&api.reportAvailable && !!report.proof &&
-      !report.uncertain && !report.checking}
+      !report.uncertain && !report.checking && Date.now()<report.proofDeadline}
     onRetry={() => setRevision(n => n + 1)}
     onOpenReport={openReport}
     onCloseReport={() => {
       proofAbort.current?.abort()
-      if (!report.pending) setReport(prev => ({ ...prev, open: false, checking: false }))
+      if (!report.pending) setReport(prev => ({ ...prev, open: false, checking: false,proof:'',proofDeadline:0 }))
     }}
     onConfirmUnknown={acknowledgeUnknown}
+    onRecheckReport={()=>{void checkReportTarget()}}
     onReportTitleChange={title => setReport(prev => ({ ...prev, title }))}
     onReportBodyChange={body => setReport(prev => ({ ...prev, body }))}
     onSubmitReport={event => { void submitReport(event) }}/>
