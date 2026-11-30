@@ -41,7 +41,7 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<number|n
     try{
       const current=readWriteCheck(scope)
       if(resume){
-        if(current?.state!=='pending'||kind!=='venture-init'||current.operation!==initial.operation)throw Error('原初始化核查记录不可用')
+        if(current?.state!=='pending'||kind!=='venture-init'||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch||current.issueNumber!==initial.issueNumber)throw Error('原初始化核查记录不可用')
       }else if(current&&current.state!=='confirmed')throw Error('上次提交仍需在 GitHub 核查')
       putWriteCheck(scope,initial)
       setRecords(old=>({...old,[kind]:initial}))

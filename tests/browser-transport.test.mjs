@@ -256,3 +256,15 @@ test('member successful receipt requires actual status, same repository and exac
  const network=exchange([json(receipt,201)])
  assert.deepEqual(await repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19,'mira'),receipt)
 })
+
+test('original initialization check accepts only exact operation and repository Issue evidence',async()=>{
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a',signal=new AbortController().signal,importId='c'.repeat(64)
+ const valid={state:'operation_found',operation,outcomeUnknown:true,issueNumber:22,issueUrl:'https://github.com/collective/ledger/issues/22'}
+ for(const body of [{...valid,issueUrl:'https://github.com/other/repo/issues/22'},{...valid,operation:'other'},{state:'operation_not_found',operation,outcomeUnknown:true,issueNumber:22}]){
+  const network=exchange([json(body)])
+  await assert.rejects(config(network.request).checkInitialization(target.owner,target.repo,operation,importId,signal,{...context,expectedFileSha:null}),{status:502,outcomeUnknown:true})
+ }
+ const network=exchange([json(valid)])
+ assert.deepEqual(await config(network.request).checkInitialization(target.owner,target.repo,operation,importId,signal,{...context,expectedFileSha:null}),valid)
+ network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,...confirmedContext,expectedFileSha:null,action:'check_initialize',operation,importId}}],signal)
+})

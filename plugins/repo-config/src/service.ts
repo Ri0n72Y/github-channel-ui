@@ -339,13 +339,13 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
   }
   if(action==='publish_update'){
     if(data.state==='partial_failure'){
-      if(typeof data.error!=='string'||data.outcomeUnknown!==true)throw Error('运营发布响应不完整')
+      if(typeof data.error!=='string'||data.outcomeUnknown!==true||Object.keys(data).some(k=>!['state','error','outcomeUnknown','issueUrl'].includes(k)))throw Error('运营发布响应不完整')
       if(data.issueUrl!==undefined&&!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+issueNumber+'$')))throw Error('运营核查来源无效')
       result={state:'partial_failure',error:data.error,outcomeUnknown:true,...(typeof data.issueUrl==='string'?{issueUrl:data.issueUrl}:{})}
     }else{
       const c=responseObject(data.comment)
-      if(data.state!=='published'||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
-        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||(c.author!==null&&typeof c.author!=='string')||
+      if(data.state!=='published'||Object.keys(data).some(k=>!['state','comment','outcomeUnknown'].includes(k))||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
+        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||Date.parse(c.updatedAt)<Date.parse(c.createdAt)||(c.author!==null&&typeof c.author!=='string')||
         !sameRepo(c.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+c.id+'$')))throw Error('运营评论来源无效')
       result={state:'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,url:c.url}}
     }

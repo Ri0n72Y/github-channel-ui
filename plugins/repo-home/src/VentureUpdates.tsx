@@ -8,7 +8,7 @@ import {SafeMarkdown} from './SafeMarkdown'
 import type {RepoFeedPage} from './service'
 import styles from './RepoHome.module.css'
 const kinds=['venture-update'] as const
-const states:Record<string,string>={config_missing:'Venture 尚未初始化。',invalid_config:'Venture 配置无效。',source_invalid:'运营 Issue 不存在或来源无效。',source_unlocked:'运营 Issue 未锁定，暂不可发布。',snapshot_incomplete:'运营动态读取不完整，请核查 GitHub 原文。',sync_branch_missing:'默认分支不可用。',closed:'运营 Issue 已关闭，保留历史动态。'}
+const states:Record<string,string>={config_missing:'Venture 尚未初始化。',invalid_config:'Venture 配置无效。',source_invalid:'运营 Issue 不存在或来源无效。',source_unlocked:'运营 Issue 未锁定，暂不可发布。',snapshot_incomplete:'无法完整读取运营动态，本次不展示评论或开放发布，请查看 GitHub 原文。',sync_branch_missing:'默认分支不可用。',closed:'运营 Issue 已关闭，保留历史动态。'}
 export default function VentureUpdates({owner,repo,api,fixture,feed,accessBlocked,loading,error,onReload}:{owner:string;repo:string;api:RepoConfigApi;fixture:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;onReload:()=>void}){
  const [draft,setDraft]=useState(''),[cap,setCap]=useState<ConfigSnapshot|null>(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[receipt,setReceipt]=useState<{actor:number;url:string}|null>(null)
  const capAbort=useRef<AbortController|null>(null),saved=useRef<{actor:number;text:string;receipt:{actor:number;url:string}|null;notice:string}|null>(null),live=useRef({draft,receipt,notice});live.current={draft,receipt,notice}
@@ -16,7 +16,7 @@ export default function VentureUpdates({owner,repo,api,fixture,feed,accessBlocke
    if(actor)saved.current={actor,text:live.current.draft,receipt:live.current.receipt,notice:live.current.notice}
    capAbort.current?.abort();setCap(null);setDraft('');setProblem('');setNotice('');setReceipt(null)
  })
- const ready=!accessBlocked&&feed?.state==='ready'&&feed.repositoryAccess==='installed'&&feed.issue?.locked===true
+ const ready=!accessBlocked&&!loading&&!error&&feed?.state==='ready'&&feed.repositoryAccess==='installed'&&feed.issue?.locked===true
  useEffect(()=>{
    if(writes.checking)return
    if(saved.current?.actor===writes.actor){setDraft(saved.current.text);setReceipt(saved.current.receipt);setNotice(saved.current.notice)}

@@ -47,8 +47,8 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const validation=parseVentureConfig(draft,owner,repo)
   const changed=draft!==(snapshot?.configText??'')
   const plan=snapshot?.plan
-  const canSave=effective.state==='ready'&&!blocked&&!anyLock&&cap?.canSaveConfig===true&&changed&&validation.state==='ready'&&snapshot?.configText!=null
-  const canSync=effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
+  const canSave=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&cap?.canSaveConfig===true&&changed&&validation.state==='ready'&&snapshot?.configText!=null
+  const canSync=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
   function reload(discard=false){
     if(writes.pending||loading)return
     if(discard&&dirty.current&&!window.confirm('重新读取将放弃当前草稿，继续？'))return
@@ -133,7 +133,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}</p>}
     {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
     {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'写入结果未知，等待核查':record.state==='pending_pr'?'等待 GitHub 审核与合并':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
-    {record.operation&&<p>初始化操作标识：<code>{record.operation}</code>{record.issueNumber&&' · Issue #'+record.issueNumber}</p>}
+    {record.operation&&<p>初始化操作标识：<code>{record.operation}</code>{record.issueNumber&&<> · <a href={github+'/issues/'+record.issueNumber} target="_blank" rel="noreferrer">原运营 Issue #{record.issueNumber}</a></>}</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
     {result&&<p role="status">{result.state==='operation_found'?'已找到原运营 Issue，请确认继续原初始化':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?'设置尚未确认生效':result.state==='sync_pending'?'设置已提交，请核对频道同步':result.state}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看 PR</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看运营 Issue</a>}</p>}
     </section>
@@ -146,7 +146,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     </section>}
     <div className={styles.configGrid}>
     {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>编辑项目设置</h2>
-      <label className={styles.editorLabel} htmlFor="repo-config-source">设置文件（高级 YAML）</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={effective.state!=='ready'||blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
+      <label className={styles.editorLabel} htmlFor="repo-config-source">设置文件（高级 YAML）</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={snapshot?.state==='invalid_config'||effective.state!=='ready'||blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
       {validation.state==='invalid_config'&&<p role="alert">{validation.error}</p>}
       <p>离开或重新登录前，请复制尚未提交的草稿。</p>{snapshot?.state!=='invalid_config'&&<div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>提交 Config 变更</button></div>}
     </section>}

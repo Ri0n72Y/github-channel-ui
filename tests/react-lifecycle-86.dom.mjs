@@ -2106,7 +2106,7 @@ test('confirmed publication navigates before reads succeed, retains scoped recei
   assert.equal(remote.posts().length,1)
   status=404
   await app.go('/sample/repo/issues/49',{state:receipt})
-  assert.doesNotMatch(app.host.textContent,/Issue 已创建/)
+  assert.doesNotMatch(app.host.textContent,/动态已发布/)
   assert.match(app.host.textContent,/404/)
  }finally{await app.close();localStorage.removeItem(publishKey)}
 })
@@ -2301,7 +2301,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await fillPublication(page,'Newer title','Newer unsaved body')
   pending.resolve(Response.json({issue:{number:75,html_url:'https://github.com/sample/repo/issues/75'},channel:{label:'channel:ideas',state:'not_associated'}},{status:201}));await flush()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/动态已发布 · #75/)
+  assert.match(page.host.textContent,/Issue 已创建 · #75/)
   assert.match(page.host.textContent,/无法保存本机草稿/)
   assert.equal(page.host.querySelector('form'),null)
   for(const [id,value] of [['#unsaved-issue-title','Newer title'],['#unsaved-issue-body','Newer unsaved body']]){
@@ -2986,4 +2986,71 @@ test('member wrong actor success remains pending; definite 422/409 allows manual
    assert.equal(j.app.host.querySelector('button[type="submit"]').disabled,status===201)
   }finally{await j.app.close()}
  }
+})
+
+test('Venture publication binds pending original Issue across changed feed and actor remount',async()=>{
+ const Updates=(await server.ssrLoadModule('/plugins/repo-home/src/VentureUpdates.tsx')).default
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=123,number=12,posts=[]
+ const api=createRepoConfigApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'}})
+  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  assert.equal(u.pathname,'/api/repo-feed');posts.push(JSON.parse(init.body));throw Error('controlled lost response')
+ })
+ const feed=()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:'open'},url:'https://github.com/sample/repo/issues/'+number})
+ const open=()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,feed:feed(),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update'}
+ let app=await open()
+ try{
+  await flush()
+  await act(async()=>input(app.host.querySelector('textarea'),'private draft to publish'))
+  await act(async()=>formSubmit(app.host));await flush()
+  assert.equal(posts.length,1);assert.equal(posts[0].issueNumber,12)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
+  assert.match(app.host.querySelector('[aria-label="保留的运营草稿"]').textContent,/private draft/)
+  await app.close();number=27;app=await open();await flush()
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'))
+  assert.equal(app.host.querySelector('form'),null);assert.equal(posts.length,1)
+  actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'),null)
+  assert.ok(app.host.querySelector('form'));assert.equal(app.host.querySelector('textarea').value,'')
+  assert.equal(posts.length,1)
+ }finally{await app.close()}
+})
+test('confirmed Venture publication keeps source when ledger persistence and feed reload fail',async()=>{
+ const Updates=(await server.ssrLoadModule('/plugins/repo-home/src/VentureUpdates.tsx')).default
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=123,posts=0
+ const source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
+ const api=createRepoConfigApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'}})
+  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  assert.equal(u.pathname,'/api/repo-feed');posts++;const payload=JSON.parse(init.body)
+  return Response.json({state:'published',comment:{id:77,body:payload.content,author:'operator',createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z',url:commentUrl}})
+ })
+ function Page(){
+  const [error,setError]=React.useState('')
+  return h(Updates,{owner:'sample',repo:'repo',api,fixture:false,feed:error?null:{state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source},accessBlocked:false,loading:false,error,onReload:()=>setError('controlled readback failure')})
+ }
+ const app=await mount('/sample/repo','/:owner/:repo',Page,{})
+ const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
+ try{
+  await flush();await act(async()=>input(app.host.querySelector('textarea'),'confirmed text'))
+  let writes=0
+  proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
+  try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
+  assert.equal(posts,1);assert.match(app.host.textContent,/运营动态已发布，但核查记录保存失败/)
+  assert.match(app.host.textContent,/controlled readback failure/)
+  assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'))
+  assert.deepEqual(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}),{state:'pending',issueNumber:12,source})
+  assert.equal(app.host.querySelector('form'),null)
+  actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null)
+  assert.equal(posts,1)
+ }finally{proto.setItem=original;await app.close()}
 })
