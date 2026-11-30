@@ -219,3 +219,31 @@ test('concurrent session reads share one transport without sharing an aborted ca
  finish(Response.json({authenticated:false}))
  assert.equal(await third,false)
 })
+
+test('session change cancels every pending session caller and ignores old transport completion',async()=>{
+ const {readSessionStatus}=await vite.ssrLoadModule('/plugins/github-access/src/access.ts')
+ const {emitSessionChanged}=await vite.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const previous=globalThis.window
+ globalThis.window=new EventTarget()
+ try{
+  const requests=[]
+  const request=(_url,init)=>new Promise(resolve=>requests.push({resolve,signal:init.signal}))
+  const one=readSessionStatus(signal(),request),two=readSessionStatus(signal(),request)
+  const rejected=Promise.all([assert.rejects(one,{name:'AbortError'}),assert.rejects(two,{name:'AbortError'})])
+  emitSessionChanged();await rejected
+  assert.equal(requests.length,1);assert.equal(requests[0].signal.aborted,true)
+  const next=readSessionStatus(signal(),request)
+  requests[0].resolve(Response.json({authenticated:true}))
+  requests[1].resolve(Response.json({authenticated:false}))
+  assert.equal(await next,false)
+  const abandoned=new AbortController(),other=new AbortController()
+  const a=readSessionStatus(abandoned.signal,request),b=readSessionStatus(other.signal,request)
+  const all=Promise.all([assert.rejects(a,{name:'AbortError'}),assert.rejects(b,{name:'AbortError'})])
+  abandoned.abort();other.abort();await all
+  assert.equal(requests[2].signal.aborted,true)
+  const fresh=readSessionStatus(signal(),request)
+  requests[2].resolve(Response.json({authenticated:false}))
+  requests[3].resolve(Response.json({authenticated:true}))
+  assert.equal(await fresh,true)
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
+})

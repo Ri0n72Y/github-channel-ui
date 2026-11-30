@@ -377,6 +377,12 @@ test('Config rejected saves preserve the draft; an acknowledged PR suppresses fu
    assert.equal(app.host.querySelector('button[type="submit"]').disabled,false)
    await act(async()=>formSubmit(app.host))
    assert.match(app.host.textContent,message)
+   if(message.source==='Permission denied'){
+    assert.equal(app.host.querySelector('form'),null)
+    assert.match(app.host.querySelector('[aria-label="Config YAML 只读预览"]').textContent,/reviewed change/)
+    assert.equal(j.posts().length,1)
+    await act(async()=>buttonWith(app.host,'重新核验写入权限').click());await flush()
+   }
    assert.equal(app.host.querySelector('textarea').value,draft)
    assert.doesNotMatch(app.host.textContent,/写入结果未知/)
   }
@@ -1446,7 +1452,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
   defaultBranch:'main',allowedRepositories:[]}
  const draft='topic: edited-topic\nwhitelist: false\n'
- let nextRead=()=>Promise.resolve(baseline),writes=0
+ let nextRead=()=>Promise.resolve(baseline),writes=0,current=baseline
  const refreshes=[]
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const requests=[]
@@ -1459,7 +1465,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
    assert.equal(url.searchParams.get('owner'),'sample')
    assert.equal(url.searchParams.get('repo'),'repo')
    if(url.searchParams.get('refresh')==='1')refreshes.push(init.signal)
-   try{return Response.json(await nextRead())}
+   try{current=await nextRead();return Response.json(current)}
    catch(error){return Response.json({error:error.message,stage:'source'},{status:503})}
   }
   if(url.pathname==='/api/topic-projects'&&method==='GET'){
@@ -1469,6 +1475,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
    return Response.json({page:1,offset:0,perPage:100,totalCount:0,
     hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
   }
+  if(url.pathname==='/api/topic-config'&&method==='GET')return Response.json({state:'ready',target:'sample/repo',branch:current.defaultBranch,headSha:current.headSha,fileSha:current.configSha,mode:'pr',canSave:true})
   if(url.pathname==='/api/topic-config'&&method==='POST'){
    writes++
    assert.equal(init.credentials,'same-origin')
@@ -1484,7 +1491,9 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
  const save=()=>button('确认提交配置')
  const recheck=()=>button('重新检查默认分支配置')
+ const authorize=async()=>{await act(async()=>button('检查活动管理权限').click());await flush()}
  try{
+  assert.equal(field(),null);await authorize()
   assert.equal(field().value,baseline.configText)
   await act(async()=>input(field(),draft))
   await act(async()=>save().click())
@@ -1498,6 +1507,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   assert.ok(refreshes.length>0)
   same.resolve(baseline)
   await flush()
+  assert.equal(field(),null);await authorize()
   assert.equal(field().value,draft)
   assert.ok(save().disabled)
   await act(async()=>save().click())
@@ -1510,12 +1520,14 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   nextRead=()=>Promise.resolve(baseline)
   await act(async()=>button('重新加载').click())
   await flush()
+  assert.equal(field(),null);await authorize()
   assert.equal(field().value,draft)
   assert.ok(save().disabled)
   nextRead=()=>Promise.resolve({...baseline,headSha:'c'.repeat(40),configSha:'d'.repeat(40),
    configText:'topic: remote-topic\nwhitelist: false\n',config:{topic:'remote-topic',whitelist:false}})
   await act(async()=>recheck().click())
   await flush()
+  assert.equal(field(),null);await authorize()
   assert.equal(field().value,draft)
   assert.equal(save().disabled,false)
   assert.equal(writes,1)
@@ -2029,7 +2041,7 @@ test('channel publication preserves the scoped login and distinguishes confirmed
    if(state==='denied'||state==='unknown'){
     assert.match(app.host.textContent,state==='denied'?/尚未创建动态/:/发布结果尚未确认/)
     assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'Channel idea',description:'Draft body'})
-    assert.equal(Boolean(app.host.querySelector('form')),state==='denied')
+    assert.equal(app.host.querySelector('form'),null)
    }else{
     await app.settleRoute()
     assert.equal(app.location().pathname,'/sample/repo/issues/52')
@@ -2563,4 +2575,115 @@ test('L01 channel publication requires push while ordinary Issue publication onl
  try{assert.ok(ordinary.host.querySelector('#create-issue-title'))}finally{await ordinary.close()}
  const channel=await mount('/sample/repo/issues/new?channel=ideas','/:owner/:repo/issues/new',CreateIssue,{api})
  try{assert.equal(channel.host.querySelector('form'),null);assert.match(channel.host.textContent,/仓库写权限/)}finally{await channel.close()}
+})
+
+test('L01 publication same-route channel switch invalidates old evidence before verification settles',async()=>{
+ localStorage.removeItem(publishKey)
+ let proof=null,push=false,writes=0
+ const api={getSession:async()=>true,verify:async(o,r)=>proof?proof.promise:verifiedRepo(o,r,push),createIssue:async()=>{writes++;throw Object.assign(Error('permission revoked'),{status:403})}}
+ const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
+ try{
+  await fillPublication(app,'same repository','retained draft')
+  proof=deferred()
+  await app.go('/sample/repo/issues/new?channel=ideas')
+  assert.equal(app.host.querySelector('form'),null);assert.equal(writes,0)
+  const old=proof
+  proof=deferred();await app.go('/sample/repo/issues/new?channel=other')
+  await act(async()=>old.resolve(verifiedRepo('sample','repo',true)));await flush()
+  assert.equal(app.host.querySelector('form'),null)
+  await act(async()=>proof.resolve(verifiedRepo('sample','repo',false)));await flush()
+  assert.equal(app.host.querySelector('form'),null)
+  proof=null;push=true
+  await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
+  assert.equal(app.host.querySelector('#create-issue-title').value,'same repository')
+  await act(async()=>formSubmit(app.host));await flush()
+  assert.equal(writes,1);assert.equal(app.host.querySelector('form'),null)
+  assert.match(app.host.textContent,/permission revoked/)
+  await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
+  assert.equal(app.host.querySelector('#create-issue-body').value,'retained draft')
+  assert.equal(writes,1)
+ }finally{await app.close();localStorage.removeItem(publishKey)}
+})
+
+test('L01 Issue definitive permission denial closes tools; in-flight session change retains same actor unknown lock',async()=>{
+ let stage='denied',userId=1,signedIn=true
+ const late=deferred()
+ const svc=issueService({session:()=>signedIn,userId:()=>userId,postComment:async()=>{
+  if(stage==='denied')throw Object.assign(Error('permission revoked'),{status:403})
+  return late.promise
+ }})
+ const app=await issueMount(svc)
+ try{
+  await act(async()=>input(replyArea(app),'private draft'))
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(replyArea(app),null)
+  assert.match(app.host.querySelector('[aria-label="保留的评论草稿"]').textContent,/private draft/)
+  await act(async()=>buttonWith(app.host,'重新核验写入权限').click());await flush()
+  assert.equal(replyArea(app).value,'private draft');assert.equal(svc.writes.length,1)
+  stage='pending'
+  await act(async()=>replySend(app).click());await flush()
+  signedIn=false;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(replyArea(app),null);assert.ok(svc.writes[1].signal.aborted)
+  signedIn=true;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.match(app.host.textContent,/提交状态未知/)
+  await act(async()=>input(replyArea(app),'new input'))
+  assert.equal(replySend(app).disabled,true)
+  await act(async()=>late.resolve({id:999}));await flush()
+  assert.equal(replySend(app).disabled,true);assert.equal(svc.writes.length,2)
+  userId=2;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(replyArea(app).value,'')
+  assert.doesNotMatch(app.host.textContent,/private draft|new input/)
+  await act(async()=>input(replyArea(app),'different actor'))
+  assert.equal(replySend(app).disabled,false)
+ }finally{await app.close()}
+})
+
+test('L01 member permission denial preserves read-only fields and requires manual fresh capability',async()=>{
+ const j=await memberJourney(()=>Response.json({error:'permission revoked'},{status:403}))
+ const {app}=j
+ try{
+  await act(async()=>input(app.host.querySelector('input[required]'),'Alice'))
+  await act(async()=>formSubmit(app.host));await flush()
+  assert.equal(app.host.querySelector('form'),null)
+  assert.match(app.host.querySelector('[aria-label="保留的成员草稿"]').textContent,/Alice/)
+  await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
+  assert.equal(app.host.querySelector('input[required]').value,'Alice')
+  assert.equal(j.posts().length,1)
+ }finally{await app.close()}
+})
+
+test('L01 Topic report 403 invalidates proof, close/reopen and manual check retain same-actor draft without POST replay',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ let checks=0,writes=0,actor='alice',pending=null
+ const api=createTopicPageApi(async(address,init={})=>{
+  const url=new URL(address,'https://local.test')
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{login:actor,avatarUrl:null}})
+  if(url.pathname==='/api/topic-page')return Response.json({error:'source unavailable'},{status:503})
+  if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){checks++;return pending?pending.promise:Response.json({state:'ready',proof:'proof-'+checks})}
+  if(url.pathname==='/api/topic-report'&&init.method==='POST'){writes++;return Response.json({error:'proof expired'},{status:403})}
+  throw Error('unexpected request '+address)
+ })
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const dialog=()=>app.host.querySelector('[role="dialog"]')
+ const open=async()=>{await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()}
+ try{
+  await open()
+  await act(async()=>input(dialog().querySelector('textarea'),'retain my edited report'))
+  await act(async()=>formSubmit(dialog()));await flush()
+  assert.equal(dialog().querySelector('form'),null);assert.match(dialog().textContent,/proof expired/)
+  assert.match(dialog().textContent,/retain my edited report/)
+  pending=deferred()
+  await act(async()=>buttonWith(dialog(),'重新核验报告权限').click());await flush()
+  assert.equal(dialog().querySelector('form'),null)
+  await act(async()=>pending.resolve(Response.json({state:'ready',proof:'new-proof'})));await flush();pending=null
+  assert.equal(dialog().querySelector('textarea').value,'retain my edited report')
+  await act(async()=>buttonWith(dialog(),'关闭').click());await open()
+  assert.equal(dialog().querySelector('textarea').value,'retain my edited report')
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();await open()
+  assert.equal(dialog().querySelector('textarea').value,'retain my edited report')
+  actor='bob';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();await open()
+  assert.doesNotMatch(dialog().querySelector('textarea').value,/retain my edited report/)
+  assert.equal(writes,1)
+ }finally{await app.close()}
 })

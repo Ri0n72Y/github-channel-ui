@@ -46,6 +46,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const actor=useRef<string|null>(null)
   const actorDraft=useRef<{actor:string;title:string;body:string;config:string;dirty:boolean}|null>(null)
   const currentDraft=useRef({title:'',body:'',config:'',dirty:false})
+  const sourceText=useRef('')
   const capabilityAbort=useRef<AbortController|null>(null)
   const [capability,setCapability]=useState<{scope:string;value:TopicConfigCapability}|null>(null)
   const [checkingCapability,setCheckingCapability]=useState(false)
@@ -54,12 +55,12 @@ export default function TopicPageContainer({ owner, repo, api }: {
     actor.current=null
     setAuthenticated(false)
     capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
-    draftDirty.current=false;setDraft('')
+    draftDirty.current=false;setDraft(sourceText.current)
     proofAbort.current?.abort()
     const reportPending=Boolean(writeAbort.current)
     const configPending=Boolean(configAbort.current)
     writeAbort.current?.abort();configAbort.current?.abort()
-    // No stable operator identifier is supplied by this session port. Do not expose old drafts to a new session.
+    // Keep drafts detached until the same public session actor is freshly confirmed.
     setReport(prev => ({ ...EMPTY_REPORT, uncertain:prev.uncertain||reportPending, url:prev.url,
       message:prev.uncertain||reportPending?'上次提交结果未知，请先核查 GitHub。':'' }))
     if(configPending)setConfigUncertain(true)
@@ -80,6 +81,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const moreAbort = useRef<AbortController | null>(null)
   const moreLoading = useRef(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
+  sourceText.current=state.snapshot?.configText??sourceText.current
   currentDraft.current={title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
   const capabilityScope=JSON.stringify([owner,repo,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
   const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
@@ -203,8 +205,8 @@ export default function TopicPageContainer({ owner, repo, api }: {
       if(value.authenticated&&value.actor&&saved?.actor===value.actor){
         setReport(prev=>({...prev,title:saved.title,body:saved.body}))
         if(saved.dirty){draftDirty.current=true;setDraft(saved.config)}
-        else setDraft(state.snapshot?.configText??'')
-      }else if(value.authenticated)setDraft(state.snapshot?.configText??'')
+        else setDraft(sourceText.current)
+      }else if(value.authenticated&&sessionRevision>0)setDraft(sourceText.current)
       if(value.authenticated)actorDraft.current=null
     }).catch(() => {
       if (!abort.signal.aborted) setAuthenticated(false)

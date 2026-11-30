@@ -313,3 +313,21 @@ test('protected Topic edits remain pending, reuse the same open PR, and isolate 
   assert.equal(mutations().length,6)
   assert.ok(mutations().every(c=>c.auth==='Bearer user-token'))
 })
+
+test('explicit Topic config capability is read-only, exact target and actual default branch, and fails closed',async()=>{
+ for(const [args,status,mode] of [[{},200,'commit'],[{protectedBranch:true},200,'pr'],[{protectedBranch:true,appPrWrite:false},403],[{appWrite:false},403],[{userPush:false},403],[{notMember:true},403],[{revoked:true},403],[{rulesFailure:true},403]]){
+  const mock=configMock(args),invalidated=[]
+  const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher,invalidate:(...args)=>invalidated.push(args)})
+  const headers=new Headers({cookie:http.post('/api/topic-config',{}).headers.get('cookie')})
+  const response=await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers}))
+  assert.equal(response.status,status,JSON.stringify(args))
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  if(status===200)assert.deepEqual(await response.json(),{state:'ready',target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:null,mode,canSave:true})
+  assert.ok(mock.calls.every(c=>c.method==='GET'))
+  assert.equal(invalidated.length,0)
+ }
+ const mock=configMock()
+ const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher})
+ assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1'))).status,401)
+ assert.deepEqual(mock.calls,[])
+})

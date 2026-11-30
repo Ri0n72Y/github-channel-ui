@@ -241,6 +241,7 @@ test('Config registered route isolates draft and late write result between repos
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/提交 Config 变更/,'alpha editor')
+    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())
     const field=view.host.querySelector('textarea')
     const draft=field.value+'\n# alpha-only edit'
     await act(async()=>{
@@ -275,6 +276,7 @@ test('Topic registered source route clears old draft and aborts previous metadat
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
   const api={reportAvailable:false,getSession:async()=>true,
+    getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),mode:'commit',canSave:true}),
     getSnapshot(route,signal,refresh){
       assert.equal(route.owner,'sample')
       if(route.repo==='alpha'&&refresh){oldSignal=signal;return pending}
@@ -297,10 +299,12 @@ test('Topic registered source route clears old draft and aborts previous metadat
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/beta activity/,'beta loaded')
     assert.equal(oldSignal.aborted,true)
-    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,snapshot('beta').configText)
     await act(async()=>resolveOld(snapshot('alpha')))
     assert.doesNotMatch(view.host.textContent,/alpha activity/)
-    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,snapshot('beta').configText)
   }finally{await view?.close();await runtime.dispose()}
 })
 
