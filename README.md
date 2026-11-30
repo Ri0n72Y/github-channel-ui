@@ -10,6 +10,8 @@ The real root `/` accepts exact GitHub repository, Issue, Issue-list, new-Issue 
 
 `/playground` lists seven explicit Fixture entries; `/playground/:slug` and linked fixture routes use controlled mock services. Fixture routes do not demonstrate production OAuth, real writes or serverless deployment.
 
+Repository configuration starts at `/:owner/:repo/config`, with Venture, LabourChain and Topic subpages. Venture uses `venture.config.yaml` on the actual default branch for operations, members and discussion channels; ordinary Issues remain independent. The standalone `/repository-create` plugin creates a repository through the existing authorized GitHub workflow. LabourChain settings are read-only in this iteration.
+
 The reusable renderer has no global product Header or Navigator; theme and session controls can be placed through its public exports.
 
 ## Source and verification
