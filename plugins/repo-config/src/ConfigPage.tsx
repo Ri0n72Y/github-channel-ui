@@ -215,7 +215,7 @@ export default function ConfigPage({ api, owner, repo, helpHref }: {
     }
   }
 
-  return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>{if(!busy){setError('');setRevision(n=>n+1)}}}/>: (readOnly||(values.config==='unknown'&&snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>{if(!busy&&!loading){setError('');setRevision(n=>n+1)}}} retryDisabled={busy||loading}/>}
+  return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>{if(!busy){setError('');setRevision(n=>n+1)}}}/>: (readOnly||(values.config==='unknown'&&snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>{if(!busy&&!loading){discardOnRefresh.current=false;setError('');setRevision(n=>n+1)}}} retryDisabled={busy||loading}/>}
     <ConfigView
     owner={owner}
     repo={repo}

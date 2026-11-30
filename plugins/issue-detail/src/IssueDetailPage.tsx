@@ -1,3 +1,4 @@
+import { mergeRepositoryAccess } from '../../github-access/src/repository-access'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { readPublicationReceipt, publicationChannelMessage } from '../../repo-issues/src/publication-receipt'
 import { loginHref } from '../../github-access/src/access'
@@ -135,8 +136,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
         if (!loaded) throw issueRequestError('该地址不是有效的 GitHub Issue', 404)
         const { issue, first } = loaded
         if (current !== revision.current || abort.signal.aborted) return
-        observe('detail',issue.repositoryAccess)
-        observe('comments',first.repositoryAccess)
+        let commentEvidence=mergeRepositoryAccess(first.repositoryAccess)
         let page = 1, hasMore = first.hasMore
         const comments = [...first.items]
         while (page < pageLimit && hasMore) {
@@ -144,12 +144,14 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
           const next = await service.getComments(owner, repo, numberValue, page + 1, abort.signal)
           abort.signal.throwIfAborted()
           if (current !== revision.current) return
-          observe('comments',next.repositoryAccess)
+          commentEvidence=mergeRepositoryAccess(commentEvidence,next.repositoryAccess)
           comments.push(...next.items)
           page++
           hasMore = next.hasMore
         }
         if (current !== revision.current || abort.signal.aborted) return
+        observe('detail',issue.repositoryAccess)
+        observe('comments',commentEvidence)
         if(published && publishedRefresh.current===published){setNotices(previous=>{
           const current=previous[published.kind]
           return current?.url===published.url?{...previous,[published.kind]:{...current,message:'已发表；讨论列表已重新读取。'}}:previous

@@ -7,7 +7,7 @@ export function useRepoAccess(scope:string){
   const [evidence,setEvidence]=useState<{scope:string;values:Record<string,RepositoryAccess>}|null>(null)
   const observe=useCallback((source:string,value:RepositoryAccess|undefined)=>{
     setEvidence(old=>{
-      const values=old?.scope===scope?old.values:{}
+      const values:Record<string,RepositoryAccess>=old?.scope===scope?old.values:{}
       const next=source in values?mergeRepositoryAccess(values[source],value):mergeRepositoryAccess(value)
       return {scope,values:{...values,[source]:next}}
     })

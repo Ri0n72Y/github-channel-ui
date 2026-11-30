@@ -75,7 +75,7 @@ function fakeGitHub(options = {}) {
       return options.commentsResponse || reply(200, [])
     if (path === '/repos/collective/ledger/labels' && method === 'GET') return reply(200, [])
     if (path === '/repos/collective/ledger/issues' && method === 'GET')
-      return reply(200, [{ id: 2, number: 2, title: 'A normal Issue', state: 'open', comments: 0, html_url: 'https://github.com/collective/ledger/issues/2' }])
+      return reply(200, [{ id: 2, number: 2, title: 'A normal Issue', state: 'open', labels: [], comments: 0, html_url: 'https://github.com/collective/ledger/issues/2' }])
     throw Error('Unexpected mocked GitHub call ' + method + ' ' + path)
   })
   return { fetcher, calls }

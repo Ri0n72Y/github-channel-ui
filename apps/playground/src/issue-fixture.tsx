@@ -15,7 +15,7 @@ const comment = (id: number, body: string, owner: string, repo: string, number: 
   created_at: '2026-11-01T00:00:00Z', user: { login: 'fixture-user' },
 })
 const pages = new Map<string, GithubComment[]>()
-const fixtureOwners = ['sample', 'sample-no-config', 'sample-bad-config']
+const fixtureOwners = ['sample', 'sample-no-config', 'sample-bad-config', 'sample-unconfirmed']
 function data(owner: string, repo: string, number: number): GithubComment[] {
   const key = owner + '/' + repo + '/' + number
   if (pages.has(key)) return pages.get(key)!
@@ -50,7 +50,7 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
       if (number === 6) throw issueRequestError('Fixture upstream unavailable', 502)
       if (number === 7) throw issueRequestError('Fixture access denied', 403)
       const issue: GithubIssue = {
-        repositoryAccess: 'installed', number, title: '受控 Issue #' + number,
+        repositoryAccess: owner==='sample-unconfirmed'?'unconfirmed':'installed', number, title: '受控 Issue #' + number,
         body: '这是一份完整的模拟 GitHub Issue 正文。',
         state: number === 2 ? 'closed' : 'open',
         html_url: 'https://github.com/' + owner + '/' + repo + '/issues/' + number,
@@ -81,11 +81,12 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
         throw issueRequestError('Fixture 404', 404)
       }
       const items = data(owner, repo, number).slice((page - 1) * 100, page * 100)
-      return { repositoryAccess:'installed' as const, items, hasMore: page * 100 < data(owner, repo, number).length }
+      return { repositoryAccess:owner==='sample-unconfirmed'?'unconfirmed' as const:'installed' as const, items, hasMore: page * 100 < data(owner, repo, number).length }
     },
     async getSession(signal) { await wait(signal); return loggedIn },
     async verify(owner, repo, signal) {
       await wait(signal)
+      if (owner==='sample-unconfirmed') throw issueRequestError('Fixture repository is not authorized',403)
       if (!loggedIn) throw issueRequestError('Fixture OAuth required', 401, true)
       return { user: { id: 1, login: 'fixture-user' },
         repository: { full_name: owner + '/' + repo, accessible: true,
@@ -93,6 +94,7 @@ export function createIssueFixtureService(loggedIn: boolean): IssueDetailApi {
     },
     async postComment(owner, repo, number, body, signal) {
       await wait(signal)
+      if (owner==='sample-unconfirmed') throw issueRequestError('Fixture repository is not authorized',403)
       if (!loggedIn) throw issueRequestError('Fixture OAuth required', 401, true)
       if (body.includes('FAIL_POST')) throw issueRequestError('Fixture write rejected', 403)
       const item = comment(9000 + data(owner, repo, number).length, body,
@@ -126,6 +128,7 @@ export function createIssueFixtureControls(unload: () => void) {
               #{n} {label}</Link></li>)}
             <li><Link to="/sample-no-config/repo/issues/1?issueFixture=1">
               缺少 Config 的普通 Issue</Link></li>
+            <li><Link to="/sample-unconfirmed/repo/issues/1?issueFixture=1">未授权公开 Issue（只读）</Link></li>
             <li><Link to="/sample-bad-config/repo/issues/1?issueFixture=1">
               无效 Config 的普通 Issue</Link></li>
             <li><Link to="/other/repo/issues/1?issueFixture=1">
