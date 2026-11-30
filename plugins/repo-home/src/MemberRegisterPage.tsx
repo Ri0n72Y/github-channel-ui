@@ -5,12 +5,13 @@ import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router'
 import { safeHttps, validLogin, validateMemberInput } from './domain.mjs'
-import { memberWriteBranch, readDisplayBranch, repoHomeStatus, type MemberCapability, type MemberSubmitResult,
+import { repoHomeStatus, type MemberCapability, type MemberSubmitResult,
   type RepoHomeApi } from './service'
 import styles from './RepoHome.module.css'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
-import { useWriteGate } from '../../shared/src/useWriteGate'
+import {writePermissionDenied,requestStatus} from '../../shared/src/browser-http'
+import {useVentureWrites} from '../../shared/src/useVentureWrites'
+import {definitiveVentureRejection,type RepoConfigApi} from '../../repo-config/src/service'
+const memberKinds=['venture-member'] as const
 type Fields = { name: string; githubUsername: string; role: string; bio: string; avatarUrl: string;
   links: Array<{ label: string; url: string }> }
 const initial = (): Fields => ({ name: '', githubUsername: '', role: '', bio: '', avatarUrl: '',
@@ -63,10 +64,9 @@ export function validateVisibleFields(fields: Fields): FieldErrors {
   return errors
 }
 /** @summary Preserve a member draft while verifying the OAuth operator and Bot delivery mode. */
-export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
+export default function MemberRegisterPage({ api,configApi,fixture=false }: { api: RepoHomeApi;configApi:RepoConfigApi;fixture?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const branch = memberWriteBranch
   const login = loginHref(base + '/members/register')
   const [fields, setFields] = useState<Fields>(initial)
   const [capability, setCapability] = useState<MemberCapability | null>(null)
@@ -76,37 +76,38 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
   // After the first submit, diagnostics follow current field values.
   const fieldErrors: FieldErrors = submitAttempted ? validateVisibleFields(fields) : {}
   const fieldRefs = useRef<Partial<Record<FieldKey, HTMLInputElement | HTMLTextAreaElement | null>>>({})
-  const { gate: writeGate, pending, unknown: writeOutcomeUnknown } = useWriteGate()
   const [result, setResult] = useState<MemberSubmitResult | null>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
   const [revision, setRevision] = useState(0)
   const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+revision)
   useEffect(() => { if (result) resultHeading.current?.focus() }, [result])
-  useEffect(() => subscribeSessionChanged(() => {
-    writeGate.invalidate()
-    setCapability(null)
-    setRevision(n => n + 1)
-  }), [writeGate])
-  useEffect(() => {
-    const controller = new AbortController()
-    setCapability(null); setAuthStatus(null)
-    void api.getCapability(owner, repo, branch, controller.signal).then(value => {
-      if (!controller.signal.aborted) {
-        if (value.branch !== branch) {
-          setAuthStatus(403)
-          setError('服务器返回的成员写入分支与授权目标不一致，已拒绝提交。')
-        } else setCapability(value)
-      }
-    }).catch(e => {
-      if (controller.signal.aborted) return
-      setAuthStatus(repoHomeStatus(e))
-      if(!report(e))setError(e instanceof Error ? e.message : '权限验证失败')
-    })
-    return () => controller.abort()
-  }, [api, owner, repo, branch, revision, report])
+  const liveFields=useRef(fields);liveFields.current=fields
+  const savedFields=useRef<{actor:number;fields:Fields}|null>(null)
+  const capAbort=useRef<AbortController|null>(null)
+  const writes=useVentureWrites(configApi.getSessionActor,owner,repo,memberKinds,fixture,actor=>{
+    if(actor)savedFields.current={actor,fields:liveFields.current}
+    capAbort.current?.abort();setFields(initial());setResult(null);setCapability(null);setError('')
+  })
+  const record=writes.records['venture-member'],pending=writes.pending
+  const writeOutcomeUnknown=record?.state==='pending'||record?.state==='pending_pr'
+  const branch=capability?.branch??''
+  useEffect(()=>{
+    if(writes.checking)return
+    if(savedFields.current?.actor===writes.actor)setFields(savedFields.current.fields)
+    savedFields.current=null
+    const controller=new AbortController();capAbort.current=controller
+    setCapability(null);setAuthStatus(null)
+    if(!writes.actor){setAuthStatus(401);return()=>controller.abort()}
+    void api.getCapability(owner,repo,'',controller.signal).then(value=>{
+      if(controller.signal.aborted)return
+      if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验');return}
+      setCapability(value)
+    }).catch(e=>{if(!controller.signal.aborted){setAuthStatus(repoHomeStatus(e));if(!report(e))setError(e instanceof Error?e.message:'权限验证失败')}})
+    return()=>controller.abort()
+  },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.revision])
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!capability || pending || result?.status === 'pending_pr' || writeOutcomeUnknown) return
+    if (!capability || !writes.ready || capability.user.id!==writes.actor || pending || result?.status === 'pending_pr' || writeOutcomeUnknown) return
     setSubmitAttempted(true)
     const first = Object.keys(validateVisibleFields(fields))[0] as FieldKey | undefined
     if (first) {
@@ -120,30 +121,28 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
     let member
     try { member = validateMemberInput(fields) }
     catch (e) { setError(e instanceof Error ? e.message : '资料无效'); return }
-    const controller = writeGate.begin()
-    if (!controller) return
-    setError(''); setResult(null)
-    try {
-      const saved = await api.register(owner, repo, branch, member, controller.signal)
-      if (writeGate.isCurrent(controller)) setResult(saved)
-    } catch (e) {
-      if (writeGate.isCurrent(controller)) {
-        setError(e instanceof Error ? e.message : '提交失败，请先核查 GitHub 状态')
-        if (uncertainWriteResult(e)) writeGate.markUnknown(controller)
-        if(writePermissionDenied(e)){setAuthStatus(requestStatus(e));setCapability(null);report(e)}
+    if(!window.confirm('确认将成员资料公开写入 Venture 配置？'))return
+    const job=writes.begin('venture-member');if(!job)return
+    setError('');setResult(null)
+    try{
+      const saved=await api.register(owner,repo,branch,member,job.controller.signal,capability.user.id)
+      if(!writes.isCurrent(job))return
+      const url=trustedMemberResultUrl(saved,owner,repo)
+      if(!url)throw Error('成员提交结果来源未知，请核查 GitHub')
+      writes.persist(job,{state:saved.status==='pending_pr'?'pending_pr':'confirmed',source:url})
+      setResult(saved)
+    }catch(e){
+      if(writes.isCurrent(job)){
+        if(definitiveVentureRejection(e))writes.clear('venture-member',job)
+        setError(e instanceof Error?e.message:'提交结果未知，请核查 GitHub')
+        setCapability(null)
+        if(writePermissionDenied(e)){setAuthStatus(requestStatus(e));report(e)}
       }
-    } finally {
-      writeGate.finish(controller)
-    }
+    }finally{writes.finish(job)}
   }
-  function unlockUnknownWrite() {
-    if (pending || !writeOutcomeUnknown || !window.confirm(
-      '请确认已在 GitHub 检查成员文件和可能存在的维护 PR，并确认可以安全发起新的提交。解除锁定后将重新检查写入权限，继续吗？'
-    )) return
-    if (!writeGate.unlock()) return
-    setCapability(null)
-    setError('')
-    setRevision(n => n + 1)
+  function unlockUnknownWrite(){
+    if(pending||!writeOutcomeUnknown||!window.confirm('确认已核查 GitHub 的 Venture 文件及维护 PR，允许手动再次提交？'))return
+    if(writes.clear('venture-member')){setResult(null);setError('');writes.refresh()}
   }
   function change(key: keyof Omit<Fields, 'links'>, value: string) {
     setFields(previous => ({ ...previous, [key]: value }))
@@ -153,7 +152,6 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
       i === index ? { ...entry, [key]: value } : entry) }))
   }
   const resultUrl = result ? trustedMemberResultUrl(result, owner, repo) : null
-  const needsMainPreview = result && readDisplayBranch(owner, repo) !== branch
   return <section className={[styles.page, styles.registerPage].join(' ')}>
     <nav className={styles.registerBreadcrumb} aria-label="成员登记导航">
       <Link to={base}>项目</Link><span aria-hidden="true">/</span>
@@ -162,16 +160,15 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
     <header className={styles.registerHeader}>
       <h1>添加团队成员</h1>
       <p>将成员添加到 <strong>{owner}/{repo}</strong>。</p>
-      <details className={styles.secondaryDetails}><summary>写入详情</summary><p>成员登记写入固定分支 <strong>{branch}</strong>（不受本机展示偏好影响）。</p></details>
+      <details className={styles.secondaryDetails}><summary>写入详情</summary><p>成员登记写入实际默认分支 <strong>{branch}</strong>（不受本机展示偏好影响）。</p></details>
     </header>
     {result && <section className={styles.submitResult} role="status" aria-live="polite">
       <h2 ref={resultHeading} tabIndex={-1}>
         {result.status === 'pending_pr' ? '等待管理员审核' : '成员资料已提交'}
       </h2>
       <p>{result.status === 'pending_pr'
-        ? '管理员在 GitHub 审核并合并到 main 后，登记才会生效。'
+        ? '管理员在 GitHub 审核并合并到实际默认分支后，登记才会生效。'
         : 'GitHub Commit 已提交，返回团队成员页面后可重新加载查看。'}</p>
-      {needsMainPreview && <p>成员登记写入 main，请在<Link to={base + '/config'}>仓库配置与本机偏好</Link>中将本机展示分支切换为 main 后查看{result.status === 'pending_pr' ? '已合并的成员资料' : '新成员'}。</p>}
       <div className={styles.resultActions}>
         {result.status!=='pending_pr'&&<Link className={styles.resultPrimary} to={base + '/members'}>查看成员列表</Link>}
         {resultUrl ? <a className={result.status==='pending_pr'?styles.resultPrimary:undefined} href={resultUrl}
@@ -184,6 +181,8 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
     {authStatus === null && !capability && <p role="status">正在验证操作者和仓库写权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {error && !accessReason && <p role="alert">{error}</p>}
+    {writes.error&&<p role="alert">{writes.error}</p>}
+    {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次成员提交来源</a></p>}
     {writeOutcomeUnknown && <div role="alert">
       <p>提交结果未知，GitHub 可能已经接收请求。请先核查成员文件和维护 PR，禁止直接重复提交。</p>
       <button type="button" onClick={unlockUnknownWrite} disabled={pending}>
@@ -267,7 +266,7 @@ export default function MemberRegisterPage({ api }: { api: RepoHomeApi }) {
         </fieldset>
         </details>
         <p>姓名、照片和外部链接将公开展示，请在提交前取得相关成员的同意。</p>
-        <div className={[styles.actions, styles.registerActions].join(' ')}><button type="submit" disabled={pending || writeOutcomeUnknown || result?.status === 'pending_pr'}>
+        <div className={[styles.actions, styles.registerActions].join(' ')}><button type="submit" disabled={!writes.ready||pending || writeOutcomeUnknown || result?.status === 'pending_pr'}>
           {pending ? '正在提交…' : '提交成员资料'}</button><Link to={base + '/members'}>取消</Link></div>
       </form></>}
 

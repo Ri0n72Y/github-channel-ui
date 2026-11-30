@@ -1,5 +1,7 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import type { Member } from './domain.mjs'
+import {validCreationBranch} from '../../repository-create/src/domain.mjs'
+import {safeVentureCover} from './venture-domain.mjs'
 import { browserRequest, readResponse, record, requestFailure, requestStatus,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
@@ -12,13 +14,15 @@ export type RepoHomeData = ReadEvidence & {
   readonly readme: { readonly state: 'ready' | 'missing' | 'error';
     readonly content?: string; readonly path?: string; readonly error?: string }
   readonly team: Team
+  readonly venture?: {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;cover?:string;updates?:number;error?:string}
 }
 export type RepoFeedIssue = { readonly id: number; readonly number: number; readonly state: string;
   readonly title: string; readonly body: string | null; readonly html_url: string;
   readonly updated_at: string; readonly user?: { readonly login: string } | null;
   readonly pull_request?: unknown }
-export type RepoFeedPage = ReadEvidence & { readonly page: number; readonly items: readonly RepoFeedIssue[];
-  readonly hasMore: boolean }
+export type VentureUpdate={id:number;body:string;createdAt:string;updatedAt:string;author:string|null;url:string}
+export type RepoFeedPage = ReadEvidence & { readonly page: number; readonly items: readonly VentureUpdate[];
+  readonly hasMore: boolean;state:string;branch?:string;headSha?:string;fileSha?:string|null;issue?:{number:number;locked:boolean;state:string};url?:string }
 export type MemberCapability = { readonly user: { readonly login: string; readonly id: number };
   readonly branch: string; readonly protected: boolean; readonly mode: 'pr' | 'commit' }
 export type MemberSubmitResult = { readonly status: 'committed' | 'pending_pr';
@@ -31,7 +35,7 @@ export interface RepoHomeApi {
   readonly getCapability: (owner: string, repo: string, branch: string,
     signal: AbortSignal) => Promise<MemberCapability>
   readonly register: (owner: string, repo: string, branch: string, member: Omit<Member,'id'>,
-    signal: AbortSignal) => Promise<MemberSubmitResult>
+    signal: AbortSignal, actorId?:number) => Promise<MemberSubmitResult>
 }
 
 export function repoHomeError(message: string, status: number): Error & { readonly status: number } {
@@ -80,10 +84,17 @@ function parseTeam(value: unknown): Team {
     ...(typeof team.sha === 'string' || team.sha === null ? {sha:team.sha} : {}),
   }
 }
-function parseHome(value: unknown): RepoHomeData {
+function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   const body = responseObject(value)
   const repo = responseObject(body.repository)
   const readme = responseObject(body.readme)
+  const v=responseObject(body.venture)
+  if(typeof v.state!=='string'||!validCreationBranch(v.branch)||v.branch!==repo.default_branch)throw repoHomeError('Venture 来源无效',502)
+  const venture:NonNullable<RepoHomeData['venture']>={state:v.state,branch:v.branch}
+  if(v.state==='ready'){
+    if(typeof v.headSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.headSha)||typeof v.fileSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.fileSha)||typeof v.updates!=='number'||!Number.isSafeInteger(v.updates)||v.updates<1)throw repoHomeError('Venture 版本无效',502)
+    Object.assign(venture,{headSha:v.headSha,fileSha:v.fileSha,updates:v.updates,description:typeof v.description==='string'?v.description:undefined,cover:safeVentureCover(v.cover,owner,name)??undefined})
+  }
   if (!['ready','missing','error'].includes(String(readme.state))) {
     throw repoHomeError('README 状态无效', 502)
   }
@@ -102,29 +113,37 @@ function parseHome(value: unknown): RepoHomeData {
       ...(typeof readme.path === 'string' ? {path:readme.path} : {}),
       ...(typeof readme.error === 'string' ? {error:readme.error} : {}),
     },
-    team: parseTeam(body.team),
+    team: parseTeam(body.team),venture,
   }
 }
-function parseFeed(value: unknown): RepoFeedPage {
-  const body = responseObject(value)
-  if (!Array.isArray(body.items) || typeof body.hasMore !== 'boolean' ||
-      !Number.isSafeInteger(body.page)) throw repoHomeError('Issue Feed 响应无效', 502)
-  const items = body.items.map(item => {
-    const row = responseObject(item)
-    if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.number)) {
-      throw repoHomeError('Issue 编号无效', 502)
-    }
-    const user = row.user == null ? null : responseObject(row.user)
-    return {
-      id: row.id as number, number: row.number as number,
-      state: requiredString(row.state,'state'), title: requiredString(row.title,'title'),
-      body: row.body === null ? null : requiredString(row.body,'body'),
-      html_url: requiredString(row.html_url,'html_url'),
-      updated_at: requiredString(row.updated_at,'updated_at'),
-      user: user === null ? null : { login: requiredString(user.login,'login') },
-    }
-  })
-  return { page: body.page as number, items, hasMore: body.hasMore }
+function parseFeed(value:unknown,owner:string,repo:string):RepoFeedPage{
+  const data=responseObject(value),states=['ready','closed','config_missing','invalid_config','source_invalid','source_unlocked','snapshot_incomplete','sync_branch_missing']
+  if(!states.includes(String(data.state))||data.page!==1||data.hasMore!==false||!Array.isArray(data.items)||data.items.length>1000)
+    throw repoHomeError('运营动态响应无效',502)
+  const raw=record(data.issue),number=raw?.number
+  const base='https://github.com/'+owner+'/'+repo+'/issues/'
+  const safeSource=(url:unknown,suffix:RegExp):url is string=>typeof url==='string'&&url.slice(0,base.length).toLowerCase()===base.toLowerCase()&&suffix.test(url.slice(base.length))
+  if(data.url!==undefined&&!safeSource(data.url,/^[1-9]\d*$/))throw repoHomeError('运营来源无效',502)
+  const good=data.state==='ready'||data.state==='closed'
+  if(good&&(typeof number!=='number'||!Number.isSafeInteger(number)||number<1||raw?.locked!==true||raw?.state!==(data.state==='closed'?'closed':'open')||
+     !safeSource(data.url,new RegExp('^'+number+'$'))))throw repoHomeError('运营 Issue 无效',502)
+  if(!good&&data.items.length)throw repoHomeError('异常运营源不得展示动态',502)
+  const ids=new Set<number>()
+  const items=data.items.map(item=>{
+    const c=responseObject(item)
+    if(typeof c.id!=='number'||!Number.isSafeInteger(c.id)||c.id<1||ids.has(c.id)||typeof c.body!=='string'||
+      typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||!Number.isFinite(Date.parse(c.createdAt))||
+      !Number.isFinite(Date.parse(c.updatedAt))||Date.parse(c.updatedAt)<Date.parse(c.createdAt)||
+      (c.author!==null&&typeof c.author!=='string')||!safeSource(c.url,new RegExp('^'+number+'#issuecomment-'+c.id+'$')))
+      throw repoHomeError('运营评论响应无效',502)
+    ids.add(c.id)
+    return {id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,url:c.url}
+  }).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||b.id-a.id)
+  return {state:data.state as string,page:1,hasMore:false,items,
+    ...(typeof data.branch==='string'?{branch:data.branch}:{}),...(typeof data.headSha==='string'?{headSha:data.headSha}:{}),
+    ...(typeof data.fileSha==='string'||data.fileSha===null?{fileSha:data.fileSha}:{}),
+    ...(good?{issue:{number:number as number,locked:true,state:raw!.state as string}}:{}),
+    ...(typeof data.url==='string'?{url:data.url}:{})}
 }
 function parseCapability(value: unknown): MemberCapability {
   const data=responseObject(value), user=responseObject(data.user)
@@ -149,26 +168,26 @@ function params(owner:string,repo:string,extra:Record<string,string>={}){
 /** @summary Publish a fixed, immutable API; native fetch uses its original global receiver. */
 export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<RepoHomeApi>{
   async function getHome(owner:string,repo:string,branch:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{branch}),signal)
-    return withRepositoryAccess(parseHome(body),repositoryAccess(response))
+    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,branch?{branch}:{}),signal)
+    return withRepositoryAccess(parseHome(body,owner,repo),repositoryAccess(response))
   }
   async function getFeed(owner:string,repo:string,page:number,signal:AbortSignal,
     labels:readonly string[]=[]){
+    if(page!==1||labels.length)throw repoHomeError('运营动态不支持任意分页或标签',400)
     const query:Record<string,string>={page:String(page)}
-    if(labels.length)query.labels=labels.join(',')
     const {body,response}=await readResponse(request,'/api/repo-feed?'+params(owner,repo,query),signal)
-    return withRepositoryAccess(parseFeed(body),repositoryAccess(response))
+    return withRepositoryAccess(parseFeed(body,owner,repo),repositoryAccess(response))
   }
   async function getCapability(owner:string,repo:string,branch:string,signal:AbortSignal){
     const {body}=await readResponse(request,
-      '/api/repo-member-permission?'+params(owner,repo,{branch}),signal)
+      '/api/repo-member-permission?'+params(owner,repo,branch?{branch}:{}),signal)
     return parseCapability(body)
   }
   async function register(owner:string,repo:string,branch:string,member:Omit<Member,'id'>,
-    signal:AbortSignal){
+    signal:AbortSignal,actorId?:number){
     const {body}=await readResponse(request,'/api/repo-member-register',signal,{
       method:'POST',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({owner,repo,branch,member}),
+      body:JSON.stringify({owner,repo,branch,member,actorId}),
     })
     try { return parseRegistration(body) }
     catch (error) {

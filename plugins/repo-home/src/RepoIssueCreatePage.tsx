@@ -169,7 +169,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       }
     } catch (error) {
       if (gate.isCurrent(controller)) {
-        const detail = error instanceof Error ? error.message : '发布动态失败'
+        const detail = error instanceof Error ? error.message : '新建 Issue失败'
         if (uncertainWriteResult(error)) {
           gate.markUnknown(controller)
           setUnknownMessage(detail)
@@ -187,8 +187,8 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && channel!==null
 
   return <section className={styles.page}>
-    <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发布动态</nav>
-    <h1>{channel?'发起频道讨论':'发布动态'}</h1>
+    <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 新建 Issue</nav>
+    <h1>{channel?'发起频道讨论':'新建 Issue'}</h1>
     <p>发布到 <strong>{owner}/{repo}</strong>，动态公开可见。</p>
     {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验 main 配置、标签及当前账号的标签权限。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
@@ -197,7 +197,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {status === 'error' && !accessReason && <p role="alert">{message}
       <button type="button" onClick={() => setRevision(n => n + 1)}>重新核验</button></p>}
-    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后才能发布动态，提交仍需要相应项目权限。
+    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后才能新建 Issue，提交仍需要相应项目权限。
       <a href={login}>登录 GitHub 后返回此仓库</a></p>}
     {unknown && <section className={styles.warning} role="alert">
       <h2 ref={resultHeading} tabIndex={-1}>发布结果尚未确认</h2>
@@ -210,7 +210,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       <p>提交已由 GitHub 确认。</p>
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>
-        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已发布动态</Link>
+        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已新建 Issue</Link>
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}
