@@ -185,10 +185,21 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
   }
   async function register(owner:string,repo:string,branch:string,member:Omit<Member,'id'>,
     signal:AbortSignal,actorId?:number){
-    const {body}=await readResponse(request,'/api/repo-member-register',signal,{
-      method:'POST',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({owner,repo,branch,member,actorId}),
-    })
+    let response:Response,body:unknown
+    try {
+      response=await request('/api/repo-member-register',{signal,credentials:'same-origin',cache:'no-store',
+        method:'POST',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
+        body:JSON.stringify({owner,repo,branch,member,actorId})})
+      body=await response.json()
+    } catch { throw requestFailure('成员写入响应未知，请先核查 GitHub',502,{outcomeUnknown:true}) }
+    if(!response.ok){
+      const data=record(body)
+      const definite=data?.outcomeUnknown===false&&typeof data.error==='string'&&data.error.trim().length>0&&
+        ['rejected','repo_access_required'].includes(String(data.state))&&
+        [400,401,403,404,405,409,410,413,415,422].includes(response.status)
+      throw requestFailure(typeof data?.error==='string'?data.error:'成员写入结果未知',response.status,
+        {state:definite?String(data?.state):'unknown',outcomeUnknown:!definite})
+    }
     try { return parseRegistration(body) }
     catch (error) {
       throw requestFailure(error instanceof Error ? error.message : '成员写入响应无效',

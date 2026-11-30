@@ -226,3 +226,15 @@ test('transport distinguishes explicit rejection from possible remote completion
     assert.equal(receiver,globalThis)
   }finally{globalThis.fetch=original}
 })
+
+test('member write unlocks only for an explicit definite rejection',async()=>{
+ const signal=new AbortController().signal
+ for(const [body,unknown] of [[{},true],[{error:'Denied',state:'rejected'},true],
+  [{error:'Denied',state:'partial_failure',outcomeUnknown:false},true],
+  [{error:'Denied',state:'rejected',outcomeUnknown:false},false]]){
+  const network=exchange([json(body,403)])
+  await assert.rejects(repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19),
+   {status:403,outcomeUnknown:unknown})
+  network.check([{path:'/api/repo-member-register',method:'POST',write:'1',body:{...target,branch:'main',member:{name:'Ren'},actorId:19}}],signal)
+ }
+})

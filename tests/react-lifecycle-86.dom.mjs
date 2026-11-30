@@ -2625,7 +2625,7 @@ test('L01 Issue definitive permission denial closes tools; in-flight session cha
 })
 
 test('L01 member permission denial preserves read-only fields and requires manual fresh capability',async()=>{
- const j=await memberJourney(()=>Response.json({error:'permission revoked'},{status:403}))
+ const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}))
  const {app}=j
  try{
   await act(async()=>input(app.host.querySelector('input[required]'),'Alice'))
