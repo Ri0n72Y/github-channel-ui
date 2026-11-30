@@ -149,7 +149,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有仓库（创建来源未确认）</Link>}</p>}
           <button type="button" disabled={checking||pending} onClick={()=>acknowledge(scope)}>我已核查，允许再次提交</button>
         </section>)}
-        {matching?.record.state==='confirmed'&&<p role="status">此目标已创建。 <Link to={'/'+matching.scope.owner+'/'+matching.scope.repo}>打开已创建仓库</Link> · <a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>
+        {matching?.record.state==='confirmed'&&<p role="status">此目标已创建。 <Link to={'/'+matching.scope.owner+'/'+matching.scope.repo}>打开已创建仓库</Link> · <a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>}
         <div className={styles.fieldGrid}><div className={styles.fieldStack}>
           <div className={styles.field}><label htmlFor="repository-name">仓库名称（必填）</label>
             <input ref={nameRef} id="repository-name" value={name} maxLength={100} required disabled={pending}
