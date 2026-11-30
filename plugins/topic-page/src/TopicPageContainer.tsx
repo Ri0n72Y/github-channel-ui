@@ -1,4 +1,4 @@
-import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stableActor, WRITE_CHECK_ERROR, type WriteCheckScope } from '../../shared/src/write-check'
+import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stableActor, validateWriteCheck, WRITE_CHECK_ERROR, type WriteCheck, type WriteCheckScope } from '../../shared/src/write-check'
 import { uncertainWriteResult } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { validTopicRepository, loadInstalledTopicBatch, parseTopicYaml } from './domain.mjs'
@@ -53,6 +53,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const [configReceipt,setConfigReceipt]=useState('')
   const previousConfigKey=useRef('')
   const sessionCurrent=useRef(false)
+  const sessionAbort=useRef<AbortController|null>(null)
   const actorDraft=useRef<{actor:number;initialized:boolean;title:string;body:string;config:string;dirty:boolean}|null>(null)
   const currentDraft=useRef({initialized:false,title:'',body:'',config:'',dirty:false})
   const sourceText=useRef('')
@@ -66,6 +67,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
     setConfigResult(null);setConfigReceipt('');setConfigError('');setConfigUncertain(false);pendingConfigBase.current=null
     activeCapabilityScope.current=''
     sessionCurrent.current=false
+    sessionAbort.current?.abort()
     setAuthenticated(false)
     capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
     draftDirty.current=false;setDraft(sourceText.current)
@@ -245,6 +247,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
 
   useEffect(() => {
     const abort = new AbortController()
+    sessionAbort.current=abort
     const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null}))
     void session.then(value => {
       if(abort.signal.aborted)return
@@ -288,16 +291,31 @@ export default function TopicPageContainer({ owner, repo, api }: {
       const outcome=await api.saveConfig({owner,repo},draft,snapshot.headSha,
         snapshot.configSha,abort.signal)
       if(abort.signal.aborted)return
+      // The pending record was written before dispatch. Never display an untrusted
+      // first response or replace that record with an unverified receipt.
+      const commitSource=outcome.commitSha===undefined?undefined:'https://github.com/'+owner+'/'+repo+'/commit/'+outcome.commitSha
+      const record:WriteCheck=outcome.state==='partial_failure'
+        ?{state:'pending',...(outcome.branchUrl!==undefined?{source:outcome.branchUrl}:{})}
+        :outcome.state==='pending_pr'
+          ?{state:'pending_pr',source:outcome.prUrl,headSha:snapshot.headSha,fileSha:snapshot.configSha}
+          :{state:'confirmed',...(commitSource!==undefined?{source:commitSource}:{})}
+      try{
+        for(const source of [outcome.prUrl,outcome.branchUrl,commitSource]){
+          if(source!==undefined)validateWriteCheck(configScope,{state:'pending',source})
+        }
+        validateWriteCheck(configScope,record)
+        if(outcome.outcomeUnknown&&outcome.state!=='partial_failure')throw Error('unknown')
+      }catch{
+        setCapability(null);setConfigUncertain(true)
+        setConfigError('Topic 配置提交结果或来源无法确认，请先在 GitHub 核查。草稿已保留。')
+        return
+      }
+      try{putWriteCheck(configScope,record)}
+      catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setCapability(null);setConfigUncertain(true);return}
       setConfigResult(outcome)
       if(outcome.state==='partial_failure'){
         setCapability(null);setConfigUncertain(true)
-        try{putWriteCheck(configScope,{state:'pending',...(outcome.branchUrl?{source:outcome.branchUrl}:{})})}
-        catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}))}
-      }else if(outcome.outcomeUnknown)setConfigUncertain(true)
-      else try{
-        if(outcome.state==='pending_pr')putWriteCheck(configScope,{state:'pending_pr',source:outcome.prUrl,headSha:snapshot.headSha,fileSha:snapshot.configSha})
-        else putWriteCheck(configScope,{state:'confirmed',...(outcome.commitSha?{source:'https://github.com/'+owner+'/'+repo+'/commit/'+outcome.commitSha}:{})})
-      }catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setConfigUncertain(true)}
+      }
       if(outcome.state==='pending_pr') pendingConfigBase.current={
         headSha:snapshot.headSha,configSha:snapshot.configSha,
       }

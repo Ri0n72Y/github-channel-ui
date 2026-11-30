@@ -38,7 +38,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
   return /^\/pull\/[1-9]\d*$/.test(suffix)||/^\/commit\/[a-f\d]{40}$/i.test(suffix)||
     /^\/tree\/[a-z\d._/-]+$/i.test(suffix)&&suffix.split('/').slice(2).every(part=>part&&part!=='.'&&part!=='..')
 }
-function validate(scope:WriteCheckScope,value:unknown):WriteCheck{
+export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
   if(Object.keys(record).some(key=>!['state','source','headSha','fileSha'].includes(key))||
@@ -55,12 +55,12 @@ function validate(scope:WriteCheckScope,value:unknown):WriteCheck{
 export function readWriteCheck(scope:WriteCheckScope):WriteCheck|null{
   try{
     const raw=window.sessionStorage.getItem(writeCheckKey(scope))
-    return raw===null?null:validate(scope,JSON.parse(raw))
+    return raw===null?null:validateWriteCheck(scope,JSON.parse(raw))
   }catch{throw Error(WRITE_CHECK_ERROR)}
 }
 export function putWriteCheck(scope:WriteCheckScope,record:WriteCheck):void{
   try{
-    const key=writeCheckKey(scope),raw=JSON.stringify(validate(scope,record))
+    const key=writeCheckKey(scope),raw=JSON.stringify(validateWriteCheck(scope,record))
     window.sessionStorage.setItem(key,raw)
     if(window.sessionStorage.getItem(key)!==raw)throw Error(WRITE_CHECK_ERROR)
   }catch{throw Error(WRITE_CHECK_ERROR)}

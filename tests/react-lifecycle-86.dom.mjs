@@ -2817,13 +2817,14 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
   configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
  let actor=7,login='alice',writes=0
+ let configResponse={state:'partial_failure',effective:false,branch:'maintenance',branchUrl:'https://github.com/sample/repo/tree/maintenance',error:'permission denied'}
  const api=createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null}})
   if(u.pathname==='/api/topic-page')return Response.json(snapshot)
   if(u.pathname==='/api/topic-projects')return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
   if(u.pathname==='/api/topic-config'&&method==='GET')return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'pr',canSave:true})
-  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json({state:'partial_failure',effective:false,branch:'maintenance',branchUrl:'https://github.com/sample/repo/tree/maintenance',error:'permission denied'})}
+  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json(configResponse)}
   throw Error('Unexpected '+address)
  })
  const mountTopic=()=>mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
@@ -2847,6 +2848,26 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   assert.equal(buttonWith(app.host,'确认提交配置').disabled,false)
   await app.close();app=null;actor=8;login='renamed';app=await mountTopic()
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
+  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+  const scope={actor:8,owner:'sample',repo:'repo',kind:'topic-config',branch:'main'}
+  for(const response of [
+   {state:'partial_failure',effective:false,branch:'maintenance',branchUrl:'https://github.com/sample/other/tree/maintenance',error:'bad source'},
+   {state:'pending_pr',effective:false,branch:'maintenance',prUrl:'https://github.com/sample/other/pull/1'},
+  ]){
+   configResponse=response
+   await authorize()
+   await act(async()=>input(app.host.querySelector('#topic-config-yaml'),'topic: retained-draft\n'))
+   const before=writes
+   await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
+   assert.equal(writes,before+1)
+   assert.equal(app.host.querySelector('a[href^="https://github.com/sample/other/"]'),null)
+   assert.equal(app.host.querySelector('#topic-config-yaml'),null)
+   assert.match(app.host.textContent,/来源无法确认/)
+   assert.match(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/retained-draft/)
+   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+   await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
+   assert.equal(writes,before+1)
+  }
  }finally{await app?.close()}
 })
 
@@ -2903,4 +2924,37 @@ test('Topic report cross-document lock and confirmed link use stable ID, not log
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/17"]'),null)
   await open();assert.ok(dialog().querySelector('form'));assert.equal(writes,2)
  }finally{await app?.close();late.resolve(Response.json({error:'late'},{status:503}))}
+})
+
+test('L01 BFCache restoration invalidates stale Issue actor and preserves scoped reconciliation',async()=>{
+ const pending=deferred(),fresh=deferred()
+ let actor=1,verifyWait=null
+ const svc=issueService({authorized:true,userId:()=>actor,verify:async()=>{if(verifyWait)await verifyWait.promise},
+  postComment:async()=>actor===1?pending.promise:{id:78}})
+ const app=await issueMount(svc)
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:1,owner:'sample',repo:'repo',issue:1,kind:'comment'}
+ try{
+  await act(async()=>input(replyArea(app),'old actor draft'))
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(svc.writes.length,1)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:true})))
+  actor=2;verifyWait=fresh
+  await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()
+  assert.equal(replyArea(app),null)
+  assert.ok(svc.writes[0].signal.aborted)
+  assert.equal(app.location().pathname,'/sample/repo/issues/1')
+  await act(async()=>pending.resolve({id:77}));await flush()
+  assert.equal(replyArea(app),null)
+  assert.equal(svc.writes.length,1)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  await act(async()=>fresh.resolve());await flush()
+  assert.equal(replyArea(app).value,'')
+  await act(async()=>input(replyArea(app),'new actor draft'))
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(svc.writes.length,2)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.deepEqual(readWriteCheck({...scope,actor:2}),{state:'confirmed',source:'https://github.com/sample/repo/issues/1#issuecomment-78'})
+ }finally{fresh.resolve();pending.resolve({id:77});await app.close()}
 })

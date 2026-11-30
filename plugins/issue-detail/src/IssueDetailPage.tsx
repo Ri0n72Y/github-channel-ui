@@ -72,6 +72,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const currentDraft=useRef({draft,quote,labour})
   currentDraft.current={draft,quote,labour}
   const lastUserId=useRef<number|null>(null)
+  const authAbort=useRef<AbortController|null>(null)
   const writeInFlight=useRef<{kind:FormKind;abort:AbortController;scope:string}|null>(null)
   const transactions=useRef(new Map<string,{unknown:FormKind[];notices:Partial<Record<FormKind,FormNotice>>}>())
   function rememberTransaction(scope:string,kind:FormKind,notice:FormNotice|null,unknown=false){
@@ -85,6 +86,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   useEffect(()=>subscribeSessionChanged(()=>{
     if(lastUserId.current&&activeScope.current)detachedDraft.current={scope:activeScope.current,...currentDraft.current}
     activeScope.current=''
+    authAbort.current?.abort()
     setRestoredScope('');setStorageError('')
     if(publishedRefresh.current){
       publishedRefresh.current=null
@@ -197,6 +199,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
 
   useEffect(() => {
     const abort = new AbortController()
+    authAbort.current=abort
     setAuth({ key: routeKey, status: 'checking', message: '',epoch:authRevision,readEpoch:reload })
     if (!valid || !owner || !repo || !readInstalled) return () => abort.abort()
     void (async () => {
