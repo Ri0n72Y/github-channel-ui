@@ -74,7 +74,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       if(resume){
         if(init?.state!=='pending'||!init.operation)return
         operation=init.operation;issueNumber=init.issueNumber??(issue.trim()?Number(issue):undefined)
-        if(issueNumber!==undefined&&(!Number.isSafeInteger(issueNumber)||issueNumber<1)){setError('请输入有效 Issue 编号');return}
+        if(issueNumber===undefined||!Number.isSafeInteger(issueNumber)||issueNumber<1){setError('请输入有效 Issue 编号');return}
       }else{if(anyLock)return;operation=crypto.randomUUID()}
     }
     if(!window.confirm(kind==='venture-init'?'确认执行 Venture 初始化或恢复？系统将核验运营 Issue，锁定后提交配置。':kind==='venture-config'?'确认提交 Venture 配置？':'确认执行 Channel Label 同步？'))return
@@ -115,7 +115,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {snapshot?.state==='config_missing'&&<section className={styles.panel}><h2>初始化 Venture</h2><p>初始化将显式读取 main 的旧团队与 Channel 配置；不会迁移 status 或覆盖 LabourChain 配置。运营 Issue 必须锁定后才能提交配置。</p>
       <button disabled={blocked||importLoading||cap?.canInitialize!==true} onClick={()=>void previewImport()}>读取迁移预览</button>
       {imported?.importPreview&&<><p>来源：{imported.importPreview.source}</p><pre>{JSON.stringify(imported.importPreview.data,null,2)}</pre>
-      {init?.state==='pending'?<><label>已核查的运营 Issue 编号（未知时留空以核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>setIssue(e.target.value)} placeholder={init.issueNumber?.toString()}/></label><button disabled={blocked} onClick={()=>void execute('venture-init',true)}>恢复原初始化</button></>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认初始化 Venture</button>}</>}
+      {init?.state==='pending'?<><label>已核查的运营 Issue 编号（必须填写；不会重新创建）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>setIssue(e.target.value)} placeholder={init.issueNumber?.toString()}/></label><button disabled={blocked} onClick={()=>void execute('venture-init',true)}>恢复原初始化</button></>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认初始化 Venture</button>}</>}
     </section>}
     {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>venture.config.yaml</h2>
       <label htmlFor="repo-config-source">YAML 配置</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>

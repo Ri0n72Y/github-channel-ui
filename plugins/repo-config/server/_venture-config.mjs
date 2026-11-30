@@ -239,16 +239,19 @@ async function readWorkFile(args,branch){
   if(text===null||parseVentureConfig(text,args.owner,args.repo).state!=='ready')deny('维护配置无法核验',409)
   return {headSha:selected.commit.sha,fileSha:file.data.sha,text}
 }
-async function putVenture(args,branch,current,text,{writeToken=args.token,message='chore(venture): maintain venture.config.yaml'}={}){
+async function putVenture(args,branch,current,text,{writeToken=args.token,message='chore(venture): maintain venture.config.yaml (Requested by @'+args.requestedBy+')'}={}){
   let result
   try{result=await githubRequest(args.fetcher,writeToken,pathFor(args.owner,args.repo)+CONFIG_PATH,
     jsonInit('PUT',{message,branch,content:Buffer.from(text,'utf8').toString('base64'),...(current.fileSha?{sha:current.fileSha}:{})}))}
-  catch(error){if(error.status===409)error.definiteConflict=true;throw error}
+  catch(error){if(error.status===409)error.definiteConflict=true;if([400,401,403,404,409,422,429].includes(error.status)&&!error.unknownResult)error.definiteRejection=true;throw error}
   if(!SHA.test(result.data?.commit?.sha||'')||!SHA.test(result.data?.content?.sha||''))
     throw Error('Venture Commit 来源无法核验')
-  const written=await readWorkFile(args,branch)
-  if(written.fileSha!==result.data.content.sha||written.text!==text)throw Error('Venture 文件回读不一致')
-  return {commitSha:result.data.commit.sha,fileSha:result.data.content.sha}
+  const evidence={commitSha:result.data.commit.sha,fileSha:result.data.content.sha}
+  try{
+    const written=await readWorkFile(args,branch)
+    if(written.fileSha!==evidence.fileSha||written.text!==text||written.headSha!==evidence.commitSha)throw Error('Venture 文件回读不一致')
+    return evidence
+  }catch(error){throw Object.assign(error,{evidence})}
 }
 const safePR=(pr,args,branch,work)=>positive(pr?.number)&&pr.state==='open'&&
   same(pr.html_url,'https://github.com/'+args.owner+'/'+args.repo+'/pull/'+pr.number)&&
@@ -263,6 +266,9 @@ async function existingPR(args,branch,work){
 }
 export async function saveVenture(args,actor,cap,current,text,{writeToken=args.token,message}={}){
   if(!cap.canSaveConfig)deny('缺少 Venture 配置维护权限',403,'permission_denied')
+  const freshActor=await inspectActor(args)
+  if(freshActor.user.id!==actor.user.id||freshActor.repositoryId!==actor.repositoryId||freshActor.installationId!==actor.installationId)deny('操作者或安装授权已变化',403,'actor_changed')
+  actor=freshActor
   const parsed=parseVentureConfig(text,args.owner,args.repo)
   if(parsed.state!=='ready')deny('Venture 配置无效：'+parsed.error,422,'invalid_config')
   await requireSourceIssue(args,parsed.config.updates)
@@ -270,16 +276,19 @@ export async function saveVenture(args,actor,cap,current,text,{writeToken=args.t
   if(latest.branch!==current.branch||latest.headSha!==current.headSha||latest.fileSha!==current.fileSha)
     deny('Venture 配置已变化',409,'stale_preview')
   const checked=await capability(args,actor,latest)
+  if(checked.protectedBranch!==cap.protectedBranch)deny('默认分支保护状态已变化',409,'stale_preview')
   if(!checked.canSaveConfig)deny('Venture 配置维护权限已变化',403,'permission_denied')
   if(current.configText===text)return {state:'ready',noChanges:true,branch:current.branch,headSha:current.headSha,fileSha:current.fileSha}
   const base=pathFor(args.owner,args.repo)
+  args={...args,requestedBy:actor.user.login}
   if(!checked.protectedBranch){
+    let saved
     try{
-      const saved=await putVenture(args,current.branch,current,text,{writeToken,message})
+      saved=await putVenture(args,current.branch,current,text,{writeToken,message})
       const verified=await currentSource({...args,actor})
       if(verified.branch!==current.branch||verified.fileSha!==saved.fileSha||verified.configText!==text)throw Error('默认分支回读不一致')
       return {state:'sync_pending',...saved,branch:current.branch,headSha:verified.headSha,requestedBy:actor.user.login}
-    }catch(error){if(error.definiteConflict)deny('Venture 文件 SHA 冲突，请重新读取',409,'stale_preview');return {state:'partial_failure',error:error.message, outcomeUnknown:true}}
+    }catch(error){if(error.definiteConflict){error.state='stale_preview';throw error}if(error.definiteRejection)throw error;return {state:'partial_failure',error:error.message,...saved,...error.evidence,requiresRefresh:true,outcomeUnknown:true}}
   }
   const work='labourchain/venture-'+digest([args.owner.toLowerCase(),args.repo.toLowerCase(),current.branch,current.headSha,current.fileSha,text]).slice(0,24)
   const branchUrl='https://github.com/'+args.owner+'/'+args.repo+'/tree/'+work
@@ -318,15 +327,15 @@ export async function saveVenture(args,actor,cap,current,text,{writeToken=args.t
     if(now.branch!==current.branch||now.headSha!==current.headSha||now.fileSha!==current.fileSha)deny('默认分支已变化，禁止创建 PR',409)
     const result=await githubRequest(args.fetcher,writeToken,base+'/pulls',jsonInit('POST',{
       title:'chore(venture): maintain configuration',head:work,base:current.branch,
-      body:'Requested by @'+actor.user.login+'. Review venture.config.yaml before merging. Channel Label synchronization is separate.'}))
+      draft:false,body:'Requested by @'+actor.user.login+'. Review venture.config.yaml before merging. Channel Label synchronization is separate.'}))
     pr=result.data
     if(!safePR(pr,args,current.branch,work))throw Error('维护 PR 来源无法核验')
     return {state:'awaiting_pr_merge',prUrl:pr.html_url,prNumber:pr.number,branch:work,branchUrl,...saved}
-  }catch(error){return {state:'partial_failure',error:error.message,branchUrl,...saved,outcomeUnknown:true}}
+  }catch(error){return {state:'partial_failure',error:error.message,branchUrl,...saved,...error.evidence,requiresRefresh:true,outcomeUnknown:true}}
 }
 function receiptFor(args,actor,issue,operation){
   return seal({repositoryId:actor.repositoryId,actorId:actor.user.id,owner:args.owner.toLowerCase(),repo:args.repo.toLowerCase(),
-    issueId:issue.id,number:issue.number,operation,exp:Date.now()+3600000},'venture-init',oauthConfig().key)
+    issueId:issue.id,number:issue.number,operation,branch:args.branch,exp:Date.now()+3600000},'venture-init',oauthConfig().key)
 }
 function validateInitIssue(found,args,actor,operation){
   if(!found?.issue||found.raw.user?.id!==actor.user.id||typeof found.raw.body!=='string'||
@@ -349,22 +358,24 @@ async function initialize(args,body,actor,cap,current,resume){
   const imported=await readLegacy({...args,actor})
   if(body.importId!==imported.importId)deny('历史数据已变化，请重新核对迁移预览',409,'stale_preview')
   const operation=body.operation
+  args={...args,branch:current.branch}
   let issue
   if(resume){
-    if(!positive(body.issueNumber))deny('请提供已核查的运营 Issue 编号')
+    if(!positive(body.issueNumber))deny('请提供已核查的运营 Issue 编号',409,'source_invalid')
     issue=validateInitIssue(await inspectIssue(args,body.issueNumber),args,actor,operation)
     if(body.receipt!==undefined){
       const value=unseal(body.receipt,'venture-init',oauthConfig().key)
       if(!value||value.exp<=Date.now()||value.repositoryId!==actor.repositoryId||value.actorId!==actor.user.id||
         value.owner!==args.owner.toLowerCase()||value.repo!==args.repo.toLowerCase()||value.operation!==operation||
-        value.issueId!==issue.id||value.number!==issue.number)deny('初始化凭证已失效或不匹配，请重新核查',409)
+        value.issueId!==issue.id||value.number!==issue.number||value.branch!==current.branch)deny('初始化凭证已失效或不匹配，请重新核查',409)
     }
   }else{
     const existing=await findOperation(args,actor,operation)
     if(existing)return {state:'partial_failure',issueNumber:existing.number,issueUrl:existing.url,receipt:receiptFor(args,actor,existing,operation),operation,error:'已找到此操作的 Issue，请继续原初始化',outcomeUnknown:false}
     const now=await currentSource({...args,actor});assertBase(body,now)
     const fresh=await capability(args,actor,now)
-    if(!fresh.canInitialize)deny('初始化权限已变化',403)
+    const verified=await inspectActor(args)
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!fresh.canInitialize||!verified.canPush||verified.appPermissions.issues!=='write'||verified.appPermissions.contents!=='write')deny('初始化权限已变化',403,'permission_denied')
     try{
       const result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
         title:'项目运营动态 / Venture Updates',body:'本 Issue 用于项目运营动态，每条评论是一条更新。普通讨论请前往 Issues 或 Channel。\n\n'+marker(operation)}))
@@ -373,6 +384,8 @@ async function initialize(args,body,actor,cap,current,resume){
   }
   const confirmed={issueNumber:issue.number,issueUrl:issue.url,operation,receipt:receiptFor(args,actor,issue,operation)}
   try{
+    const verified=await inspectActor(args)
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.canPush||verified.appPermissions.issues!=='write')deny('锁定权限已变化',403,'permission_denied')
     if(!issue.locked)await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/lock',jsonInit('PUT',{}))
     const locked=validateInitIssue(await inspectIssue(args,issue.number),args,actor,operation)
     if(!locked.locked)throw Error('运营 Issue 锁定尚未确认')
@@ -390,13 +403,15 @@ async function publish(args,body,actor,cap,current){
   const issue=await requireSourceIssue(args,current.config.updates,{open:true})
   const latest=await currentSource({...args,actor});assertBase(body,latest)
   await requireSourceIssue(args,issue.number,{open:true})
+  const verified=await inspectActor(args)
+  if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.canPush||verified.appPermissions.issues!=='write')deny('运营发布权限已变化',403,'permission_denied')
   try{
     const response=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/comments',
       jsonInit('POST',{body:body.content}))
     const comment=readComment(response.data,args.owner,args.repo,issue.number)
     if(response.data.user?.id!==actor.user.id||comment.body!==body.content)throw Error('运营评论来源无法核验')
     return {state:'published',comment}
-  }catch(error){return {state:'partial_failure',error:'运营动态发布结果需人工核查',issueUrl:issue.url,outcomeUnknown:true}}
+  }catch(error){if(error?.status>=400&&error.status<500&&!error.unknownResult&&error.status!==429)throw error;return {state:'partial_failure',error:'运营动态发布结果需人工核查',issueUrl:issue.url,outcomeUnknown:true}}
 }
 /** Channel-only plan. Unmanaged channel does not scan or authorize any operation. */
 async function venturePreview(args,access,read){
@@ -421,9 +436,11 @@ async function syncChannel(args,body,actor,cap,current){
   if(!preview.plan||!preview.snapshotId||preview.snapshotId!==body.previewId)deny('Channel 快照已变化',409,'stale_preview')
   const plan=preview.plan
   if(plan.createLabels.length&&!cap.canCreateLabels||plan.removeIssueLabels.length&&!cap.canRemoveLabels)deny('Channel Label 权限不足',403)
-  if(plan.requiresConfirmation&&body.confirmRemovals!==true)deny('清理关联需要明确确认')
+  if(plan.requiresConfirmation&&body.confirmRemovals!==true)deny('清理关联需要明确确认',400,'confirmation_required')
   const base=pathFor(args.owner,args.repo),createdLabels=[],removedAssociations=[]
   const verify=async()=>{
+    const verified=await inspectActor(args)
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||verified.appPermissions.issues!=='write'||plan.createLabels.length&&!verified.canPush||plan.removeIssueLabels.length&&!verified.canTriage)deny('Channel 同步权限已变化',403)
     const now=await currentSource({...args,actor});assertBase(body,now)
     if(now.state!=='ready'||!Object.hasOwn(now.namespaces,'channel'))deny('Channel 配置已变化',409)
   }
@@ -453,7 +470,7 @@ async function syncChannel(args,body,actor,cap,current){
     const after=await venturePreview(args,{},userRead(args.fetcher,args.token));assertBase(body,after)
     if(after.state!=='ready'||after.plan?.hasChanges)throw Error('Channel 同步回读仍存在差异')
     return {state:'ready',createdLabels,removedAssociations,plan:after.plan}
-  }catch(error){return {state:'partial_failure',error:error.message,createdLabels,removedAssociations,failed:[{kind:'verify_channel',error:error.message}],requiresRefresh:true,outcomeUnknown:true}}
+  }catch(error){return {state:'partial_failure',error:error.message,createdLabels,removedAssociations,failed:[{kind:'verify_channel',error:error.message,...(error.retryAfter?{retryAfter:error.retryAfter}:{})}],requiresRefresh:true,outcomeUnknown:true}}
 }
 async function summary(args,access,read){
   const base=pathFor(args.owner,args.repo),target=(await read(access,base)).data
@@ -486,7 +503,7 @@ function failure(error){
     {status,headers:{'Cache-Control':'no-store',...(status===429?error.rateLimitHeaders:{})}})
 }
 export function createVentureConfigHandler(deps={}){
-  const fetcher=deps.fetcher||fetch,resolve=deps.resolveInstalledRepository||resolveInstalledRepository
+  const fetcher=deps.fetcher||((...args)=>fetch(...args)),resolve=deps.resolveInstalledRepository||resolveInstalledRepository
   const sessionFn=deps.readSession||readSession,contextFn=deps.writeContext||writeContext
   const accessFactory=deps.previewAccessFactory||(args=>publicIssueReadAccess({...args,fetcher}))
   const read=deps.previewRead||(async(access,path,missing=false)=>{
@@ -497,7 +514,9 @@ export function createVentureConfigHandler(deps={}){
   return {async fetch(request){
     try{
       if(request.method==='GET'){
-        const {owner,repo}=paramsFor(request),view=new URL(request.url).searchParams.get('view')||'summary'
+        const query=new URL(request.url).searchParams
+        if(query.has('branch'))deny('配置只使用实际默认分支',400,'invalid_target')
+        const {owner,repo}=paramsFor(request),view=query.get('view')||'summary'
         const args={owner,repo,fetcher,resolve}
         if(!['summary','venture','import','capability'].includes(view))deny('未知配置入口')
         const access=await accessFactory({owner,repo,permissions:view==='summary'?['contents']:['contents','issues']})

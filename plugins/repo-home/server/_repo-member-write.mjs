@@ -11,12 +11,16 @@ const deny=(message,status=403)=>{throw new IssueAccessError(message,status)}
 export async function memberWriteCapability({owner,repo,branch,userToken}){
   const args={owner,repo,token:userToken,fetcher:fetch}
   const actor=await inspectActor(args)
+  if(!actor.canPush)deny('当前用户没有成员维护权限')
+  if(actor.appPermissions.contents!=='write')deny('缺少 Contents:write 权限')
   const source=await currentSource({...args,actor})
   if(source.state!=='ready')deny('请先初始化或修复 Venture 配置',409)
   if(branch&&branch!==source.branch)deny('成员写入仅使用实际默认分支',409)
   await requireSourceIssue(args,source.config.updates)
   const cap=await capability(args,actor,source)
-  if(!cap.canSaveConfig)deny('缺少 Venture 成员维护权限')
+  if(!cap.canSaveConfig)deny('缺少 Pull requests:write 或 Venture 成员维护权限')
+  const confirmed=await inspectActor(args)
+  if(confirmed.user.id!==actor.user.id||confirmed.repositoryId!==actor.repositoryId||confirmed.installationId!==actor.installationId||!confirmed.canPush||confirmed.appPermissions.contents!=='write'||cap.protectedBranch&&confirmed.appPermissions.pull_requests!=='write')deny('成员维护授权已变化')
   return {...actor,...cap,base:pathFor(owner,repo),branch:source.branch,branchHead:source.headSha,
     fileSha:source.fileSha,source,args,actor,cap}
 }
@@ -55,7 +59,7 @@ export async function registerMember(verified,branch,rawInput){
       writeToken:token,message:'chore(team): register member (Requested by @'+current.user.login+')'})}
     catch(error){
       // Only a verified, explicit direct Contents SHA conflict may re-read and append the same ID.
-      if(!current.protectedBranch&&error.status===409&&error.state==='stale_preview'&&attempt<2)continue
+      if(!current.protectedBranch&&error.status===409&&error.definiteConflict===true&&attempt<2)continue
       throw error
     }
     if(result.state==='sync_pending')return {status:'committed',sha:result.commitSha,url:'https://github.com/'+current.args.owner+'/'+current.args.repo+'/commit/'+result.commitSha}

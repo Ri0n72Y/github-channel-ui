@@ -97,7 +97,7 @@ export function ventureContext(snapshot:ConfigSnapshot,actor:number):VentureWrit
 }
 export function configState(error: unknown): string { return requestState(error) }
 export function configError(message: string,status: number,state='error'){
-  return requestFailure(message,status,{state})
+  return requestFailure(message,status,{state,outcomeUnknown:false})
 }
 function optionalString(value:unknown, field:string){
   if (value===undefined) return undefined
@@ -347,7 +347,7 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
   if(result.branchUrl!==undefined&&(!sameRepo(result.branchUrl,owner,repo,/^\/tree\/[a-z\d._/-]+$/i)||result.branchUrl.split('/').some(x=>x==='..'||x==='.')))throw Error('维护分支来源无效')
   if(result.commitSha!==undefined&&!SHA.test(result.commitSha))throw Error('提交 SHA 无效')
   if(result.fileSha!==undefined&&!SHA.test(result.fileSha))throw Error('文件 SHA 无效')
-  if(result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
+  if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some(l=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
   if(operation!==undefined){
     if(data.operation!==operation)throw Error('初始化操作标识不匹配')
     result.operation=operation
@@ -389,7 +389,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
       data=record(await response.json())
     }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
     if(!response.ok){
-      if(data?.outcomeUnknown===false&&typeof data.state==='string'&&typeof data.error==='string'&&
+      if(data?.outcomeUnknown===false&&[400,401,403,404,405,409,410,413,415,422,429,502,503].includes(response.status)&&typeof data.state==='string'&&typeof data.error==='string'&&data.error.trim()&&
         Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
       throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})

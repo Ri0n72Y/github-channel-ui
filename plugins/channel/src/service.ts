@@ -32,7 +32,7 @@ function parseChannels(value:unknown):ChannelSnapshot{
   const body=responseObject(value,'Channel 服务响应无效')
   const states=['ready','config_missing','invalid_config','no_channels',
     'sync_branch_missing','snapshot_incomplete']
-  if(!states.includes(String(body.state))||typeof body.branch!=='string'||!body.branch||!Array.isArray(body.channels))
+  if(!states.includes(String(body.state))||typeof body.branch!=='string'||!body.branch||! /^[a-z\d][a-z\d._/-]*$/i.test(body.branch)||body.branch.includes('..')||body.branch.includes('//')||!Array.isArray(body.channels))
     throw channelError('Channel 服务数据不完整',502)
   const channels=body.channels.map(item=>{
     const row=responseObject(item),issue=row.issue===null?null:responseObject(row.issue)
