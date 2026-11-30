@@ -4,7 +4,7 @@ import type { RequestFn } from '../../../plugins/shared/src/browser-http'
 export function createSessionFixture(query:URLSearchParams):Readonly<{
   request:RequestFn; isAuthenticated:()=>boolean
 }>{
-  const mode=query.get('sessionCase')||'anonymous'
+  const mode=query.get('sessionCase')||(query.get('fixtureAuth')==='1'?'authenticated':'anonymous')
   let signedIn=['authenticated','avatar-fail','logout-error'].includes(mode)
   async function request(input:RequestInfo|URL,init:RequestInit={}){
     const url=String(input),method=init.method||'GET'

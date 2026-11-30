@@ -23,7 +23,7 @@ export function createRepoPanelFixturePlugin(query: URLSearchParams, api = creat
   }
 }
 
-export function createRepoPanelFixtureApi(query: URLSearchParams) {
+export function createRepoPanelFixtureApi(query: URLSearchParams,isAuthenticated=()=>query.get('fixtureAuth')==='1') {
 const repos: readonly Repo[] = [
   { owner: 'sample', name: 'repo', full_name: 'sample/repo' },
   { owner: 'sample', name: 'second', full_name: 'sample/second' },
@@ -38,7 +38,7 @@ const issues: Record<string, Issue[]> = {
   second: [{ number: 3, title: '第二仓库的受控 Issue', comments: 0,
     html_url: 'https://github.com/sample/repo/issues/3' }],
 }
-const authorized = query.get('fixtureAuth') === '1'
+
 const unconfirmed=query.get('fixtureCase')==='unconfirmed'
 const requireInstallation=()=>{if(unconfirmed)throw requestFailure('项目尚未授权 GitHub App',403,{state:'repo_access_required'})}
 return Object.freeze<RepoIssuesApi>({
@@ -53,20 +53,21 @@ return Object.freeze<RepoIssuesApi>({
   },
   async getSession(signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    return authorized
+    return isAuthenticated()
   },
   async verify(owner: string, name: string, signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     requireInstallation()
+    if(!isAuthenticated())throw requestFailure('请先登录 GitHub',401)
     return { user: { id: 1, login: 'fixture-user' },
       repository: { full_name: owner + '/' + name, accessible: true,
-        permissions: { admin: false, maintain: false, push: false,
+        permissions: { admin: false, maintain: false, push: query.get('fixturePush')==='1',
           triage: true, pull: true } } }
   },
   async createIssue(target: Repo, title: string, _body: string, signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     requireInstallation()
-    if (!authorized) throw new Error('Fixture 未授权，不能创建 Issue')
+    if (!isAuthenticated()) throw new Error('Fixture 未授权，不能创建 Issue')
     const list = issues[target.name] || (issues[target.name] = [])
     const number = list.reduce((max, item) => Math.max(max, item.number), 0) + 1
     list.push({ number, title, comments: 0,

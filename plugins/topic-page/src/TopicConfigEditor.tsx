@@ -20,10 +20,11 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, pendi
     </div>
     <p className={styles.note}>仅维护仓库根目录的 topics.config.yaml。字段：topic、whitelist（默认 true）、cover（可选，可信 GitHub HTTPS 栅格图片 URL；Raw URL 必须固定 40 位 commit SHA）。
       配置在 GitHub 合并后才生效，项目来源清单仍由 projects/*.yaml 管理。</p>
+    {!authenticated?<pre aria-label="Topic YAML 只读预览">{draft}</pre>:<>
     <label className={styles.configLabel} htmlFor="topic-config-yaml">编辑 Topic YAML</label>
     <textarea id="topic-config-yaml" className={styles.configEditor}
       spellCheck={false} rows={5} value={draft}
-      onChange={event=>onChange(event.target.value)} disabled={pending}/>
+      onChange={event=>onChange(event.target.value)} disabled={pending}/></>}
     <div className={styles.configActions}>
       {authenticated?<button type="button" disabled={pending||uncertain||awaitingMerge}
         onClick={onSave}>{pending?'正在提交…':'确认提交配置'}</button>:

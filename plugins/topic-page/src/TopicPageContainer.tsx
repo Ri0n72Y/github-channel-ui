@@ -43,7 +43,14 @@ export default function TopicPageContainer({ owner, repo, api }: {
   const [sessionRevision, setSessionRevision] = useState(0)
   useEffect(() => subscribeSessionChanged(() => {
     setAuthenticated(false)
-    setReport(prev => ({ ...prev, proof: '', open: false }))
+    proofAbort.current?.abort()
+    const reportPending=Boolean(writeAbort.current)
+    const configPending=Boolean(configAbort.current)
+    writeAbort.current?.abort();configAbort.current?.abort()
+    setReport(prev => ({ ...prev, proof: '', open: false, checking:false,pending:false,
+      uncertain:prev.uncertain||reportPending }))
+    if(configPending)setConfigUncertain(true)
+    setSavingConfig(false)
     setSessionRevision(n => n + 1)
   }), [])
   const [report, setReport] = useState<ReportState>(EMPTY_REPORT)
@@ -294,7 +301,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
       setConfigUncertain(false);setConfigError('');setConfigResult(null)
     }}
     report={report} canReport={authenticated && Boolean(state.error)}
-    writeEnabled={api.reportAvailable && !!report.proof &&
+    writeEnabled={authenticated&&api.reportAvailable && !!report.proof &&
       !report.uncertain && !report.checking}
     onRetry={() => setRevision(n => n + 1)}
     onOpenReport={openReport}

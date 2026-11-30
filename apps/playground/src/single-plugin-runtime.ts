@@ -16,19 +16,19 @@ export async function startSinglePluginRuntime(selected: string, includeLinked =
     const query=new URLSearchParams(window.location.search)
     const session=(await import('./session-fixture')).createSessionFixture(query)
     const fixture=await import('./repo-panel-fixture')
-    const issueApi=fixture.createRepoPanelFixtureApi(query)
+    const issueApi=fixture.createRepoPanelFixtureApi(query,session.isAuthenticated)
     for(const slug of includeLinked ? PLAYGROUND_PLUGINS.map(p=>p.slug) : [selected]) {
       switch(slug) {
         case 'repo-panel': await mount(fixture.createRepoPanelFixturePlugin(query,issueApi));break
         case 'repo-home': await mount((await import('../../../plugins/repo-home/src/index')).createRepoHomePlugin(
           (await import('./repo-fixture')).createRepoFixtureService(query,session.isAuthenticated),{issueApi,theme:query.get('repoTheme')==='dark'?'dark':query.get('repoTheme')==='light'?'light':undefined}));break
         case 'repo-config': await mount((await import('../../../plugins/repo-config/src/index')).createRepoConfigPlugin(
-          (await import('./config-fixture')).createRepoConfigFixtureService(query)));break
+          (await import('./config-fixture')).createRepoConfigFixtureService(query,session.isAuthenticated)));break
         case 'issue-detail': await mount((await import('../../../plugins/issue-detail/src/index')).createIssueDetailPlugin(
-          (await import('./issue-fixture')).createIssueFixtureService(query.get('fixtureAuth')==='1')));break
+          (await import('./issue-fixture')).createIssueFixtureService(session.isAuthenticated)));break
         case 'channel': await mount((await import('../../../plugins/channel/src/index')).createChannelPlugin(
-          (await import('./channel-fixture')).createChannelFixtureService(query)));break
-        case 'topic-page': await mount((await import('./topic-fixture-plugin')).createTopicFixturePlugin(query));break
+          (await import('./channel-fixture')).createChannelFixtureService(query),issueApi));break
+        case 'topic-page': await mount((await import('./topic-fixture-plugin')).createTopicFixturePlugin(query,session.isAuthenticated));break
       }
     }
     return {ui:ctx.reactUI,sessionRequest:session.request,dispose}

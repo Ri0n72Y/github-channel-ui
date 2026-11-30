@@ -7,8 +7,8 @@ import { createTopicFixtureService } from './topic-fixture'
 const TopicSlugPage = lazy(() => import('../../../plugins/topic-page/src/TopicSlugPage'))
 
 /** @summary The source-less slug route is available exclusively with the in-memory Playground service. */
-export function createTopicFixturePlugin(query: URLSearchParams) {
-  const api = createTopicFixtureService(query)
+export function createTopicFixturePlugin(query: URLSearchParams,isAuthenticated?:()=>boolean) {
+  const api = createTopicFixtureService(query,isAuthenticated)
   const base = createTopicPagePlugin(api)
   return {
     ...base,

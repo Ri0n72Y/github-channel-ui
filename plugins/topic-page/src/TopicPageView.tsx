@@ -54,7 +54,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         loginUrl={login}/>
       {props.snapshot?.configState === 'missing' ?
         <div className={styles.empty} role="status">
-          活动项目尚未初始化。请联系活动管理者，或在下方“活动管理”完成配置后再加载项目。
+          活动项目尚未初始化。请联系活动管理者。
         </div> :
         !props.loading && !props.error && props.projects.length === 0 &&
         <div className={styles.empty}>当前可访问搜索范围没有符合配置的项目。</div>}
@@ -70,7 +70,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       </div>}
     </section>
     {props.snapshot && <details className={styles.configDisclosure}>
-      <summary>活动管理 · 项目配置</summary>
+      <summary>{props.authenticated?'活动管理 · 项目配置':'活动配置预览'}</summary>
       {props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
         authenticated={props.authenticated === true}
