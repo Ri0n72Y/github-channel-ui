@@ -64,6 +64,8 @@ function fakeGitHub(options = {}) {
       return reply(200, { name: 'main', commit: { sha: 'a'.repeat(40) } })
     if (path === '/repos/collective/ledger/readme' && method === 'GET')
       return reply(404)
+    if(path==='/repos/collective/ledger/contents/venture.config.yaml'&&method==='GET')return options.ventureResponse?.clone()||reply(404)
+    if(path==='/repos/collective/ledger/contents/topics.config.yaml'&&method==='GET')return reply(404)
     if (path === '/repos/collective/ledger/contents/team-member.json' && method === 'GET')
       return reply(404)
     if (path === '/repos/collective/ledger/contents/labourchain.config.yaml' && method === 'GET')
@@ -90,12 +92,12 @@ const target='?owner=collective&repo=ledger'
 const routes=mock=>[
  [createIssuesHandler(),'/api/issues'+target,{issues:'read'},200,'/issues'],
  [repoHome,'/api/repo-home'+target+'&branch=main',{contents:'read'},200,'/branches/main'],
- [repoFeed,'/api/repo-feed'+target+'&page=1',{issues:'read'},200,'/issues'],
+ [repoFeed,'/api/repo-feed'+target+'&page=1',{issues:'read',contents:'read'},200,'/contents/venture.config.yaml'],
  [issueDetail,'/api/issue-detail'+target+'&number=2',{issues:'read'},200,'/issues/2'],
  [issueComments,'/api/issue-comments'+target+'&number=2&page=1',{issues:'read'},200,'/issues/2/comments'],
  [issueConfig,'/api/issue-config'+target,{contents:'read'},422,'/contents/labourchain.config.yaml'],
- [createRepoConfigHandler({fetcher:mock.fetcher}),'/api/repo-config'+target,{issues:'read',contents:'read'},200,'/contents/labourchain.config.yaml'],
- [repoChannels,'/api/repo-channels'+target,{issues:'read',contents:'read'},200,'/contents/labourchain.config.yaml'],
+ [createRepoConfigHandler({fetcher:mock.fetcher}),'/api/repo-config'+target,{contents:'read'},200,'/contents/venture.config.yaml'],
+ [repoChannels,'/api/repo-channels'+target,{issues:'read',contents:'read'},200,'/contents/venture.config.yaml'],
 ]
 async function visitor(mock,run){
  const old=globalThis.fetch,backup=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]))
@@ -275,7 +277,8 @@ test('configured unconfirmed repositories preserve raw Config and comment pages,
  const yaml='namespaces:\\n  channel: [review]\\n'.replaceAll('\\n','\n')
  const file={type:'file',encoding:'base64',content:Buffer.from(yaml).toString('base64'),size:Buffer.byteLength(yaml),sha:'b'.repeat(40)}
  const next='<https://api.github.com/repos/collective/ledger/issues/2/comments?page=2>; rel="next"'
- const mock=fakeGitHub({missingInstallation:true,configResponse:reply(200,file),commentsResponse:reply(200,[],{Link:next})})
+ const venture='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [review]\n'
+ const mock=fakeGitHub({missingInstallation:true,configResponse:reply(200,file),ventureResponse:reply(200,{...file,path:'venture.config.yaml',content:Buffer.from(venture).toString('base64'),size:Buffer.byteLength(venture)}),commentsResponse:reply(200,[],{Link:next})})
  await visitor(mock,async()=>{
   const config=await get(issueConfig,'/api/issue-config'+target)
   assert.equal(config.status,200)
@@ -290,7 +293,7 @@ test('configured unconfirmed repositories preserve raw Config and comment pages,
   let capabilityCalls=0
   const preview=createRepoConfigHandler({fetcher:mock.fetcher,readSession:()=>({token:'fixture-oauth'}),
     resolveInstalledRepository:()=>{capabilityCalls++;throw Error('must not probe write capability')}})
-  const response=await get(preview,'/api/repo-config'+target)
+  const response=await get(preview,'/api/repo-config'+target+'&view=venture')
   assert.equal(response.status,200)
   assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
   const snapshot=await response.json()

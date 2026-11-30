@@ -7,6 +7,7 @@ import homeEndpoint from '../api/_repo-home.mjs'
 import permissionEndpoint from '../api/_repo-member-permission.mjs'
 import registerEndpoint from '../api/_repo-member-register.mjs'
 import { seal, SESSION_COOKIE } from '../api/_oauth.mjs'
+import {parseVentureConfig} from '../plugins/repo-home/src/venture-domain.mjs'
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const key = randomBytes(32)
@@ -28,10 +29,14 @@ const response = (status, data, extra = {}) => new Response(JSON.stringify(data)
 function makeGitHubMock(options = {}) {
   const calls = [], writes = []
   let conflicted = false, installationChecks=0
+  const toConfig=team=>JSON.stringify({version:1,updates:12,team:team?JSON.parse(team).members:[],description:'Keep project',namespaces:{channel:['review']}})
+  let content=options.missing?null:toConfig(options.team),head='a'.repeat(40),sha='b'.repeat(40)
+  const branches=new Map(),base='/repos/octocat/hello'
+  const ventureFile=(text,fileSha)=>text===null?response(404,{}):response(200,{type:'file',path:'venture.config.yaml',sha:fileSha,size:Buffer.byteLength(text),encoding:'base64',content:Buffer.from(text).toString('base64')})
   const fetcher = observeHttp(async (url, init = {}) => {
     const u = new URL(url)
     assert.equal(u.host, 'api.github.com', 'all upstream GitHub calls are absolute API endpoints')
-    const path = u.pathname, method = init.method || 'GET'
+    const path = decodeURIComponent(u.pathname), method = init.method || 'GET'
     calls.push({ method, path, query: u.search, auth: init.headers?.Authorization })
     if (['PUT','POST','PATCH','DELETE'].includes(method)) writes.push({ method, path, auth: init.headers?.Authorization, body: init.body ? JSON.parse(init.body) : undefined })
     if (method === 'GET' && path === '/repos/octocat/hello') return response(200, repo)
@@ -40,10 +45,11 @@ function makeGitHubMock(options = {}) {
       if(options.revokeAt===installationChecks)return response(404,{message:'Not Found'})
       return response(200,{ id: 17, account: { login: 'octocat' }, suspended_at: null })
     }
-    if (method === 'POST' && path === '/app/installations/17/access_tokens') return response(201,
-      { token: method + '-installation-token' })
+    if(method==='POST'&&path==='/app/installations/17/access_tokens'){
+      assert.deepEqual(JSON.parse(init.body).repository_ids,[50]);return response(201,{token:method+'-installation-token'})
+    }
     if (method === 'GET' && path === '/repos/octocat/hello/branches/main') return response(200,
-      { name: 'main', protected: options.protected !== false, commit: { sha: 'abc123' } })
+      { name: 'main', protected: options.protected !== false, commit: { sha: head } })
     if (method === 'GET' && path === '/repos/octocat/hello/rules/branches/main') {
       if (options.rulesFail) return response(options.rulesFail, { message: 'Rules unavailable' })
       return response(200, options.rules || [])
@@ -60,28 +66,37 @@ function makeGitHubMock(options = {}) {
       return response(200, { type: 'file', path: 'README.md', size: Buffer.byteLength(body)+(options.truncatedReadme?1:0),
         encoding: 'base64', content: Buffer.from(body).toString('base64') })
     }
-    if (method === 'GET' && path === '/repos/octocat/hello/contents/team-member.json') {
-      const team = conflicted && options.conflictTeam ? options.conflictTeam : options.team
-      if (!team) return response(404, { message: 'Not Found' })
-      return response(200, { type: 'file', path: 'team-member.json', sha: conflicted && options.conflictTeam ? 'concurrent-file-sha' : 'file-sha',
-        size: team.length, encoding: 'base64', content: Buffer.from(team).toString('base64') })
+    if(method==='GET'&&path===base+'/contents/venture.config.yaml'){
+      const ref=u.searchParams.get('ref'),branch=[...branches.values()].find(x=>x.head===ref&&ref!==head)
+      if(branch)return ventureFile(branch.content,branch.sha)
+      assert.equal(ref,head);return ventureFile(content,sha)
     }
-    if (method === 'GET' && path === '/repos/octocat/hello/issues') {
-      if (u.searchParams.get('page') === '1') return response(200,
-        [{ id: 10, number: 10, pull_request: { url: 'https://example.org/pr' } }],
-        { Link: '<https://api.github.com/repos/octocat/hello/issues?page=2>; rel="next"' })
-      return response(200, [{ id: 20, number: 20, title: 'A normal issue', body: 'Hello' }])
+    if(method==='GET'&&path===base+'/issues/12')return response(200,{id:121,number:12,state:'open',locked:true,comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+base,html_url:repo.html_url+'/issues/12'})
+    if(method==='GET'&&path===base+'/issues/12/comments')return response(200,[])
+    if(method==='GET'&&path===base+'/pulls')return response(200,[])
+    if(method==='POST'&&path===base+'/git/refs'){
+      const body=JSON.parse(init.body),name=body.ref.slice(11);assert.equal(body.sha,head);branches.set(name,{head,sha,content});return response(201,{ref:body.ref,object:{sha:head}})
     }
-    if (method === 'POST' && path === '/repos/octocat/hello/git/refs') return response(201,
-      { ref: 'refs/heads/labourchain/team-member-123' })
-    if (method === 'PUT' && path === '/repos/octocat/hello/contents/team-member.json') {
-      if (options.validation422) return response(422, { message: 'Validation Failed: invalid commit payload' })
-      if (options.directDenied) return response(403, { message: 'Write access denied' })
-      if (options.conflict && !conflicted) { conflicted = true; return response(409, { message: 'conflict' }) }
-      return response(201, { commit: { sha: 'saved-commit' }, content: { sha: 'new-file-sha' } })
+    if(method==='GET'&&path.startsWith(base+'/git/ref/heads/')){
+      const name=path.slice((base+'/git/ref/heads/').length),entry=branches.get(name);return entry?response(200,{ref:'refs/heads/'+name,object:{sha:entry.head}}):response(404,{})
     }
-    if (method === 'POST' && path === '/repos/octocat/hello/pulls') return response(201,
-      { html_url: 'https://github.com/octocat/hello/pull/17' })
+    if(method==='GET'&&path.startsWith(base+'/branches/')){
+      const name=path.slice((base+'/branches/').length),entry=branches.get(name);return entry?response(200,{name,protected:false,commit:{sha:entry.head}}):response(404,{})
+    }
+    if(method==='GET'&&path.startsWith(base+'/rules/branches/'))return response(200,[])
+    if(method==='PUT'&&path===base+'/contents/venture.config.yaml'){
+      if(options.validation422)return response(422,{message:'Validation Failed: invalid commit payload'})
+      if(options.directDenied)return response(403,{message:'Write access denied'})
+      if(options.conflict&&!conflicted){conflicted=true;content=toConfig(options.conflictTeam);head='c'.repeat(40);sha='d'.repeat(40);return response(409,{message:'conflict'})}
+      const payload=JSON.parse(init.body),entry=branches.get(payload.branch),next=Buffer.from(payload.content,'base64').toString(),saved='e'.repeat(40),file='f'.repeat(40)
+      assert.equal(payload.sha,entry?entry.sha:sha)
+      if(entry)Object.assign(entry,{head:saved,sha:file,content:next})
+      else{assert.equal(payload.branch,'main');head=saved;sha=file;content=next}
+      return response(201,{commit:{sha:saved},content:{sha:file}})
+    }
+    if(method==='POST'&&path===base+'/pulls'){
+      const payload=JSON.parse(init.body);return response(201,{number:17,state:'open',html_url:repo.html_url+'/pull/17',head:{ref:payload.head,repo:{full_name:repo.full_name}},base:{ref:payload.base,repo:{full_name:repo.full_name}}})
+    }
     throw Error('Unexpected request: ' + method + ' ' + url)
   })
   return { fetcher, calls, writes }
@@ -110,16 +125,16 @@ const endpoint = '/api/repo-member-register'
 const submit = (member={name:'New'}, extra={}) => registerEndpoint.fetch(request(endpoint,{
   method:'POST',headers:{Origin:origin,Cookie:session(),'Content-Type':'application/json',
     'X-LabourChain-Write':'1',...extra},
-  body:JSON.stringify({owner:'octocat',repo:'hello',branch:'main',member,user:'spoofed-login'}),
+  body:JSON.stringify({owner:'octocat',repo:'hello',branch:'main',member,actorId:100,user:'spoofed-login'}),
 }))
 const permission = () => permissionEndpoint.fetch(request('/api/repo-member-permission?'+target+'&branch=main',{
   headers:{Cookie:session()},
 }))
 const mutations = mock => mock.writes.filter(w=>!w.path.endsWith('/access_tokens'))
-const members = write => JSON.parse(Buffer.from(write.body.content,'base64').toString()).members
+const members = write => {const parsed=parseVentureConfig(Buffer.from(write.body.content,'base64').toString());assert.equal(parsed.state,'ready');assert.equal(parsed.config.updates,12);assert.equal(parsed.config.description,'Keep project');assert.deepEqual(parsed.config.namespaces,{channel:['review']});return parsed.config.team}
 
-test('public home preserves missing team independently of README, and feed follows raw pages even when a page contains only PRs',async()=>{
-  await mocked({},async mock=>{
+test('public home preserves missing Venture independently of README and never substitutes ordinary Issues for operations',async()=>{
+  await mocked({missing:true},async mock=>{
     const home=await homeEndpoint.fetch(request('/api/repo-home?'+target+'&branch=main'))
     assert.equal(home.status,200)
     const value=await home.json()
@@ -127,21 +142,17 @@ test('public home preserves missing team independently of README, and feed follo
     assert.equal(value.team.state,'missing')
     assert.equal(value.readme.state,'ready')
     assert.match(value.readme.content,/This is the introduction/)
-    for(const [page,ids,hasMore] of [[1,[],true],[2,[20],false]]){
-      const result=await feedEndpoint.fetch(request('/api/repo-feed?'+target+'&page='+page))
-      assert.equal(result.status,200)
-      const data=await result.json()
-      assert.deepEqual(data.items.map(i=>i.id),ids)
-      assert.equal(data.page,page)
-      assert.equal(data.hasMore,hasMore)
-    }
-    assert.deepEqual(mock.calls.filter(c=>c.path.endsWith('/issues')).map(c=>new URLSearchParams(c.query).get('page')),['1','2'])
+    const result=await feedEndpoint.fetch(request('/api/repo-feed?'+target+'&page=1'))
+    assert.equal(result.status,200)
+    const data=await result.json()
+    assert.equal(data.state,'config_missing');assert.deepEqual(data.items,[])
+    assert.ok(!mock.calls.some(c=>c.path.endsWith('/issues')))
     assert.deepEqual(mutations(mock),[])
   })
 })
 
 test('truncated README is rejected independently of repository and team reads',async()=>{
- await mocked({truncatedReadme:true},async mock=>{
+ await mocked({truncatedReadme:true,missing:true},async mock=>{
   const response=await homeEndpoint.fetch(request('/api/repo-home?'+target+'&branch=main'))
   assert.equal(response.status,200)
   const value=await response.json()
@@ -176,10 +187,10 @@ test('branch protection and effective PR rules both write only a maintenance bra
       const [ref,file,pr]=mutations(mock)
       assert.deepEqual(mutations(mock).map(w=>[w.method,w.path]),[
         ['POST','/repos/octocat/hello/git/refs'],
-        ['PUT','/repos/octocat/hello/contents/team-member.json'],
+        ['PUT','/repos/octocat/hello/contents/venture.config.yaml'],
         ['POST','/repos/octocat/hello/pulls'],
       ])
-      assert.match(file.body.branch,/^labourchain\/team-member-/)
+      assert.match(file.body.branch,/^labourchain\/venture-/)
       assert.equal(ref.body.ref,'refs/heads/'+file.body.branch)
       assert.equal(pr.body.head,file.body.branch)
       assert.equal(pr.body.base,'main')
@@ -202,7 +213,7 @@ test('a genuine SHA conflict retries against the concurrent document without los
     assert.equal((await result.json()).status,'committed')
     const writes=mutations(mock)
     assert.deepEqual(writes.map(w=>[w.method,w.body.branch,w.body.sha]),[
-      ['PUT','main','file-sha'],['PUT','main','concurrent-file-sha'],
+      ['PUT','main','b'.repeat(40)],['PUT','main','d'.repeat(40)],
     ])
     assert.deepEqual(members(writes[1]).map(p=>p.name),['Previously added','Concurrent member','New'])
     assert.deepEqual(members(writes[1]).slice(0,2).map(p=>p.id),['old','other-writer'])
@@ -255,11 +266,7 @@ test('member permission and registration reject revocation at the second strict 
    const result=await operation()
    assert.equal(result.status,403)
    assert.equal((await result.json()).state,'repo_access_required')
-   const target='/repos/octocat/hello', lookup='/user/installations/17/repositories'
-   assert.deepEqual(mock.calls.map(c=>c.path),[
-    ...(registering?[target,target+'/installation',lookup]:[]),
-    target,target+'/installation','/user',lookup,target,target+'/installation'
-   ])
+   assert.equal(mock.calls.filter(c=>c.path==='/repos/octocat/hello/installation').length,registering?3:2)
    assert.equal(mock.calls.find(c=>c.path==='/user').auth,'Bearer user-token')
    assert.deepEqual(mock.writes,[])
   })
