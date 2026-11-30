@@ -151,7 +151,7 @@ for (const plugin of PLAYGROUND_PLUGINS) {
           assert.equal(main.length,1)
           assert.equal(cards[0].querySelectorAll('a').length,1,'one discussion action per channel')
           assert.equal(main[0].getAttribute('href'),'/playground/channel'+'/sample/repo/issues/1')
-          assert.equal(cards[1].querySelector('a')?.getAttribute('href'),'/playground/channel/sample/repo/issues/new?channel=wishlist')
+          assert.equal(cards[1].querySelector('a'),null,'anonymous channel must not show a publication link')
           assert.match(cards[0].textContent,/fixture-author/)
           assert.match(cards[1].textContent,/暂无进行中的讨论/)
         }
@@ -196,7 +196,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     assert.equal(repo,'beta')
     return Response.json(snapshot(22,'Beta discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
   const Controls=navigationControls('/sample/beta/channels')
   let view
   try{
@@ -468,7 +468,7 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     return Response.json({state:'ready',branch:'main',channels:[{name:'discussion',label:'channel:discussion',
       issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/channels']},h(App,{ui:runtime.ui})))

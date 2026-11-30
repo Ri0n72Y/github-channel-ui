@@ -33,7 +33,7 @@ export function createRepoConfigFixtureService(query: URLSearchParams,isAuthenti
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
       const denied = mode === 'denied'||mode==='unconfirmed'
       const access=isAuthenticated()?{...capability(denied),canRemoveLabels:mode!=='unconfirmed'}:
-        {...capability(true),state:'unauthenticated',user:null,canRemoveLabels:false}
+        {...capability(true),state:'unauthenticated',user:undefined,canRemoveLabels:false}
       if (mode === 'missing' && content === null) return {
         repositoryAccess: 'installed', state: 'config_missing', branch: 'main', headSha: 'a'.repeat(40),
         fileSha: null, configText: null,

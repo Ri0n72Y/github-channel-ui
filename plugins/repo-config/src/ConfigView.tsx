@@ -59,8 +59,8 @@ export default function ConfigView(props: Props) {
   const capability = props.interactionBlocked?undefined:snapshot?.capability
   const plan = snapshot?.plan || null
   const state = snapshot?.state || 'loading'
-  const editPermitted=Boolean(capability?.canSaveConfig&&!loading&&!draftStale&&!writeOutcomeUnknown)
-  const syncPermitted=Boolean(!loading&&!draftStale&&!writeOutcomeUnknown&&plan?.hasChanges&&
+  const editPermitted=Boolean(capability?.canSaveConfig&&!loading)
+  const syncPermitted=Boolean(!loading&&plan?.hasChanges&&
     (!plan.createLabels.length||capability?.canCreateLabels)&&(!plan.removeIssueLabels.length||capability?.canRemoveLabels))
   return <section className={styles.page}>
     <nav className={styles.breadcrumb} aria-label="面包屑">
