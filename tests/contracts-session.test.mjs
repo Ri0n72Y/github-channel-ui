@@ -87,3 +87,10 @@ test('#76 logout requires explicit same-origin POST and clears only local secure
   }
   assert.equal(response.headers.get('cache-control'),'no-store')
 })
+
+test('session adds only a positive safe integer GitHub ID, retaining legacy profile compatibility',()=>{
+ for(const id of [undefined,0,-1,1.5,Number.MAX_SAFE_INTEGER+1,'42',null]){
+  assert.deepEqual(publicGitHubProfile({login:'octocat',id}),{login:'octocat',avatarUrl:null})
+ }
+ assert.deepEqual(publicGitHubProfile({login:'renamed',id:42,token:'secret'}),{login:'renamed',avatarUrl:null,id:42})
+})

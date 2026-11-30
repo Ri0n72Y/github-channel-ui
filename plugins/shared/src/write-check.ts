@@ -42,10 +42,10 @@ function validate(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
   if(Object.keys(record).some(key=>!['state','source','headSha','fileSha'].includes(key))||
-      !['pending','confirmed','pending_pr'].includes(String(record.state))||
+      typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
   if(record.state==='pending_pr'){
-    if(scope.kind!=='topic-config'||typeof record.source!=='string'||!record.source.includes('/pull/')||
+    if(scope.kind!=='topic-config'||typeof record.source!=='string'||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(record.source)||
         typeof record.headSha!=='string'||!SHA.test(record.headSha)||
         !(record.fileSha===null||typeof record.fileSha==='string'&&SHA.test(record.fileSha)))throw Error(WRITE_CHECK_ERROR)
   }else if(record.headSha!==undefined||record.fileSha!==undefined||

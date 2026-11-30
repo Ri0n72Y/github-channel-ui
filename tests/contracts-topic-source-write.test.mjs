@@ -38,7 +38,7 @@ test('public search excludes private, malformed, mismatched and source candidate
 
 function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
   userPush=true,sha=null,actual='topic: labourchain\nwhitelist: true\n',
-  mismatch=false,prFailure=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main'}={}){
+  mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main'}={}){
   const calls=[]
   const base=ROOT
   const savedByBranch=new Map()
@@ -97,7 +97,7 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       return reply(200,file(saved?.text||actual,saved?.sha||sha))
     }
     if(path===base+'/git/refs'&&method==='POST')
-      return reply(201,{ref:req.body.ref})
+      return refDenied?reply(403,{message:'permission revoked'}):reply(201,{ref:req.body.ref})
     if(path===base+'/contents/topics.config.yaml'&&method==='PUT'){
       const saved={sha:'e'.repeat(40),text:Buffer.from(req.body.content,'base64').toString()}
       savedByBranch.set(req.body.branch,saved)
@@ -336,4 +336,16 @@ test('explicit Topic config capability is read-only, exact target and actual def
  const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher})
  assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1'))).status,401)
  assert.deepEqual(mock.calls,[])
+})
+
+test('maintenance ref permission revocation remains a known HTTP 200 partial failure, without further writes',async()=>{
+ const mock=configMock({protectedBranch:true,refDenied:true})
+ const response=await createTopicConfigEndpoint({fetcher:mock.fetcher}).fetch(post())
+ assert.equal(response.status,200)
+ const body=await response.json()
+ assert.equal(body.state,'partial_failure')
+ assert.equal(body.effective,false)
+ assert.equal(body.outcomeUnknown,false)
+ assert.match(body.branchUrl,/^https:\/\/github\.com\/sample\/repo\/tree\/labourchain\/topic-/)
+ assert.deepEqual(mock.calls.filter(c=>c.method!=='GET').map(c=>[c.method,c.path]),[['POST',ROOT+'/git/refs']])
 })

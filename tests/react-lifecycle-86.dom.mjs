@@ -113,7 +113,7 @@ function issueService(opts={}){
    if(url.pathname==='/api/github-verify'&&method==='GET'){
     assert.equal(o,'sample');assert.equal(r,'repo')
     if(opts.verify)await opts.verify()
-    return Response.json({user:{id:opts.userId?opts.userId():1,login:'fixture-user'},
+    return Response.json({user:{id:opts.userId?opts.userId():1,login:opts.login?opts.login():'fixture-user'},
      repository:{accessible:true,full_name:o+'/'+r,permissions:null}})
    }
    if(url.pathname==='/api/issue-detail'&&method==='GET'){
@@ -2763,7 +2763,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
 test('L01 Issue cross-document reconciliation survives remount without persisting draft text',async()=>{
  let actor=1,login='alice',phase='pending'
  const pending=deferred()
- const svc=issueService({userId:()=>actor,postComment:async()=>phase==='pending'?pending.promise:{id:77,html_url:'https://github.com/sample/repo/issues/1#issuecomment-77'}})
+ const svc=issueService({authorized:true,userId:()=>actor,login:()=>login,postComment:async()=>phase==='pending'?pending.promise:{id:77,html_url:'https://github.com/sample/repo/issues/1#issuecomment-77'}})
  let app=await issueMount(svc)
  try{
   await act(async()=>input(replyArea(app),'never store this draft'))
@@ -2793,7 +2793,7 @@ test('L01 Issue cross-document reconciliation survives remount without persistin
 })
 
 test('L01 write-check storage failure prevents Issue dispatch',async()=>{
- const svc=issueService()
+ const svc=issueService({authorized:true})
  const app=await issueMount(svc)
  const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
  try{
@@ -2844,4 +2844,59 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   await app.close();app=null;actor=8;login='renamed';app=await mountTopic()
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
  }finally{await app?.close()}
+})
+
+test('write-check rejects malformed data, wrong source and other actor/target/operation records',async()=>{
+ const {writeCheckKey,beginWriteCheck,readWriteCheck,putWriteCheck,clearWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:42,owner:'sample',repo:'repo',issue:1,kind:'comment'}
+ beginWriteCheck(scope)
+ assert.throws(()=>beginWriteCheck(scope),/核查/)
+ for(const changed of [{actor:43},{repo:'other'},{issue:2},{kind:'labour'}])
+  assert.equal(readWriteCheck({...scope,...changed}),null)
+ assert.throws(()=>putWriteCheck(scope,{state:'confirmed',source:'https://github.com/sample/other/issues/1#issuecomment-3'}),/核查记录/)
+ assert.throws(()=>putWriteCheck(scope,{state:'confirmed',source:'https://evil.test/sample/repo/issues/1#issuecomment-3'}),/核查记录/)
+ assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+ putWriteCheck(scope,{state:'confirmed',source:'https://github.com/sample/repo/issues/1#issuecomment-3'})
+ assert.equal(readWriteCheck({...scope,owner:'SAMPLE'}).state,'confirmed')
+ const key=writeCheckKey(scope)
+ window.sessionStorage.setItem(key,'{"state":["pending"]}')
+ assert.throws(()=>readWriteCheck(scope),/核查记录/)
+ assert.throws(()=>beginWriteCheck(scope),/核查记录/)
+ assert.throws(()=>clearWriteCheck(scope),/核查记录/)
+})
+test('Topic report cross-document lock and confirmed link use stable ID, not login',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ let actor=42,login='old-name',writes=0
+ const late=deferred()
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test'),method=init.method||'GET'
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null}})
+  if(u.pathname==='/api/topic-page')return Response.json({error:'read failure'},{status:503})
+  if(u.pathname==='/api/topic-report'&&method==='GET')return Response.json({state:'ready',proof:'current-proof'})
+  if(u.pathname==='/api/topic-report'&&method==='POST'){
+   writes++;return writes===1?late.promise:Response.json({state:'created',issue:{number:17,html_url:'https://github.com/sample/repo/issues/17'}},{status:201})
+  }
+  throw Error('unexpected '+address)
+ })
+ const openApp=()=>mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ let app=await openApp()
+ const open=async()=>{await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()}
+ const dialog=()=>app.host.querySelector('[role="dialog"]')
+ try{
+  await open();await act(async()=>input(dialog().querySelector('textarea'),'do not persist this body'))
+  await act(async()=>formSubmit(dialog()));await flush();assert.equal(writes,1)
+  await app.close();app=null;login='new-name';app=await openApp();await open()
+  assert.equal(dialog().querySelector('form'),null)
+  assert.match(dialog().textContent,/创建结果未知/)
+  assert.doesNotMatch(dialog().textContent,/do not persist this body/)
+  await act(async()=>buttonWith(dialog(),'我已在 GitHub 核查，允许再次提交').click());await flush()
+  assert.equal(writes,1);assert.ok(dialog().querySelector('form'))
+  await act(async()=>formSubmit(dialog()));await flush();assert.equal(writes,2)
+  await app.close();app=null;app=await openApp()
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/17"]'))
+  await app.close();app=null;actor=43;app=await openApp()
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/17"]'),null)
+  await open();assert.ok(dialog().querySelector('form'));assert.equal(writes,2)
+ }finally{await app?.close();late.resolve(Response.json({error:'late'},{status:503}))}
 })
