@@ -20,7 +20,7 @@ Issue 正文、讨论与劳动记录的差异由真实 Issue 页面和生产 ser
 
 保留稳定的 Node/DOM 入口 `tests/*.test.mjs`、`tests/react-lifecycle-86.dom.mjs`，以及独立 Playground DOM 入口和现有 CI 门槛。不新增测试框架。历史审查过程在 PR #122 中追踪，当前文档只维护现行契约。
 
-Venture 验收包含严格 schema、实际默认分支、显式旧资料导入、初始化锁定与原 Issue 恢复、评论发布和未知写入核查、仅 channel 关联同步、独立普通 Issue，以及 Config 模块路由与公开浏览器出口。LabourChain 不开放写入，Topic 保留独立契约。
+Venture 验收包含严格 schema、实际默认分支、显式旧资料导入、初始化锁定与原 Issue 恢复（含无编号核查、无匹配人工处置及重复标识）、评论发布、原目标核查和回包/本地存储异常、仅 channel 关联同步、独立普通 Issue，以及 Config 模块路由与公开浏览器出口。LabourChain 不开放写入，Topic 保留独立契约。
 
 ## 执行口径
 
