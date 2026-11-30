@@ -1,25 +1,28 @@
+export type VentureWriteKind='venture-init'|'venture-config'|'venture-channel-sync'|'venture-update'|'venture-member'
 import {creationPath,validCreationBranch} from '../../repository-create/src/domain.mjs'
 
 /** Same-tab mutation reconciliation metadata, never session authority or draft content. */
 export type WriteCheckScope = {
-  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create';
+  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create'|VentureWriteKind;
   issue?:number; branch?:string; fixture?:boolean
 }
 export type WriteCheck = {
   state:'pending'|'confirmed'|'pending_pr'; source?:string;
-  headSha?:string; fileSha?:string|null; defaultBranch?:string
+  headSha?:string; fileSha?:string|null; defaultBranch?:string; operation?:string; issueNumber?:number
 }
 export const WRITE_CHECK_ERROR='无法可靠保存提交核查记录。请检查当前标签页的会话存储；核查 GitHub 中的实际结果后再操作。'
 const PREFIX='labourchain:write-check:v1:'
 const SHA=/^[a-f0-9]{40}$/i
+const OP=/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i
+const VENTURE_KINDS=['venture-init','venture-config','venture-channel-sync','venture-update','venture-member']
 export function stableActor(value:unknown):value is number{
   return typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 }
 export function writeCheckKey(scope:WriteCheckScope):string{
   const {actor,owner,repo,kind,issue,branch,fixture}=scope
   if(!stableActor(actor)||!/^[a-z\d-]{1,39}$/i.test(owner)||!/^[a-z\d._-]{1,100}$/i.test(repo)||repo==='.'||repo==='..'||
-      !['comment','labour','topic-report','topic-config','repository-create'].includes(kind)||
-      (fixture!==undefined&&(kind!=='repository-create'||typeof fixture!=='boolean'))||
+      !['comment','labour','topic-report','topic-config','repository-create',...VENTURE_KINDS].includes(kind)||
+      (fixture!==undefined&&((kind!=='repository-create'&&!VENTURE_KINDS.includes(kind))||typeof fixture!=='boolean'))||
       (kind==='repository-create'&&!creationPath(owner,repo))||
       (kind==='comment'||kind==='labour'? !stableActor(issue)||branch!==undefined:issue!==undefined)||
       (kind==='topic-config'?typeof branch!=='string'||!branch||branch.length>255||/[\x00-\x20\x7f\\]/.test(branch):branch!==undefined))
@@ -32,6 +35,8 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
   if(source.slice(0,base.length).toLowerCase()!==base)return false
   const suffix=source.slice(base.length)
   if(scope.kind==='repository-create')return suffix===''
+  if(scope.kind==='venture-update')return /^\/issues\/[1-9]\d*#issuecomment-[1-9]\d*$/.test(suffix)
+  if(scope.kind==='venture-init'&&/^\/issues\/[1-9]\d*$/.test(suffix))return true
   if(scope.kind==='comment'||scope.kind==='labour'){
     const match=/^\/issues\/([1-9]\d*)#issuecomment-([1-9]\d*)$/.exec(suffix)
     return !!match&&match[1]===String(scope.issue)&&stableActor(Number(match[2]))
@@ -46,19 +51,25 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
 export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
-  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch'].includes(key))||
+  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','operation','issueNumber'].includes(key))||
       typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='repository-create'){
     if(record.state==='pending_pr'||record.headSha!==undefined||record.fileSha!==undefined||
       (record.state==='confirmed'?typeof record.source!=='string'||!validCreationBranch(record.defaultBranch):record.source!==undefined||record.defaultBranch!==undefined))throw Error(WRITE_CHECK_ERROR)
   }else if(record.defaultBranch!==undefined)throw Error(WRITE_CHECK_ERROR)
+  if(scope.kind==='venture-init'){
+    if(typeof record.operation!=='string'||OP.exec(record.operation)?.[0]!==record.operation||
+      (record.issueNumber!==undefined&&!stableActor(record.issueNumber))||
+      (typeof record.source==='string'&&/\/issues\/[1-9]\d*$/.test(record.source)&&!record.source.endsWith('/issues/'+record.issueNumber)))throw Error(WRITE_CHECK_ERROR)
+  }else if(record.operation!==undefined||record.issueNumber!==undefined)throw Error(WRITE_CHECK_ERROR)
   if(record.state==='pending_pr'){
-    if(scope.kind!=='topic-config'||typeof record.source!=='string'||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(record.source)||
-        typeof record.headSha!=='string'||!SHA.test(record.headSha)||
-        !(record.fileSha===null||typeof record.fileSha==='string'&&SHA.test(record.fileSha)))throw Error(WRITE_CHECK_ERROR)
+    if(!['topic-config','venture-config','venture-init','venture-member'].includes(scope.kind)||typeof record.source!=='string'||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(record.source)||
+        (scope.kind==='topic-config'&&(typeof record.headSha!=='string'||!SHA.test(record.headSha)||
+        !(record.fileSha===null||typeof record.fileSha==='string'&&SHA.test(record.fileSha))))||
+        (scope.kind!=='topic-config'&&(record.headSha!==undefined||record.fileSha!==undefined)))throw Error(WRITE_CHECK_ERROR)
   }else if(record.headSha!==undefined||record.fileSha!==undefined||
-      (record.state==='confirmed'&&scope.kind!=='topic-config'&&record.source===undefined))throw Error(WRITE_CHECK_ERROR)
+      (record.state==='confirmed'&&scope.kind!=='topic-config'&&!['venture-config','venture-channel-sync','venture-init'].includes(scope.kind)&&record.source===undefined))throw Error(WRITE_CHECK_ERROR)
   return record as WriteCheck
 }
 export function readWriteCheck(scope:WriteCheckScope):WriteCheck|null{

@@ -22,7 +22,7 @@ export function resourcePath(owner, repo, kind = 'repository', number) {
   if (kind === 'repository') return base
   if (kind === 'issue') return Number.isSafeInteger(number) && number > 0 ? base + '/issues/' + number : null
   if (kind === 'topic') return '/topic' + base
-  if (['config','channels','members','members/register','issues/new','issues'].includes(kind)) return base + '/' + kind
+  if (['config','config/venture','config/labourchain','config/topic','channels','members','members/register','issues/new','issues'].includes(kind)) return base + '/' + kind
   return null
 }
 export function parseGitHubResourceUrl(input) {
@@ -34,11 +34,11 @@ export function parseGitHubResourceUrl(input) {
   if (typeof input !== 'string') return null
   const m = /^(https:\/\/github\.com\/[a-z\d-]{1,39}\/[a-z\d._-]{1,100})\/issues\/([1-9]\d*)\/?$/i.exec(input.trim())
   if (!m) {
-    const other=/^(https:\/\/github\.com\/[a-z\d-]{1,39}\/[a-z\d._-]{1,100})\/(issues(?:\/new)?|blob\/main\/(?:labourchain\.config\.yaml|topics\.config\.yaml))\/?$/i.exec(input.trim())
+    const other=/^(https:\/\/github\.com\/[a-z\d-]{1,39}\/[a-z\d._-]{1,100})\/(issues(?:\/new)?|blob\/main\/(?:labourchain\.config\.yaml|topics\.config\.yaml|venture\.config\.yaml))\/?$/i.exec(input.trim())
     if(!other)return null
     const target=parseGitHubRepositoryUrl(other[1])
     if(!target)return null
-    const kind=other[2]==='blob/main/labourchain.config.yaml'?'config':other[2]==='blob/main/topics.config.yaml'?'topic':other[2]
+    const kind=other[2]==='blob/main/labourchain.config.yaml'?'config/labourchain':other[2]==='blob/main/topics.config.yaml'?'config/topic':other[2]==='blob/main/venture.config.yaml'?'config/venture':other[2]
     const path=resourcePath(target.owner,target.name,kind)
     return path?{...target,kind,path}:null
   }
@@ -90,6 +90,7 @@ export function repositoryLinkPath(path) {
   if(parts.length===3)return resourcePath(owner,repo)
   if(parts.length===4 && ['config','channels','members','issues'].includes(kind))
     return resourcePath(owner,repo,kind)
+  if(parts.length===5 && kind==='config'&&['venture','labourchain','topic'].includes(last.toLowerCase()))return resourcePath(owner,repo,'config/'+last.toLowerCase())
   if(parts.length===5 && kind==='members' && last.toLowerCase()==='register')return resourcePath(owner,repo,'members/register')
   if(parts.length===5 && kind==='issues')return last.toLowerCase()==='new'?resourcePath(owner,repo,'issues/new'):
     /^[1-9]\d*$/.test(last)?resourcePath(owner,repo,'issue',Number(last)):null

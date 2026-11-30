@@ -522,7 +522,7 @@ export function createVentureConfigHandler(deps={}){
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)
       const context=await contextFn(request,{dynamicInstallation:true})
-      if(context.error)return context.error
+      if(context.error){const data=await context.error.json();return reply({state:'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
       const {body,token}=context
       const actions=deps.publication?['publish_update']:['save_config','sync_labels','initialize','resume_initialize']
       if(!actions.includes(body.action))deny('未知 Venture 操作')
