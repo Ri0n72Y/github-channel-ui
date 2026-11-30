@@ -2493,3 +2493,40 @@ test('Members isolates a changed display branch before reads settle but retains 
   pending.resolve(data('feature/docs'));await flush()
  }finally{await app?.close();if(old===null)localStorage.removeItem(key);else localStorage.setItem(key,old)}
 })
+
+test('temporary discussion list refresh failure keeps visible discussions and hides publication until recovery',async()=>{
+ let failure=0
+ const api=createRepoIssuesApi(async address=>{
+  if(address==='/api/github-session')return Response.json({authenticated:true})
+  if(String(address).startsWith('/api/issues?'))return failure?Response.json({error:'Controlled upstream '+failure},{status:failure}):
+    Response.json({issues:[{number:1,title:'Previously loaded discussion',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:installedHeaders})
+  throw Error('Unexpected request '+address)
+ })
+ const store=makeRepoStore(api)
+ const app=await mount('/sample/repo/issues','/:owner/:repo/issues',RepoPanel,{store})
+ try{
+  assert.match(app.host.textContent,/Previously loaded discussion/)
+  assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
+  failure=429
+  await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
+  assert.match(app.host.textContent,/Previously loaded discussion/)
+  assert.match(app.host.textContent,/Controlled upstream 429/)
+  assert.match(app.host.textContent,/上次读取的讨论/)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  failure=0
+  await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
+  assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
+  assert.doesNotMatch(app.host.textContent,/Controlled upstream 429/)
+ }finally{await app.close();store.dispose()}
+})
+
+test('direct publication in logged-in unconfirmed Playground cannot show the editor or create a fixture issue',async()=>{
+ const {createRepoPanelFixtureApi}=await server.ssrLoadModule('/apps/playground/src/repo-panel-fixture.tsx')
+ const api=createRepoPanelFixtureApi(new URLSearchParams('fixtureAuth=1&fixtureCase=unconfirmed'))
+ const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
+ try{
+  assert.equal(app.host.querySelector('button[type="submit"]'),null)
+  assert.equal(app.host.querySelector('#create-issue-title'),null)
+  assert.equal((await api.getIssues('sample','repo',new AbortController().signal)).length,2)
+ }finally{await app.close()}
+})

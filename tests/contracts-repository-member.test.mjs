@@ -37,7 +37,7 @@ function makeGitHubMock(options = {}) {
     if (method === 'GET' && path === '/repos/octocat/hello') return response(200, repo)
     if (method === 'GET' && path === '/repos/octocat/hello/installation') {
       installationChecks++
-      if(options.revokeSecond&&installationChecks===2)return response(404,{message:'Not Found'})
+      if(options.revokeAt===installationChecks)return response(404,{message:'Not Found'})
       return response(200,{ id: 17, account: { login: 'octocat' }, suspended_at: null })
     }
     if (method === 'POST' && path === '/app/installations/17/access_tokens') return response(201,
@@ -247,17 +247,20 @@ test('non-conflict PUT failures retain their status without retrying or inventin
   }
 })
 
-test('member permission and registration reject revocation at the second strict installation lookup',async()=>{
+test('member permission and registration reject revocation at the second strict capability lookup',async()=>{
  for(const operation of [permission,submit]){
-  await mocked({revokeSecond:true},async mock=>{
+  const registering=operation===submit
+  // Registration has its own initial writeContext authorization before memberWriteCapability.
+  await mocked({revokeAt:registering?3:2},async mock=>{
    const result=await operation()
    assert.equal(result.status,403)
    assert.equal((await result.json()).state,'repo_access_required')
+   const target='/repos/octocat/hello', lookup='/user/installations/17/repositories'
    assert.deepEqual(mock.calls.map(c=>c.path),[
-    '/repos/octocat/hello','/repos/octocat/hello/installation','/user',
-    '/user/installations/17/repositories','/repos/octocat/hello','/repos/octocat/hello/installation'
+    ...(registering?[target,target+'/installation',lookup]:[]),
+    target,target+'/installation','/user',lookup,target,target+'/installation'
    ])
-   assert.equal(mock.calls[2].auth,'Bearer user-token')
+   assert.equal(mock.calls.find(c=>c.path==='/user').auth,'Bearer user-token')
    assert.deepEqual(mock.writes,[])
   })
  }
