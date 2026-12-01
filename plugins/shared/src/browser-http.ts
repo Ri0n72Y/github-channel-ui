@@ -73,3 +73,13 @@ export async function readResponse(request: RequestFn, url: string,
 export function writePermissionDenied(error:unknown):boolean {
   return !uncertainWriteResult(error)&&[401,403].includes(requestStatus(error))
 }
+
+/** Optional, bounded diagnostics for partial read responses (not write outcomes). */
+export type ReadFailureDetails={error?:string;status?:number;retryAfter?:string;rateLimitReset?:string}
+export function parseReadFailureDetails(value:Record<string,unknown>):ReadFailureDetails {
+  const status=typeof value.status==='number'&&Number.isInteger(value.status)&&value.status>=400&&value.status<=599?value.status:undefined
+  const numeric=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,12}$/.test(v)
+  return {...(typeof value.error==='string'?{error:value.error}:{}),...(status===undefined?{}:{status}),
+    ...(status===429&&numeric(value.retryAfter)?{retryAfter:value.retryAfter}:{}),
+    ...(status===429&&numeric(value.rateLimitReset)?{rateLimitReset:value.rateLimitReset}:{})}
+}

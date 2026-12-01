@@ -3,11 +3,11 @@ import { readSession, oauthConfig, seal, unseal } from '../../github-access/serv
 import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError } from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
 import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
-import { paramsFor, pathFor, reply } from '../../github-access/server/_repository-access.mjs'
+import { paramsFor, pathFor, reply, readFailureDetails } from '../../github-access/server/_repository-access.mjs'
 import { decodeConfigFile, readPages, snapshotId } from './_repo-config-preview.mjs'
 import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
 import { parseVentureConfig, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
-import { readVentureSource, readProjectState, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
+import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
 
 const GH = 'https://api.github.com'
@@ -42,7 +42,7 @@ export async function githubRequest(fetcher, token, path, init = {}, missing = f
         ...init.headers },
     })
   } catch {
-    const error = new IssueAccessError('GitHub 网络请求中断；写入结果需要重新读取确认', 502)
+    const error = new IssueAccessError(method==='GET'?'GitHub 读取请求中断':'GitHub 网络请求中断；写入结果需要重新读取确认', 502)
     error.unknownResult = method !== 'GET'
     throw error
   }
@@ -62,7 +62,7 @@ export async function githubRequest(fetcher, token, path, init = {}, missing = f
     const message = status === 401 ? 'GitHub OAuth 授权已失效，请重新登录' :
       status === 403 ? 'GitHub 拒绝此操作，请检查用户角色和 App Installation 权限' :
         status === 404 ? 'GitHub 仓库、分支或资源不存在' :
-          status === 409 ? 'GitHub 写入冲突，请重新读取后重试' :
+          status === 409 ? (method==='GET'?'GitHub 读取冲突，请重新读取':'GitHub 写入冲突，请重新读取后重试') :
             status === 422 ? 'GitHub 校验失败' :
               status === 429 ? 'GitHub API 已限流，请稍后重新读取' :
                 'GitHub 请求失败（HTTP ' + status + ')'
@@ -519,9 +519,11 @@ async function summary(args,access,read){
   const base=pathFor(args.owner,args.repo),target=(await read(access,base)).data
   if(target?.private!==false||!same(target.full_name,args.owner+'/'+args.repo)||!validVentureBranch(target.default_branch))deny('仓库元数据无效',502)
   const branch=target.default_branch
-  const selected=(await read(access,base+'/branches/'+encodeURIComponent(branch))).data
-  if(selected?.name!==branch||!SHA.test(selected.commit?.sha||''))deny('默认分支无法核验',502)
-  const headSha=selected.commit.sha
+  const headSha=await readBranchHead(access,base,branch,read)
+  if(headSha===null)return {state:'sync_branch_missing',branch,modules:{
+    venture:{implemented:true,state:'sync_branch_missing'},
+    labourchain:{implemented:false,state:'sync_branch_missing'},
+    topic:{implemented:true,state:'sync_branch_missing'}}}
   async function module(name,parse,implemented){
     try{
       const file=await read(access,base+'/contents/'+name+'?ref='+headSha,true)
@@ -531,7 +533,7 @@ async function summary(args,access,read){
       let result
       try{result=parse(text)}catch{return {implemented,state:'invalid_config'}}
       return {implemented,state:result?.state==='invalid_config'?'invalid_config':'ready'}
-    }catch(error){return {implemented,state:'error',error:error.message}}
+    }catch(error){return {implemented,state:'error',...readFailureDetails(error)}}
   }
   const [venture,labourchain,topic]=await Promise.all([
     module(VENTURE_FILE,text=>parseVentureConfig(text,args.owner,args.repo),true),
@@ -578,13 +580,14 @@ export function createVentureConfigHandler(deps={}){
         if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')
         if(view==='summary')return reply(await summary(args,access,read),200,access)
         const snapshot=view==='venture'?await venturePreview(args,access,read):await readVentureSource(access,owner,repo,{read})
+        if(snapshot.state==='sync_branch_missing')return reply({...snapshot,capability:{state:'error',canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}},200,access)
         let cap,imported
         try{
           const current=await currentSource({...privateArgs,actor})
           if(current.branch!==snapshot.branch||current.headSha!==snapshot.headSha||current.fileSha!==snapshot.fileSha)deny('配置版本已变化，请刷新',409)
           cap=await capability(privateArgs,actor,current)
           if(view==='import'&&current.state==='config_missing'&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor})
-        }catch(error){cap={state:error.state||'error',error:error.message,canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
+        }catch(error){cap={state:error.state||'error',...readFailureDetails(error),canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
         return reply({...snapshot,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)

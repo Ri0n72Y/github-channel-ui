@@ -9,7 +9,7 @@ export type ConfigLabelPlan = {
   hasChanges: boolean
   requiresConfirmation: boolean
 }
-export type ConfigCapability = {
+export type ConfigCapability = ReadFailureDetails & {
   state: string
   user?: { login: string; id: number }
   userPermissions?: { pull: boolean; triage: boolean; push: boolean; maintain: boolean; admin: boolean }
@@ -69,11 +69,11 @@ export type ConfigActionResult = {
 }
 
 import { browserRequest, readResponse, record, requestFailure, requestState,
-  responseObject, type RequestFn } from '../../shared/src/browser-http'
+  responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type ConfigViewKind='venture'|'import'|'capability'
 export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null}
-export type ModuleSummary=ReadEvidence&{branch:string;modules:Record<'venture'|'labourchain'|'topic',{implemented:boolean;state:string;error?:string}>}
+export type ModuleSummary=ReadEvidence&{branch:string;modules:Record<'venture'|'labourchain'|'topic',({implemented:boolean;state:string}&ReadFailureDetails)>}
 export interface RepoConfigApi {
   readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind)=>Promise<ConfigSnapshot>
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal)=>Promise<ModuleSummary>
@@ -133,7 +133,7 @@ function parseCapability(value:unknown):ConfigCapability|undefined{
       {} as Record<string,boolean>),
     ...(Array.isArray(c.missingAppPermissions)?{
       missingAppPermissions:c.missingAppPermissions.filter((p):p is string=>typeof p==='string')}:{}),
-    ...(typeof c.error==='string'?{error:c.error}:{}),
+    ...parseReadFailureDetails(c),
   }
 }
 function parsePlan(value:unknown):ConfigLabelPlan|null|undefined{
@@ -380,12 +380,12 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
   async function getSummary(owner:string,repo:string,signal:AbortSignal):Promise<ModuleSummary>{
     const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view:'summary'}),signal)
     const data=responseObject(body),modules=responseObject(data.modules)
-    if(data.state!=='ready'||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
+    if(!['ready','sync_branch_missing'].includes(String(data.state))||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
     const parsed={} as ModuleSummary['modules']
     for(const name of ['venture','labourchain','topic'] as const){
       const item=responseObject(modules[name])
-      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error'].includes(String(item.state)))throw Error('模块配置状态响应无效')
-      parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...(typeof item.error==='string'?{error:item.error}:{})}
+      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error','sync_branch_missing'].includes(String(item.state)))throw Error('模块配置状态响应无效')
+      parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...parseReadFailureDetails(item)}
     }
     return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
   }
