@@ -23,7 +23,7 @@ export default {
       const userResponse = await github('/user', session.token)
       if (!userResponse.ok) return githubError(userResponse)
       const { id, login } = await userResponse.json()
-      if (!Number.isSafeInteger(id) || typeof login !== 'string') {
+      if (!Number.isSafeInteger(id) || id<=0 || typeof login !== 'string' || !login) {
         return json({ error: 'GitHub user response invalid' }, 502)
       }
       const fullName = (owner + '/' + repo).toLowerCase()
@@ -36,7 +36,7 @@ export default {
         const data = await response.json()
         if (!Array.isArray(data.repositories)) return json({ error: 'GitHub repository response invalid' }, 502)
         found = data.repositories.find(item => item.full_name?.toLowerCase() === fullName &&
-          item.private === false)
+          item.private === false && item.id===resolved.repositoryId)
         if (found || data.repositories.length < 100) break
         if (page === 5) return json({ error: 'Repository verification exceeded 500 items' }, 409)
       }

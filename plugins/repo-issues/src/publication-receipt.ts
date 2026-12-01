@@ -20,6 +20,6 @@ export function readPublicationReceipt(state:unknown,owner:string,repo:string,nu
 export function publicationChannelMessage(receipt:PublicationReceipt):string|null {
   if(!receipt.channel)return null
   return receipt.channelState==='associated'?'已关联频道 '+receipt.channel.slice(8)+'；频道入口按最新开放讨论选择。':
-    receipt.channelState==='not_associated'?'动态已创建，但未正确关联频道。请在 GitHub 核查标签，不要重复发布。':
-    '动态已创建，频道关联结果尚未确认。请在 GitHub 核查标签，不要重复发布。'
+    receipt.channelState==='not_associated'?'讨论已创建，但未正确关联频道。请在 GitHub 核查标签，不要重复创建。':
+    '讨论已创建，频道关联结果尚未确认。请在 GitHub 核查标签，不要重复创建。'
 }

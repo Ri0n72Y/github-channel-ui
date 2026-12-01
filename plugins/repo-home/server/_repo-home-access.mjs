@@ -1,4 +1,4 @@
-import {readVentureSource} from './_venture-source.mjs'
+import {readProjectState} from './_venture-source.mjs'
 export * from '../../github-access/server/_repository-access.mjs'
 /** Venture is the only effective team source; historic member JSON is imported explicitly. */
 export function teamFromVenture(source){
@@ -8,6 +8,6 @@ export function teamFromVenture(source){
 }
 export async function readTeam(access,base,_displayBranch){
   const [, , owner,repo]=base.split('/')
-  try{return teamFromVenture(await readVentureSource(access,decodeURIComponent(owner),decodeURIComponent(repo)))}
+  try{return teamFromVenture(await readProjectState(access,decodeURIComponent(owner),decodeURIComponent(repo)))}
   catch(error){return {state:'error',members:[],error:error.message||'Venture 团队读取失败'}}
 }

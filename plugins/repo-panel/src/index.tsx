@@ -1,3 +1,5 @@
+import ProjectGate from '../../repo-home/src/ProjectGate'
+import type {RepoHomeApi} from '../../repo-home/src/service'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl, resourcePath } from '../../repo-issues/src/target.mjs'
@@ -167,7 +169,9 @@ export const repoPanel = {
   apply(ctx: Context) {
     const store = ctx.repoIssues.store
     function RepoPanelEntry() {
-      return <RepoPanel store={store} />
+      const {owner='',repo=''}=useParams<'owner'|'repo'>()
+      if(!resourcePath(owner,repo,'issues'))return <UnsupportedRepositoryRoute/>
+      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo}><RepoPanel store={store}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-panel', path: '/:owner/:repo/issues', Component: RepoPanelEntry,

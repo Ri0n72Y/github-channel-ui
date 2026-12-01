@@ -79,7 +79,7 @@ export interface RepoConfigApi {
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
-  readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
@@ -325,7 +325,7 @@ const sameRepo=(url:unknown,owner:string,repo:string,suffix:RegExp):url is strin
 }
 const SHA=/^[a-f0-9]{40}$/i
 export function definitiveVentureRejection(error:unknown){return error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false}
-function parseResult(value:unknown,action:string,owner:string,repo:string,operation?:string,issueNumber?:number):ConfigActionResult{
+function parseResult(value:unknown,action:string,owner:string,repo:string,operation?:string,issueNumber?:number,createOnlyChannel?:string):ConfigActionResult{
   const data=responseObject(value)
   let result:ConfigActionResult
   if(action==='check_initialize'){
@@ -359,6 +359,7 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
   if(result.commitSha!==undefined&&!SHA.test(result.commitSha))throw Error('提交 SHA 无效')
   if(result.fileSha!==undefined&&!SHA.test(result.fileSha))throw Error('文件 SHA 无效')
   if(result.failed?.some(x=>x.label!==undefined&&!x.label.toLowerCase().startsWith('channel:')||x.name!==undefined&&!x.name.toLowerCase().startsWith('channel:'))||Array.isArray(result.pending)&&result.pending.some(x=>x.labels.some((l:string)=>!l.toLowerCase().startsWith('channel:')))||result.createdLabels?.some(x=>!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(x))||Array.isArray(result.removedAssociations)&&result.removedAssociations.some(x=>!x.label.toLowerCase().startsWith('channel:')))throw Error('返回了非 Channel Label 操作')
+  if(createOnlyChannel!==undefined&&(result.createdLabels?.some(label=>label!==createOnlyChannel)||new Set(result.createdLabels??[]).size!==(result.createdLabels??[]).length||(Array.isArray(result.removedAssociations)?result.removedAssociations.length!==0:result.removedAssociations!==undefined&&result.removedAssociations!==0)))throw Error('单标签同步返回了其他操作')
   if(operation!==undefined){
     if(data.operation!==operation)throw Error('初始化操作标识不匹配')
     result.operation=operation
@@ -411,14 +412,14 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
       throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
     }
-    try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined)}
+    try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined)}
     catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
   return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
     save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
       mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
-    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>
-      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed},signal),
+    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>
+      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed,...(createOnlyChannel?{createOnly:true,channel:createOnlyChannel}:{})},signal),
     initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
     checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>

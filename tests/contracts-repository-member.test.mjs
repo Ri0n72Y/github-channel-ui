@@ -60,7 +60,7 @@ function makeGitHubMock(options = {}) {
           pull_requests: options.pull_requests || 'write', metadata: 'read' } })
     if (method === 'GET' && path === '/user') return response(200, { id: 100, login: 'operator' })
     if (method === 'GET' && path === '/user/installations/17/repositories') return response(200,
-      { repositories: [{ ...repo, permissions: { push: options.push !== false } }] })
+      { repositories: [{ ...repo, permissions: { push: options.push !== false,admin: options.push !== false&&options.admin!==false } }] })
     if (method === 'GET' && path === '/repos/octocat/hello/readme') {
       const body = '# hello\n\n![badge](https://example.org/badge.svg)\n\nThis is the introduction.'
       return response(200, { type: 'file', path: 'README.md', size: Buffer.byteLength(body)+(options.truncatedReadme?1:0),
@@ -71,7 +71,7 @@ function makeGitHubMock(options = {}) {
       if(branch)return ventureFile(branch.content,branch.sha)
       assert.equal(ref,head);return ventureFile(content,sha)
     }
-    if(method==='GET'&&path===base+'/issues/12')return response(200,{id:121,number:12,state:'open',locked:true,comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+base,html_url:repo.html_url+'/issues/12'})
+    if(method==='GET'&&path===base+'/issues/12')return response(200,{id:121,number:12,state:'open',locked:true,labels:[],comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+base,html_url:repo.html_url+'/issues/12'})
     if(method==='GET'&&path===base+'/issues/12/comments')return response(200,[])
     if(method==='GET'&&path===base+'/pulls')return response(200,[])
     if(method==='POST'&&path===base+'/git/refs'){
@@ -143,9 +143,9 @@ test('public home preserves missing Venture independently of README and never su
     assert.equal(value.readme.state,'ready')
     assert.match(value.readme.content,/This is the introduction/)
     const result=await feedEndpoint.fetch(request('/api/repo-feed?'+target+'&page=1'))
-    assert.equal(result.status,200)
+    assert.equal(result.status,409)
     const data=await result.json()
-    assert.equal(data.state,'config_missing');assert.deepEqual(data.items,[])
+    assert.equal(data.state,'project_unavailable');assert.equal(Object.hasOwn(data,'items'),false)
     assert.ok(!mock.calls.some(c=>c.path.endsWith('/issues')))
     assert.deepEqual(mutations(mock),[])
   })

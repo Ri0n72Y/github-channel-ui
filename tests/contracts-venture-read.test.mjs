@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readVentureSource,readVentureUpdates} from '../plugins/repo-home/server/_venture-source.mjs'
+import {readProjectState,requireProjectReady,readVentureSource,readVentureUpdates} from '../plugins/repo-home/server/_venture-source.mjs'
 import {readAuthorizationHeaders} from '../plugins/github-access/server/_issue-access.mjs'
+import {createIssuesHandler} from '../plugins/repo-issues/server/issues.mjs'
 const owner='sample',repo='repo',base='/repos/sample/repo',head='a'.repeat(40),sha='b'.repeat(40)
 const metadata={full_name:'sample/repo',private:false,default_branch:'develop'}
 const configText='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [ideas]\n'
 const file=text=>({type:'file',path:'venture.config.yaml',encoding:'base64',content:Buffer.from(text).toString('base64'),size:Buffer.byteLength(text),sha})
 const url='https://github.com/sample/repo/issues/12',api='https://api.github.com'+base
-const issue={id:99,number:12,repository_url:api,html_url:url,state:'open',locked:true,comments:2,updated_at:'2026-11-30T00:00:00Z'}
+const issue={id:99,number:12,repository_url:api,html_url:url,state:'open',locked:true,labels:[],comments:2,updated_at:'2026-11-30T00:00:00Z'}
 const comment=(id,created,updated=created)=>({id,body:'update '+id,user:{login:'sample'},created_at:created,updated_at:updated,
  issue_url:api+'/issues/12',html_url:url+'#issuecomment-'+id})
 function fixture({config=file(configText),current=issue,pages=[[comment(1,'2026-11-01T00:00:00Z','2026-11-29T00:00:00Z')],[comment(2,'2026-11-02T00:00:00Z')]],nextLast=false}={}){
@@ -65,5 +66,37 @@ test('Venture closed source keeps history; duplicate or mismatched comments fail
   [[{...comment(1,'2026-11-01T00:00:00Z'),issue_url:api+'/issues/13'}]]]){
   const f=fixture({pages}),s=await readVentureSource(f.access,owner,repo,f)
   await assert.rejects(readVentureUpdates(f.access,owner,repo,s,f),/运营评论/)
+ }
+})
+
+test('project readiness reads only effective configuration and locked source metadata',async()=>{
+ for(const [options,state,count] of [
+   [{config:null},'config_missing',3],
+   [{config:file('bad')},'invalid_config',3],
+   [{current:null},'source_invalid',4],
+   [{current:{...issue,locked:false}},'source_unlocked',4],
+   [{current:{...issue,pull_request:{}}},'source_invalid',4],
+   [{current:{...issue,repository_url:'https://api.github.com/repos/elsewhere/repo'}},'source_invalid',4],
+   [{current:{...issue,state:'closed'}},'ready',4],
+   [{},'ready',4]
+ ]){
+   const f=fixture(options)
+   const project=await readProjectState(f.access,owner,repo,f)
+   assert.equal(project.state,state)
+   assert.equal(f.calls.length,count)
+   assert.ok(f.calls.every(path=>!path.includes('/comments')))
+   if(state!=='ready')await assert.rejects(requireProjectReady(f.access,owner,repo,f),e=>e.status===409&&e.state==='project_unavailable')
+ }
+})
+test('ordinary issue list does not fetch discussions before readiness and excludes operations source',async()=>{
+ for(const options of [{config:null},{current:{...issue,locked:false}},{}]){
+   const f=fixture(options);let reads=0
+   const handler=createIssuesHandler({readAccess:async()=>f.access,projectRead:f.read,githubGet:async()=>{
+     reads++
+     return {link:'',data:[{number:12,title:'Operations',comments:2,html_url:url},{number:13,title:'Discussion',comments:0,html_url:'https://github.com/sample/repo/issues/13'}]}
+   }})
+   const response=await handler.fetch(new Request('https://labourchain.test/api/issues?owner=sample&repo=repo'))
+   if(Object.keys(options).length){assert.equal(response.status,409);assert.equal(reads,0)}
+   else{assert.equal(response.status,200);assert.equal(reads,1);assert.deepEqual((await response.json()).issues.map(x=>x.number),[13])}
  }
 })

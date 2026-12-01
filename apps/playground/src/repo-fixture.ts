@@ -25,7 +25,7 @@ export function createRepoFixtureService(query: URLSearchParams,
           description: mode === 'description' ? '仅使用 GitHub Description' : null,
           html_url: 'https://github.com/' + owner + '/' + repo, default_branch: defaultBranch },
         branch:branch||defaultBranch,
-        venture:{state:state==='missing'?'config_missing':state==='invalid'?'invalid_config':'ready',branch:defaultBranch,headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},
+        venture:{state:state==='missing'?'config_missing':state==='invalid'?'invalid_config':state==='error'?'error':mode==='source-unlocked'?'source_unlocked':'ready',branch:defaultBranch,headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},
         readme: mode === 'readme-error' ? { state: 'error', error: '受控 README 失败' } :
           mode === 'readme-missing' ? { state: 'missing' } :
           { state: 'ready', path: 'README.md',

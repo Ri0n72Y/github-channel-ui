@@ -8,11 +8,13 @@ import { configSnapshot } from './helpers/config-wire-fixture.mjs'
 import { MemoryRouter, matchRoutes, useNavigate } from 'react-router'
 import { PLAYGROUND_PLUGINS } from '../apps/playground/src/playground-paths.mjs'
 
+const projectData=(owner,repo)=>({repository:{full_name:owner+'/'+repo,name:repo,description:null,html_url:'https://github.com/'+owner+'/'+repo,default_branch:'main'},branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'empty',members:[]}})
+const fixtureProjectApi={getHome:async(o,r)=>({...projectData(o,r),repositoryAccess:'installed'})}
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'https://local.test/playground',
 })
 for (const key of ['window','document','HTMLElement','Node','Event','MouseEvent',
-  'localStorage','HTMLInputElement','HTMLTextAreaElement'])
+  'localStorage','HTMLInputElement','HTMLTextAreaElement','FormData'])
   globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.IntersectionObserver = class { observe() {} disconnect() {} }
@@ -102,8 +104,8 @@ const expected = {
 }
 const visible = {
   'repo-panel': /LabourChain/,
-  'repo-home': /sample\/repo|仓库主页|项目主页/i,
-  'repo-config': /项目设置|项目运营设置/,
+  'repo-home': /repo|项目主页/i,
+  'repo-config': /项目设置|项目互动设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
   'topic-page': /Topic 样例活动/,
@@ -200,7 +202,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     assert.equal(repo,'beta')
     return Response.json(snapshot(22,'Beta discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
   const Controls=navigationControls('/sample/beta/channels')
   let view
   try{
@@ -245,21 +247,21 @@ test('Config registered route isolates draft and late write result between repos
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
-    await expectLoaded(view.host,/提交 Config 变更/,'alpha editor')
+    await expectLoaded(view.host,/提交设置/,'alpha editor')
     const field=view.host.querySelector('textarea')
     const draft=field.value+'\n# alpha-only edit'
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,draft)
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
-    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交 Config 变更')
+    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交设置')
     assert.ok(submit&&!submit.disabled)
     await act(async()=>submit.click())
     assert.equal(writes.length,1)
     assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
     assert.equal(writes[0].write,'1')
     await act(async()=>view.host.querySelector('#target-nav').click())
-    await expectLoaded(view.host,/提交 Config 变更/,'beta editor')
+    await expectLoaded(view.host,/提交设置/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
     assert.equal(view.host.querySelector('textarea').value,betaText)
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))
@@ -426,6 +428,7 @@ test('real Public runtime deep link and back navigation survive repeated cached 
   requests.push(path)
   assert.notEqual(init?.method,'POST')
   if(path==='/api/github-session')return Response.json({authenticated:false})
+  if(path==='/api/repo-home?owner=sample&repo=repo')return Response.json(projectData('sample','repo'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   if(path==='/api/issues?owner=sample&repo=repo')return Response.json({issues:[
     {number:1,title:'Real runtime controlled read',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   throw Error('Unexpected request '+path)
@@ -495,7 +498,7 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     return Response.json({state:'ready',branch:'main',channels:[{name:'discussion',label:'channel:discussion',
       issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/channels']},h(App,{ui:runtime.ui})))
@@ -532,8 +535,8 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
     html_url:'https://github.com/'+full,private:false,visibility:'public',has_issues:true,default_branch:'develop'}},{status:201})
  })
  const {createRepoHomePlugin}=await vite.ssrLoadModule('/plugins/repo-home/src/index.tsx')
- const branches=[]
- const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
+ const branches=[];let homeAvailable=false
+ const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);if(homeAvailable)return {...projectData(owner,repo),repositoryAccess:'unconfirmed',venture:{state:'config_missing'},readme:{state:'ready',path:'README.md',content:'Created project README'}};throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
  const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,configApi:{getSessionActor:async()=>actor||null},issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})])
  const open=(path='/repository-create')=>mounted(h(MemoryRouter,{initialEntries:[path]},h(App,{ui:runtime.ui})))
  let view
@@ -601,7 +604,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/);assert.equal(view.host.querySelector('#repository-name').value,'')
   await fill('#repository-name','demo')
   mode='success';await submit();await expectLoaded(view.host,/仓库已创建/,'verified receipt')
-  await expectLoaded(view.host,/controlled read failure/,'independent read failure')
+  await expectLoaded(view.host,/暂时无法打开此项目/,'independent read failure')
   assert.ok(view.host.querySelector('a[href="https://github.com/sample/demo"]'))
   assert.match(view.host.textContent,/develop/)
   assert.deepEqual(branches,[['sample','demo','develop']])
@@ -611,14 +614,18 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   // A delayed receipt identity cannot stop independent project reads.
   await view.close();let releaseSession
   sessionWait=new Promise(resolve=>{releaseSession=resolve})
-  view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'public read before session')
+  view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'public read before session')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
   assert.deepEqual(branches.at(-1),['sample','demo','develop'])
   await act(async()=>releaseSession());sessionWait=null
-  await expectLoaded(view.host,/仓库已创建/,'same actor receipt')
-  await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'different actor public read')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
-  await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'anonymous public read')
+  await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectLoaded(view.host,/Created project README/,'independent README')
+  await expectLoaded(view.host,/仓库已创建/,'same actor handoff receipt survives README')
+  assert.equal(view.host.querySelector('a[href="/sample/demo/channels"]'),null)
+  await view.close();view=await open('/sample/demo');await expectLoaded(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/仓库已创建/);homeAvailable=false
+  await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'different actor public read')
+  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'anonymous public read')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
   // Test definitive and contradictory responses against the real browser decoder and ledger.
   await view.close();actor=45;view=await open();await expectLoaded(view.host,/@sample/,'third actor')
@@ -655,7 +662,7 @@ test('registered configuration routes keep real parent links and local read reco
  const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
  const {createRepoConfigFixtureService}=await vite.ssrLoadModule('/apps/playground/src/config-fixture.ts')
  const {createTopicFixtureService}=await vite.ssrLoadModule('/apps/playground/src/topic-fixture.ts')
- const config=createRepoConfigFixtureService(new URLSearchParams(),()=>false)
+ const config=createRepoConfigFixtureService(new URLSearchParams(),()=>true)
  const topic=createTopicFixtureService(new URLSearchParams(),()=>false)
  let summaries=0,topicReads=0,searches=0,writes=0
  const topicTargets=[]
@@ -691,9 +698,9 @@ test('registered configuration routes keep real parent links and local read reco
   assert.ok(view.host.querySelector('button[aria-label="重新读取劳动协作状态"]').closest('section'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
   await expectLoaded(view.host,/功能模块/,'return to settings')
-  await act(async()=>view.host.querySelector('a[aria-label="查看项目运营"]').click())
-  await expectLoaded(view.host,/项目运营设置/,'Venture settings')
-  check('项目运营',['/sample/repo','/sample/repo/config'])
+  await act(async()=>view.host.querySelector('a[aria-label="查看项目互动"]').click())
+  await expectLoaded(view.host,/项目互动设置/,'Venture settings')
+  check('项目互动',['/sample/repo','/sample/repo/config'])
   assert.ok(view.host.querySelector('button[aria-label="重新读取当前设置"]').closest('section'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
   await expectLoaded(view.host,/功能模块/,'return from Venture')
@@ -709,7 +716,7 @@ test('registered configuration routes keep real parent links and local read reco
   for(const owner of ['topic','ToPiC']){
    for(const [kind,current,loaded] of [
     ['labourchain','劳动协作',/现有配置：已配置/],
-    ['venture','项目运营',/查看技术详情/],
+    ['venture','项目互动',/查看技术详情/],
     ['topic','活动设置',/Topic YAML|topics.config.yaml/],
    ]){
     const project='/'+owner+'/demo'

@@ -1,3 +1,4 @@
+import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,7 +14,7 @@ import { SESSION_COOKIE, sessionCookie } from '../api/_oauth.mjs'
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const env = { GITHUB_APP_ID: '1234',
   GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }) }
-const repo = { id: 50, private: false, full_name: 'sample/repo',
+const repo = { id: 50, private: false, full_name: 'sample/repo',default_branch:'main',
   owner: { login: 'sample', type: 'User' } }
 const installation = { id: 77, account: { login: 'sample' }, suspended_at: null }
 const issue = { number: 1, title: 'Full original issue', body: 'Original body', state: 'closed',
@@ -23,7 +24,7 @@ const result = (status, body, headers = {}) => new Response(
   body === undefined ? null : JSON.stringify(body),
   { status, headers: { 'content-type': 'application/json', ...headers } })
 
-function fakeGitHub({ membership = true } = {}) {
+function fakeGitHub({ membership = true,ready=true } = {}) {
   const calls = []
   const fetcher = observeHttp(async (url, options) => {
     const u = new URL(url)
@@ -46,6 +47,9 @@ function fakeGitHub({ membership = true } = {}) {
           permissions[p] === 'read'))
       return result(201, { token: 'installation-read-token' })
     }
+    if(path==='/repos/sample/repo/branches/main')return result(200,{name:'main',commit:{sha:projectHead}})
+    if(path==='/repos/sample/repo/contents/venture.config.yaml')return ready?result(200,ventureFile()):result(404,{})
+    if(path==='/repos/sample/repo/issues/12')return result(200,operationsIssue('sample','repo'))
     if (path === '/repos/sample/repo/issues/1' && method === 'GET') {
       return result(200, issue)
     }
@@ -113,11 +117,11 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
     GITHUB_OAUTH_COOKIE_KEY: key })
   delete process.env.GITHUB_INSTALLATION_ID
   const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(key, 'base64url'))
-  const request = () => new Request('https://example.test/api/github-issue-comment', {
+  const request = (number=1) => new Request('https://example.test/api/github-issue-comment', {
     method: 'POST', headers: { origin: 'https://example.test',
       'content-type': 'application/json', 'x-labourchain-write': '1',
       cookie: SESSION_COOKIE + '=' + cookie.split('=')[1].split(';')[0] },
-    body: JSON.stringify({ owner: 'sample', repo: 'repo', number: 1, body: 'Test comment' }),
+    body: JSON.stringify({ owner: 'sample', repo: 'repo', number, body: 'Test comment' }),
   })
   try {
     let mock = fakeGitHub()
@@ -130,6 +134,11 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
       call.path === '/repos/sample/repo/issues/1/comments' &&
       call.auth === 'Bearer user-oauth-token'))
 
+    for(const [options,number,status] of [[{},12,403],[{ready:false},1,409]]){
+      mock=fakeGitHub(options);globalThis.fetch=mock.fetcher
+      assert.equal((await issuePost.fetch(request(number))).status,status)
+      assert.ok(!mock.calls.some(call=>call.method==='POST'&&call.path.includes('/comments')))
+    }
     mock = fakeGitHub({ membership: false })
     globalThis.fetch = mock.fetcher
     assert.equal((await issuePost.fetch(request())).status, 403)

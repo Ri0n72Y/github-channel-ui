@@ -7,7 +7,7 @@ export interface GithubIssue extends ReadEvidence {
   readonly comments:number
   readonly user?:{readonly login:string}|null
   readonly created_at?:string; readonly updated_at?:string
-  readonly closed_at?:string|null; readonly locked?:boolean
+  readonly closed_at?:string|null; readonly locked?:boolean;readonly operationsSource?:boolean
   readonly pull_request?:{readonly present:true}
 }
 export interface GithubComment {
@@ -117,7 +117,7 @@ function parseVerification(value:unknown):GithubVerification{
 export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<IssueDetailApi>{
   async function getIssue(owner:string,repo:string,number:number,signal:AbortSignal){
     const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number),signal)
-    return withRepositoryAccess(parseIssue(body),repositoryAccess(response))
+    return withRepositoryAccess({...parseIssue(body),...(response.headers.get('X-LabourChain-Operations-Source')==='1'?{operationsSource:true}:{})},repositoryAccess(response))
   }
   async function getConfig(owner:string,repo:string,signal:AbortSignal){
     const {body}=await readResponse(request,'/api/issue-config'+query(owner,repo),signal)

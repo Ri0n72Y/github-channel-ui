@@ -1,3 +1,5 @@
+import ProjectGate from '../../repo-home/src/ProjectGate'
+import type {RepoHomeApi} from '../../repo-home/src/service'
 import type { ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
 import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
@@ -11,7 +13,7 @@ import { channelTargetKey } from './domain.mjs'
 const ChannelPage = lazy(() => import('./ChannelPage'))
 
 /** @summary Register independently removable Channel selection in the shared UI host. */
-export function createChannelPlugin(api: ChannelApi = channelApi,issueApi?:ParticipationApi) {
+export function createChannelPlugin(api: ChannelApi = channelApi,issueApi?:ParticipationApi,projectApi?:Pick<RepoHomeApi,'getHome'>) {
   return {
     name: 'channel',
     inject: ['reactUI'],
@@ -20,8 +22,8 @@ export function createChannelPlugin(api: ChannelApi = channelApi,issueApi?:Parti
         const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
         if(!resourcePath(owner,repo,'channels'))return <UnsupportedRepositoryRoute/>
         return <Suspense fallback={<PageLoading>正在加载频道页面…</PageLoading>}>
-          <ChannelPage key={channelTargetKey(owner, repo)} owner={owner}
-            repo={repo} api={api} issueApi={issueApi} />
+          <ProjectGate key={channelTargetKey(owner,repo)} owner={owner} repo={repo} api={projectApi}><ChannelPage key={channelTargetKey(owner, repo)} owner={owner}
+            repo={repo} api={api} issueApi={issueApi} /></ProjectGate>
         </Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({

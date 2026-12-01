@@ -1,3 +1,5 @@
+import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
+import {repoFetch} from './_repository-access.mjs'
 import { json, github, githubError, repoPath, validNumber, writeContext } from './_issue-interaction.mjs'
 
 /** Comment as the signed-in user, restricted to Issues (not PRs). */
@@ -10,6 +12,10 @@ export default {
       !body.body.trim() || body.body.length > 20000) {
       return json({ error: 'Issue 编号或评论正文无效（正文最多 20000 字）' }, 400)
     }
+    try{
+      const project=await requireProjectReady({},body.owner,body.repo,{read:(_access,path,missing=false)=>repoFetch(fetch,token,path,{},missing)})
+      if(project.config.updates===body.number)return json({error:'运营讨论只能通过项目动态发布'},403)
+    }catch(error){return json({error:error.message||'项目状态核验失败',state:error.state||'preflight_failed',outcomeUnknown:false},[401,403,404,409,429,502,503].includes(error.status)?error.status:502)}
     const path = repoPath(body.owner, body.repo) + '/issues/' + body.number
     try {
       const issueResponse = await github(path, token)

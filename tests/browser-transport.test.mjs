@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'vite'
 import react from '@vitejs/plugin-react'
 import {resolve} from 'node:path'
-let vite,transport,repo,config,issue,channel
+let vite,transport,repo,config,issue,channel,issueCreate
 before(async()=>{
   vite=await createServer({root:resolve(import.meta.dirname,'..'),configFile:false,logLevel:'silent',
     plugins:[react()],server:{middlewareMode:true}})
@@ -11,6 +11,7 @@ before(async()=>{
   repo=(await vite.ssrLoadModule('/plugins/repo-home/src/service.ts')).createRepoHomeApi
   config=(await vite.ssrLoadModule('/plugins/repo-config/src/service.ts')).createRepoConfigApi
   issue=(await vite.ssrLoadModule('/plugins/issue-detail/src/service.ts')).createIssueDetailApi
+  issueCreate=(await vite.ssrLoadModule('/plugins/repo-issues/src/api.ts')).createRepoIssuesApi
   channel=(await vite.ssrLoadModule('/plugins/channel/src/service.ts')).createChannelApi
 })
 after(async()=>await vite?.close())
@@ -118,7 +119,7 @@ test('Issue reads decode only documented fields, preserve a real next-page link 
 
 test('Channel response retains the selected Issue and main provenance, never treats an invalid shape as ready',async()=>{
   const snapshot={state:'ready',branch:'main',headSha:head,pages:2,scannedIssues:3,
-    channels:[{label:'channel:review',name:'review',issue:{number:8,title:'Review ledger',
+    channels:[{label:'channel:review',name:'review',labelReady:true,issue:{number:8,title:'Review ledger',
       createdAt:'2026-09-18T09:00:00Z',comments:1,author:'mira'}}]}
   const signal=new AbortController().signal
   const network=exchange([json(snapshot)])
@@ -270,4 +271,20 @@ test('original initialization check accepts only exact operation and repository 
  const network=exchange([json(valid)])
  assert.deepEqual(await config(network.request).checkInitialization(target.owner,target.repo,operation,importId,signal,{...context,expectedFileSha:null}),valid)
  network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,...confirmedContext,expectedFileSha:null,action:'check_initialize',operation,importId}}],signal)
+})
+
+test('discussion create decoder trusts only definitive rejection and scoped 201',async()=>{
+ const target={owner:'collective',name:'ledger',full_name:'collective/ledger'},signal=new AbortController().signal
+ const url='https://github.com/collective/ledger/issues/8',receipt={issue:{number:8,title:'ideas',html_url:url},channel:{label:'channel:ideas',state:'associated'}}
+ const invoke=(value,status)=>{const network=exchange([json(value,status)]);return issueCreate(network.request).createIssue(target,'ideas','Body',signal,'channel:ideas',context)}
+ assert.deepEqual(await invoke(receipt,201),{number:8,html_url:url,channelState:'associated'})
+ const active={state:'channel_already_active',error:'Already active',path:'/collective/ledger/issues/8',outcomeUnknown:false}
+ await assert.rejects(invoke(active,409),e=>e.outcomeUnknown===false&&e.activeIssue===8)
+ for(const [value,status] of [[{},422],[{...active,outcomeUnknown:true},409],[{...active,path:'/other/ledger/issues/8'},409],[{...receipt,outcomeUnknown:true},201],[{...receipt,error:'contradiction'},201],[{...receipt,issue:{...receipt.issue,title:'Other'}},201],[{...receipt,channel:{label:'channel:other',state:'associated'}},201],[{...receipt,channel:{...receipt.channel,state:['associated']}},201],[{...receipt,channel:{...receipt.channel,state:null}},201]])await assert.rejects(invoke(value,status),e=>e.outcomeUnknown===true)
+})
+test('create-only sync refuses other labels and any removed associations',async()=>{
+ const signal=new AbortController().signal
+ for(const body of [{state:'ready',createdLabels:['channel:other'],removedAssociations:[]},{state:'ready',createdLabels:['channel:todo'],removedAssociations:[{number:1,label:'channel:old'}]}]){
+  const network=exchange([json(body)]);await assert.rejects(config(network.request).sync(target.owner,target.repo,'preview',false,signal,context,'channel:todo'),e=>e.outcomeUnknown===true);assert.equal(network.calls.length,1)
+ }
 })

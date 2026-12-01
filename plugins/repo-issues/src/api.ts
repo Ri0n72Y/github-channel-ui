@@ -29,6 +29,8 @@ export interface Verification {
     readonly permissions:Readonly<{admin:boolean;maintain:boolean;push:boolean;
       triage:boolean;pull:boolean}>|null}
 }
+export type IssueCreateContext={actorId:number}
+export type ChannelCreateContext=IssueCreateContext&{branch:string;expectedHeadSha:string;expectedFileSha:string}
 export type CreatedChannelState = 'associated' | 'not_associated' | 'unconfirmed'
 export interface RepoIssuesApi {
   /** Read only the explicitly selected public target; no global Installation listing. */
@@ -36,7 +38,7 @@ export interface RepoIssuesApi {
   readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<Verification>
-  readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string)=>
+  readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string,context?:IssueCreateContext|ChannelCreateContext)=>
     Promise<{readonly number:number;readonly html_url:string;readonly channelState?:CreatedChannelState}>
 }
 function requiredString(value:unknown,name:string):string {
@@ -115,27 +117,42 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
       '/api/github-verify?'+new URLSearchParams({owner,repo}),signal)
     return parseVerification(body)
   }
-  async function createIssue(repo:Repo,title:string,content:string,signal:AbortSignal,channel?:string){
+  async function createIssue(repo:Repo,title:string,content:string,signal:AbortSignal,channel?:string,context?:IssueCreateContext|ChannelCreateContext){
+    if(!context||!Number.isSafeInteger(context.actorId)||context.actorId<=0)throw requestFailure('请重新核验当前 GitHub 账号',400,{state:'invalid_actor',outcomeUnknown:false})
     let response:Response
     try{response=await request('/api/github-issue-create',{
       method:'POST',credentials:'same-origin',cache:'no-store',signal,
       headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({owner:repo.owner,repo:repo.name,title,body:content,...(channel?{channel}:{})}),
+      body:JSON.stringify({owner:repo.owner,repo:repo.name,title,body:content,actorId:context.actorId,...(channel?{channel,branch:(context as ChannelCreateContext).branch,expectedHeadSha:(context as ChannelCreateContext).expectedHeadSha,expectedFileSha:(context as ChannelCreateContext).expectedFileSha}:{})}),
     })}catch{throw requestFailure('创建结果未知，请先去 GitHub 检查再决定是否重试',502)}
     let payload:unknown
     try{payload=await response.json()}
     catch{throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502)}
     const data=record(payload)
-    if(!response.ok)throw requestFailure(
-      typeof data?.error==='string'?data.error:'HTTP '+response.status,response.status,
-      {relogin:data?.relogin===true})
-    const issue=responseObject(data?.issue)
-    if(response.status!==201)throw requestFailure('创建结果未知，请先检查 GitHub',502)
-    const result=record(data?.channel)
-    const channelState:CreatedChannelState=result?.label===channel&&result?.state==='associated'?'associated':
-      result?.label===channel&&result?.state==='not_associated'?'not_associated':'unconfirmed'
-    return {number:number(issue.number,'number'),html_url:requiredString(issue.html_url,'html_url'),
-      ...(channel?{channelState}:{})}
+    if(!response.ok){
+      const allowed:Record<string,number[]>={rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],invalid_actor:[400],actor_changed:[403],project_unavailable:[409],stale_preview:[409],channel_already_active:[409]}
+      const state=typeof data?.state==='string'?data.state:''
+      const active=state==='channel_already_active'
+      const match=active&&channel&&typeof data?.path==='string'?/^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d*)$/.exec(data.path):null
+      const validActive=!!match&&match[1].toLowerCase()===repo.owner.toLowerCase()&&match[2].toLowerCase()===repo.name.toLowerCase()&&Number.isSafeInteger(Number(match[3]))
+      if(data?.outcomeUnknown===false&&typeof data.error==='string'&&data.error.trim()&&Object.hasOwn(allowed,state)&&allowed[state].includes(response.status)&&
+        (data.relogin===undefined||data.relogin===true&&response.status===401)&&(!active||validActive)&&
+        Object.keys(data).every(key=>['error','state','outcomeUnknown','relogin',...(active?['path']:[])].includes(key))){
+        // Known preflight/remote rejection: even a 502 preflight is safe to unlock.
+        const failure=requestFailure(data.error,response.status,{state,relogin:data.relogin===true,outcomeUnknown:false})
+        if(validActive&&match)Object.assign(failure,{activeIssue:Number(match[3])})
+        throw failure
+      }
+      throw requestFailure('创建结果未知，请先去 GitHub 检查',502,{outcomeUnknown:true})
+    }
+    const issue=record(data?.issue),result=record(data?.channel)
+    if(response.status!==201||!data||Object.keys(data).some(k=>!['issue','channel','outcomeUnknown'].includes(k))||
+      (data.outcomeUnknown!==undefined&&data.outcomeUnknown!==false)||!issue||issue.title!==title.trim()||
+      typeof issue.number!=='number'||typeof issue.html_url!=='string'||!trustedCreatedIssueUrl(issue.html_url,issue.number,repo)||
+      Object.keys(issue).some(k=>!['number','title','html_url'].includes(k))||
+      (channel?(!result||result.label!==channel||(typeof result.state!=='string'||!['associated','not_associated','unconfirmed'].includes(result.state))||Object.keys(result).some(k=>!['label','state'].includes(k))):data.channel!==undefined))
+      throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502,{outcomeUnknown:true})
+    return {number:issue.number,html_url:issue.html_url,...(channel?{channelState:result!.state as CreatedChannelState}:{})}
   }
   return Object.freeze({getRepositories,getIssues,getSession,verify,createIssue})
 }

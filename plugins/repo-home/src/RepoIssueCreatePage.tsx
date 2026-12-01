@@ -1,15 +1,18 @@
+import {useProjectReady} from './ProjectGate'
+import {channelApi,type ChannelApi} from '../../channel/src/service'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { loginHref } from '../../github-access/src/access'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi } from '../../repo-issues/src/api'
+import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi,type ChannelCreateContext } from '../../repo-issues/src/api'
 import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useLocation, useNavigate } from 'react-router'
 import { publicationChannelMessage, type PublicationReceipt } from '../../repo-issues/src/publication-receipt'
-import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
+import { requestStatus } from '../../shared/src/browser-http'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
+import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,type WriteCheck,type WriteCheckScope} from '../../shared/src/write-check'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 import styles from './RepoIssueCreatePage.module.css'
 
@@ -19,20 +22,24 @@ type Status = 'checking' | 'anonymous' | 'ready' | 'error'
 export { trustedCreatedIssueUrl } from '../../repo-issues/src/api'
 
 /** Repo ownership is fixed by the route; no global Issue creator or Installation enumeration. */
-export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }: {
-  owner: string; repo: string; api?: ScopedIssueApi
+export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,fixture=false,channelsApi=channelApi }: {
+  owner: string; repo: string; api?: ScopedIssueApi; fixture?:boolean;channelsApi?:ChannelApi
 }) {
   const target = useMemo(() => parseGitHubRepositoryUrl(
     'https://github.com/' + owner + '/' + repo), [owner, repo])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const storageKey='labourchain:issue-create:v1:'+owner.toLowerCase()+'/'+repo.toLowerCase()
   const {search}=useLocation()
   const navigate=useNavigate()
   const channel=channelCreateSearch(search)
+  const projectReady=useProjectReady()
+  const legacyKey='labourchain:issue-create:v1:'+owner.toLowerCase()+'/'+repo.toLowerCase()+(channel?':'+channel:'')
+  const storageKey=(actor:number)=>'labourchain:issue-create:v2:'+JSON.stringify([fixture?'fixture':'live',actor,owner.toLowerCase(),repo.toLowerCase(),channel||null])
   const login = loginHref(base + '/issues/new' + (channel?search:''))
   const [revision, setRevision] = useState(0)
   const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+revision)
   const [status, setStatus] = useState<Status>('checking')
+  const [channelContext,setChannelContext]=useState<ChannelCreateContext|null>(null)
+  const [activeIssue,setActiveIssue]=useState<number|null>(null)
   const [verified, setVerified] = useState<Repo | null>(null)
   const [message, setMessage] = useState('')
   const [title, setTitle] = useState('')
@@ -42,32 +49,35 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const [unsavedDraft, setUnsavedDraft] = useState(false)
   const unsavedDraftRef=useRef(false)
   const draftClearFailedRef=useRef(false)
-  useEffect(()=>{
-    let value={title:'',description:''}
-    try{
-      const raw=window.localStorage.getItem(storageKey)
-      if(raw){
-        const saved=JSON.parse(raw)
-        value={title:typeof saved?.title==='string'?saved.title.slice(0,256):'',
-          description:typeof saved?.description==='string'?saved.description.slice(0,20000):''}
-      }
-      setStorageWarning('')
-      setUnsavedDraft(false);unsavedDraftRef.current=false
-      draftClearFailedRef.current=false
-    }catch{
-      setStorageWarning('无法读取本机草稿。')
-      return
-    }
-    draftRef.current=value
-    setTitle(value.title);setDescription(value.description)
-  },[storageKey])
+  const actorKey=useRef<string|null>(null)
+  const memory=useRef(new Map<string,{title:string;description:string;warning:string;unsaved:boolean;clearFailed:boolean;receipt:PublicationReceipt|null}>())
+  const [legacyExists,setLegacyExists]=useState(false)
+  useEffect(()=>{try{setLegacyExists(window.localStorage.getItem(legacyKey)!==null)}catch{}},[legacyKey])
+  function discardLegacy(){
+    if(!window.confirm('确认删除此目标的旧无归属本机草稿？此操作不可恢复。'))return
+    try{window.localStorage.removeItem(legacyKey);setLegacyExists(false)}catch{setStorageWarning('无法删除旧本机草稿。')}
+  }
+  function restoreDraft(actor:number){
+    const key=storageKey(actor);actorKey.current=key
+    const cached=memory.current.get(key)
+    let value={title:'',description:''},warning='',unsaved=false,clearFailed=false
+    if(cached){value={title:cached.title,description:cached.description};warning=cached.warning;unsaved=cached.unsaved;clearFailed=cached.clearFailed;setCreated(cached.receipt)}
+    else try{
+      const raw=window.localStorage.getItem(key)
+      if(raw){const saved=JSON.parse(raw);value={title:typeof saved?.title==='string'?saved.title.slice(0,256):'',description:typeof saved?.description==='string'?saved.description.slice(0,20000):''}}
+    }catch{warning='无法读取本机草稿。'}
+    draftRef.current=value;setTitle(value.title);setDescription(value.description);setStorageWarning(warning)
+    unsavedDraftRef.current=unsaved;setUnsavedDraft(unsaved);draftClearFailedRef.current=clearFailed
+  }
   function updateDraft(nextTitle:string,nextDescription:string){
+    const key=actorKey.current
+    if(!key)return
     const value={title:nextTitle,description:nextDescription}
     draftRef.current=value
     setTitle(nextTitle);setDescription(nextDescription)
     try{
-      if(nextTitle||nextDescription)window.localStorage.setItem(storageKey,JSON.stringify(value))
-      else window.localStorage.removeItem(storageKey)
+      if(nextTitle||nextDescription)window.localStorage.setItem(key,JSON.stringify(value))
+      else window.localStorage.removeItem(key)
       setStorageWarning('')
       setUnsavedDraft(false);unsavedDraftRef.current=false
       draftClearFailedRef.current=false
@@ -80,6 +90,14 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const { gate, pending, unknown } = useWriteGate()
   const [unknownMessage, setUnknownMessage] = useState('')
   const [created, setCreated] = useState<PublicationReceipt | null>(null)
+  const ledgerScope=useRef<WriteCheckScope|null>(null)
+  const [ledger,setLedger]=useState<WriteCheck|null>(null)
+  const live=useRef({storageWarning,created});live.current={storageWarning,created}
+  function hideActor(){
+    const key=actorKey.current
+    if(key)memory.current.set(key,{...draftRef.current,warning:live.current.storageWarning,unsaved:unsavedDraftRef.current,clearFailed:draftClearFailedRef.current,receipt:live.current.created})
+    actorKey.current=null;draftRef.current={title:'',description:''};setTitle('');setDescription('');setStorageWarning('');setUnsavedDraft(false);unsavedDraftRef.current=false;draftClearFailedRef.current=false;setUnknownMessage('');setCreated(null);setLedger(null)
+  }
   const authorizationReady = useRef<string|null>(null)
   const permissionScope=JSON.stringify([owner,repo,channel,revision])
   const currentPermissionScope=useRef(permissionScope)
@@ -87,7 +105,9 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   const [verifiedScope,setVerifiedScope]=useState<string|null>(null)
   const permissionRead = useRef<AbortController | null>(null)
   useEffect(() => subscribeSessionChanged(() => {
+    hideActor()
     authorizationReady.current = null
+    ledgerScope.current=null;setLedger(null);setCreated(null);setChannelContext(null);setActiveIssue(null)
     permissionRead.current?.abort()
     gate.invalidate()
     setVerified(null); setStatus('checking')
@@ -100,8 +120,11 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   useEffect(() => {
     const controller = new AbortController()
     permissionRead.current = controller
+    hideActor();gate.invalidate()
     authorizationReady.current = null
+    ledgerScope.current=null;setLedger(null);setCreated(null);setChannelContext(null);setActiveIssue(null)
     setVerified(null); setStatus('checking'); setMessage('')
+    if(!projectReady)return()=>controller.abort()
     if (!target) {
       setStatus('error'); setMessage('仓库地址无效')
       return () => controller.abort()
@@ -113,7 +136,21 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       if(channel===null)throw Error('频道参数无效')
       const evidence=await api.verify(target.owner,target.name,controller.signal)
       if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
-      if(!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'当前账号没有发起频道讨论所需的仓库写权限。':'当前账号未取得此仓库互动权限。')
+      if(!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'仅项目管理员可以创建频道。':'当前账号未取得此仓库互动权限。')
+      const scope:WriteCheckScope={actor:evidence.user.id,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture}
+      restoreDraft(evidence.user.id)
+      const existing=readWriteCheck(scope)
+      ledgerScope.current=scope;setLedger(existing)
+      if(existing?.state!=='pending'){gate.unlock();setUnknownMessage('')}
+      if(channel&&existing?.state!=='pending'){
+        const snapshot=await channelsApi.getChannels(owner,repo,controller.signal)
+        if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
+        if(snapshot.state!=='ready'||snapshot.repositoryAccess!=='installed'||!snapshot.headSha||!snapshot.fileSha||! /^[a-f0-9]{40}$/i.test(snapshot.headSha)||! /^[a-f0-9]{40}$/i.test(snapshot.fileSha))throw Error('频道设置尚未确认')
+        const selected=snapshot.channels.find(item=>item.label===channel)
+        if(!selected||selected.labelReady!==true)throw Error('请先完成频道设置')
+        if(selected.issue){setActiveIssue(selected.issue.number);setStatus('ready');setVerifiedScope(permissionScope);return}
+        setChannelContext({actorId:evidence.user.id,branch:snapshot.branch,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha})
+      }
       authorizationReady.current=permissionScope
       setVerifiedScope(permissionScope)
       setVerified(target);setStatus('ready')
@@ -124,7 +161,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       }
     })
     return () => controller.abort()
-  }, [api, target, revision, report, channel, permissionScope])
+  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo,channelsApi,gate,projectReady])
 
   useEffect(() => {
     if (created || unknown) resultHeading.current?.focus()
@@ -133,16 +170,19 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const submittedTitle = title
-    const name = submittedTitle.trim()
+    const name = channel?channel.slice(8):submittedTitle.trim()
     const body = description
-    if (!verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
-        created || unknown || channel===null || !name || name.length > 256 || description.length > 20000 ||
-        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开创建此 Issue'+(channel?'并关联 '+channel:'')+'？')) return
+    if (!projectReady || !verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
+        created || unknown || activeIssue || (channel&&!channelContext) || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 ||
+        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发起这条讨论'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
     if (!controller) return
+    const scope=ledgerScope.current
+    if(!scope){gate.finish(controller);return}
     setMessage('')
+    try {beginWriteCheck(scope);setLedger({state:'pending'})}catch(e){gate.finish(controller);setMessage(e instanceof Error?e.message:'无法保存核查记录');return}
     try {
-      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined)
+      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined,channelContext??{actorId:scope.actor})
       if (!gate.isCurrent(controller)) return
       const url = trustedCreatedIssueUrl(result.html_url, result.number, verified)
       if (!url) {
@@ -150,8 +190,12 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
         setUnknownMessage('GitHub 返回的发布链接无法确认；请先在目标仓库核实 Issue，禁止直接重试。')
         return
       }
-      if(draftRef.current.title===submittedTitle&&draftRef.current.description===body){
-        try{window.localStorage.removeItem(storageKey);draftClearFailedRef.current=false;setStorageWarning('')}
+      const confirmed=!channel||result.channelState==='associated'
+      const next:WriteCheck={state:confirmed?'confirmed':'pending',source:url,issueNumber:result.number}
+      let recorded=true
+      try{putWriteCheck(scope,next);setLedger(next)}catch{recorded=false;gate.markUnknown(controller);setUnknownMessage('已返回创建结果，但未能保存核查记录。请先在 GitHub 核查。')}
+      if(confirmed&&recorded&&draftRef.current.title===submittedTitle&&draftRef.current.description===body){
+        try{window.localStorage.removeItem(storageKey(scope.actor));draftClearFailedRef.current=false;setStorageWarning('')}
         catch{draftClearFailedRef.current=true;setStorageWarning('已发布，但无法清除本机草稿，旧内容可能仍会恢复。')}
         draftRef.current={title:'',description:''}
         setUnsavedDraft(false);unsavedDraftRef.current=false
@@ -163,19 +207,23 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       // Do not discard newer in-memory input when browser storage is unavailable.
       // In that exceptional case the existing copyable draft and result link remain.
       const destination=resourcePath(verified.owner,verified.name,'issue',result.number)
-      if(destination&&!unsavedDraftRef.current){
+      if(confirmed&&recorded&&destination&&!unsavedDraftRef.current&&!draftClearFailedRef.current){
         try{void navigate(destination,{replace:true,state:{publicationReceipt:receipt}})}
         catch{/* the confirmed result and its safe link remain available */}
       }
     } catch (error) {
       if (gate.isCurrent(controller)) {
-        const detail = error instanceof Error ? error.message : '新建 Issue失败'
-        if (uncertainWriteResult(error)) {
+        const detail = error instanceof Error ? error.message : '发起讨论失败'
+        if (!(error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false)) {
           gate.markUnknown(controller)
           setUnknownMessage(detail)
         } else {
+          try{clearWriteCheck(scope);setLedger(null)}catch{gate.markUnknown(controller);setUnknownMessage('无法清除核查记录，请先在 GitHub 核查。')}
           setMessage(detail)
-          if(writePermissionDenied(error)){
+          if(channel&&error instanceof Error&&'activeIssue' in error&&typeof error.activeIssue==='number'&&Number.isSafeInteger(error.activeIssue)&&error.activeIssue>0)setActiveIssue(error.activeIssue)
+          if(channel){setChannelContext(null);authorizationReady.current=null}
+          if([401,403].includes(requestStatus(error))){
+            hideActor();ledgerScope.current=null
             authorizationReady.current=null;setVerified(null);setVerifiedScope(null)
             setStatus(requestStatus(error)===401?'anonymous':'error');report(error)
           }
@@ -184,37 +232,48 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
     } finally { gate.finish(controller) }
   }
 
-  const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && channel!==null
+  function release(){
+    if(pending||!ledgerScope.current||authorizationReady.current!==permissionScope||!window.confirm('已在 GitHub 核查实际结果，确认仅解除本地核查锁？'))return
+    try{clearWriteCheck(ledgerScope.current);gate.unlock();setLedger(null);setCreated(null);setUnknownMessage('');setMessage('');setRevision(n=>n+1)}catch(e){setUnknownMessage(e instanceof Error?e.message:'核查锁无法解除')}
+  }
+  const actorVisible=Boolean(actorKey.current)&&projectReady
+  const canEdit = actorVisible && status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && (ledger?.state!=='pending'||pending) && channel!==null
 
+  if(!projectReady)return null
   return <section className={styles.page}>
-    <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 新建 Issue</nav>
-    <h1>{channel?'发起频道讨论':'新建 Issue'}</h1>
-    <p>发布到 <strong>{owner}/{repo}</strong>，Issue 公开可见。</p>
-    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验实际默认分支 配置、标签及当前账号的标签权限。</p>}
+    <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发起讨论</nav>
+    <h1>{channel?'新建频道':'发起讨论'}</h1>
+    <p>发布到 <strong>{owner}/{repo}</strong>，讨论公开可见。</p>
+    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。请填写频道说明，确认后创建首条讨论。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
+    {activeIssue&&<p role="status">此频道已有当前讨论。 <Link to={base+'/issues/'+activeIssue}>打开原频道</Link></p>}
+    {channel&&status==='ready'&&!channelContext&&!activeIssue&&ledger?.state!=='pending'&&!unknown&&<section>{message&&<p role="alert">{message}</p>}<button onClick={()=>setRevision(n=>n+1)}>重新核验频道</button></section>}
+    {legacyExists&&<details><summary>旧本机草稿数据</summary><p>旧草稿没有账号归属，无法恢复或显示正文。原数据仍保留。</p><button type="button" onClick={discardLegacy}>删除旧本机草稿</button></details>}
     {storageWarning && <p role="status">{storageWarning}</p>}
     {status === 'checking' && <p role="status">正在检查发布权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {status === 'error' && !accessReason && <p role="alert">{message}
       <button type="button" onClick={() => setRevision(n => n + 1)}>重新核验</button></p>}
-    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后才能新建 Issue，提交仍需要相应项目权限。
+    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后才能发起讨论，提交仍需要相应项目权限。
       <a href={login}>登录 GitHub 后返回此仓库</a></p>}
-    {unknown && <section className={styles.warning} role="alert">
+    {actorVisible&&(unknown||ledger?.state==='pending'&&!pending) && <section className={styles.warning} role="alert">
       <h2 ref={resultHeading} tabIndex={-1}>发布结果尚未确认</h2>
       <p>{unknownMessage || '会话已变化，GitHub 可能已接收发布请求。请先核查，禁止直接重复提交。'}</p>
       {target && <a href={target.url + '/issues'} target="_blank" rel="noopener noreferrer">
         在 GitHub 核查目标仓库 Issues（新标签）</a>}
+      {ledger?.source&&<a href={ledger.source} target="_blank" rel="noreferrer">查看已确认创建的讨论</a>}
+      {status==='ready'&&verifiedScope===permissionScope&&<button type="button" disabled={pending} onClick={release}>已核查，解除核查锁</button>}
     </section>}
-    {created && <section className={styles.success} role="status" aria-live="polite">
-      <h2 ref={resultHeading} tabIndex={-1}>Issue 已创建 · #{created.number}</h2>
+    {actorVisible&&created && <section className={styles.success} role="status" aria-live="polite">
+      <h2 ref={resultHeading} tabIndex={-1}>讨论已创建 · #{created.number}</h2>
       <p>提交已由 GitHub 确认。</p>
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>
-        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已新建 Issue</Link>
+        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已发起讨论</Link>
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}
-    {!canEdit && (unsavedDraft||(!created&&(status==='error'||status==='anonymous'))) && (title || description) &&
+    {actorVisible&&!canEdit && (unsavedDraft||ledger?.state==='pending'||unknown||(!created&&(status==='error'||status==='anonymous'))) && (title || description) &&
       <section className={styles.form} aria-labelledby="unsaved-issue-heading">
         <h2 id="unsaved-issue-heading">{unsavedDraft?'未保存的本机草稿':'保留的本机草稿'}</h2>
         <p>当前无法编辑或提交，请在离开页面前选择并复制需要保留的内容。</p>
@@ -229,15 +288,15 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi }
       <form className={styles.form} onSubmit={event => { void submit(event) }}>
         {message&&<p ref={failureRef} tabIndex={-1} role="alert">发布失败：{message}。内容已保留，请检查后重试。</p>}
         <label htmlFor="create-issue-title">标题
-          <input id="create-issue-title" required maxLength={256} value={title}
+          <input id="create-issue-title" required maxLength={256} readOnly={Boolean(channel)} value={channel?channel.slice(8):title}
             onChange={event => updateDraft(event.target.value,description)} />
         </label>
         <label htmlFor="create-issue-body">正文
-          <textarea id="create-issue-body" rows={8} maxLength={20000} value={description}
+          <textarea id="create-issue-body" rows={8} maxLength={20000} required={Boolean(channel)} value={description}
             onChange={event => updateDraft(title,event.target.value)} />
         </label>
         <div className={styles.actions}>
-          <button type="submit" disabled={pending || !title.trim()}>
+          <button type="submit" disabled={pending || (channel?!description.trim():!title.trim())}>
             {pending ? '正在发布…' : '确认发布'}
           </button>
           <Link to={base}>返回项目</Link>

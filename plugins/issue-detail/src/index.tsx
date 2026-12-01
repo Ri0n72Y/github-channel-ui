@@ -1,3 +1,5 @@
+import ProjectGate from '../../repo-home/src/ProjectGate'
+import type {RepoHomeApi} from '../../repo-home/src/service'
 import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
@@ -9,7 +11,7 @@ import { issueDetailApi, type IssueDetailApi } from './service'
 const IssueDetailPage = lazy(() => import('./IssueDetailPage'))
 
 /** @summary Register a lazy, independently removable Issue detail page in the shared UI host. */
-export function createIssueDetailPlugin(service: IssueDetailApi = issueDetailApi) {
+export function createIssueDetailPlugin(service: IssueDetailApi = issueDetailApi,projectApi?:Pick<RepoHomeApi,'getHome'>) {
   return {
     name: 'issue-detail',
     inject: ['reactUI'],
@@ -19,7 +21,7 @@ export function createIssueDetailPlugin(service: IssueDetailApi = issueDetailApi
         const routeKey = owner + '/' + repo + '/issues/' + number
         if(!resourcePath(owner,repo,'issue',Number(number))||!/^[1-9]\d*$/.test(number))return <UnsupportedRepositoryRoute/>
         return <Suspense fallback={<PageLoading>正在加载讨论…</PageLoading>}>
-          <IssueDetailPage key={routeKey} service={service} />
+          <ProjectGate key={routeKey} owner={owner} repo={repo} api={projectApi} keepMounted><IssueDetailPage key={routeKey} service={service} /></ProjectGate>
         </Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({

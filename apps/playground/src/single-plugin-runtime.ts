@@ -18,19 +18,21 @@ export async function startSinglePluginRuntime(selected: string, includeLinked =
     const fixture=await import('./repo-panel-fixture')
     const issueApi=fixture.createRepoPanelFixtureApi(query,session.isAuthenticated)
     const creationApi=(await import('./repository-create-fixture')).createRepositoryCreationFixture(session.request,query)
+    const projectApi=(await import('./repo-fixture')).createRepoFixtureService(query,session.isAuthenticated)
+    const channelsApi=(await import('./channel-fixture')).createChannelFixtureService(query)
     const configApi=(await import('./config-fixture')).createRepoConfigFixtureService(query,session.isAuthenticated)
     const topicApi=(await import('./topic-fixture')).createTopicFixtureService(query,session.isAuthenticated)
     for(const slug of includeLinked ? PLAYGROUND_PLUGINS.map(p=>p.slug) : [selected]) {
       switch(slug) {
         case 'repo-panel': await mount(fixture.createRepoPanelFixturePlugin(query,issueApi));break
         case 'repo-home': await mount((await import('../../../plugins/repo-home/src/index')).createRepoHomePlugin(
-          (await import('./repo-fixture')).createRepoFixtureService(query,session.isAuthenticated),{issueApi,theme:query.get('repoTheme')==='dark'?'dark':query.get('repoTheme')==='light'?'light':undefined,creationApi,creationFixture:true,configApi}));break
+          projectApi,{issueApi,theme:query.get('repoTheme')==='dark'?'dark':query.get('repoTheme')==='light'?'light':undefined,creationApi,creationFixture:true,configApi,channelsApi}));break
         case 'repo-config': await mount((await import('../../../plugins/repo-config/src/index')).createRepoConfigPlugin(
           configApi,{fixture:true,topicApi}));break
         case 'issue-detail': await mount((await import('../../../plugins/issue-detail/src/index')).createIssueDetailPlugin(
-          (await import('./issue-fixture')).createIssueFixtureService(session.isAuthenticated)));break
+          (await import('./issue-fixture')).createIssueFixtureService(session.isAuthenticated),projectApi));break
         case 'channel': await mount((await import('../../../plugins/channel/src/index')).createChannelPlugin(
-          (await import('./channel-fixture')).createChannelFixtureService(query),issueApi));break
+          channelsApi,issueApi,projectApi));break
         case 'topic-page': await mount((await import('./topic-fixture-plugin')).createTopicFixturePlugin(query,session.isAuthenticated));break
         case 'repository-create': await mount((await import('../../../plugins/repository-create/src/index')).createRepositoryCreatePlugin(creationApi,true));break
       }

@@ -88,3 +88,23 @@ export async function readVentureUpdates(access,owner,repo,source,{read=readRepo
   }
   return {state:'snapshot_incomplete',items:[],issue,url}
 }
+
+/** Product-level gate, deliberately separate from raw source parsing and Topic reads. */
+export async function readProjectState(access,owner,repo,{read=readRepo,metadata}={}){
+  const source=await readVentureSource(access,owner,repo,{read,metadata})
+  if(source.state!=='ready')return source
+  const raw=await read(access,pathFor(owner,repo)+'/issues/'+source.config.updates,true)
+  const issue=raw?sourceIssue(raw.data,owner,repo,source.config.updates):null
+  if(!issue||!issue.locked)return {...source,state:issue?'source_unlocked':'source_invalid',error:'项目运营讨论无法确认或未锁定'}
+  return {...source,sourceIssue:issue,sourceChannelConflict:!Array.isArray(raw.data.labels)||raw.data.labels.some(label=>typeof label?.name!=='string'||label.name.toLowerCase().startsWith('channel:'))}
+}
+export async function requireProjectReady(access,owner,repo,options={}){
+  try{
+    const project=await readProjectState(access,owner,repo,options)
+    if(project.state!=='ready')throw new IssueAccessError('项目互动尚未开通或暂不可用',409,'project_unavailable')
+    return project
+  }catch(error){
+    if(error instanceof IssueAccessError)error.repositoryAccess=access?.repositoryAccess
+    throw error
+  }
+}

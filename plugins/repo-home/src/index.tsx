@@ -1,3 +1,5 @@
+import type {ChannelApi} from '../../channel/src/service'
+import ProjectGate from './ProjectGate'
 import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
@@ -5,7 +7,7 @@ import type { RepoIssuesApi } from '../../repo-issues/src/api'
 import type {RepositoryCreateApi} from '../../repository-create/src/service'
 import type { Context } from '@deepseek-ai/cordis'
 import { lazy, Suspense, type ComponentType } from 'react'
-import { useParams } from 'react-router'
+import { useParams,useLocation } from 'react-router'
 import {repoConfigApi,type RepoConfigApi} from '../../repo-config/src/service'
 import type { RepoHomeTheme } from './RepoHomePage'
 import { repoHomeApi, type RepoHomeApi } from './service'
@@ -15,14 +17,14 @@ const MemberRegisterPage = lazy(() => import('./MemberRegisterPage'))
 const RepoIssueCreatePage = lazy(() => import('./RepoIssueCreatePage'))
 /** @summary Register the independently testable Repo homepage, team listing and registration routes. */
 export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
-  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean;configApi?:RepoConfigApi } = {}) {
+  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean;configApi?:RepoConfigApi;channelsApi?:ChannelApi;projectApi?:Pick<RepoHomeApi,'getHome'> } = {}) {
   return { name: 'repo-home', inject: ['reactUI'], apply(ctx: Context) {
     const register = (id: string, path: string, Component: ComponentType<{ api: RepoHomeApi }>) => {
       function Entry() {
         const {owner='',repo=''}=useParams<'owner'|'repo'>()
         const kind=id==='repo-home'?'repository':id==='repo-home-members'?'members':'members/register'
         if(!resourcePath(owner,repo,kind))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}><Component key={owner+'/'+repo} api={api} /></Suspense>
+        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}>{id!=='repo-home-register'?<Component key={owner+'/'+repo} api={api}/>:<ProjectGate key={owner+'/'+repo+'/'+id} owner={owner} repo={repo} api={options.projectApi??api} keepMounted><Component key={owner+'/'+repo} api={api}/></ProjectGate>}</Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({ id, path, Component: Entry }))
     }
@@ -37,9 +39,10 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
     register('repo-home-register', '/:owner/:repo/members/register', ScopedMemberRegisterPage)
 
     function ScopedIssueCreatePage() {
+      const {search}=useLocation()
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
       if(!resourcePath(owner,repo,'issues/new'))return <UnsupportedRepositoryRoute/>
-      return <RepoIssueCreatePage key={owner + '/' + repo} owner={owner} repo={repo} api={options.issueApi} />
+      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={options.projectApi??api} keepMounted><RepoIssueCreatePage key={owner + '/' + repo + search} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture} channelsApi={options.channelsApi}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-home-issue-create',

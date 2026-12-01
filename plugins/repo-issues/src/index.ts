@@ -69,7 +69,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
       if(!current(request))return
       const issue=error as Partial<RepoLookupError>
       const status=requestStatus(error)
-      const retain=sameTarget&&Boolean(snapshot.selected)&&!repoAccessReason(error)&&
+      const retain=issue.state!=='project_unavailable'&&sameTarget&&Boolean(snapshot.selected)&&!repoAccessReason(error)&&
         (status===408||status===429||status>=500)
       publish({...snapshot,...(retain?{}:{repos:[],selected:'',issues:[]}),loading:false,
         error:error instanceof Error?error.message:'仓库安装授权核验失败',
