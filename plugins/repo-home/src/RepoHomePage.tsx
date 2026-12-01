@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { RepoHomeApi, RepoHomeData, RepoFeedPage } from './service'
-import { readDisplayBranch } from './service'
+import { readDisplayBranch, displayBranchKey } from './service'
 import { MemberManagementLink, TeamStrip, TeamStatus } from './Team'
 import { useMemberWriteAccess } from './useMemberWriteAccess'
 import VentureUpdates from './VentureUpdates'
@@ -59,6 +59,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch??'')
   const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
+  const [preferenceError,setPreferenceError]=useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [loadedFeed,setFeed]=useState<{scope:string;revision:number;value:RepoFeedPage}|null>(null)
   const [feedError, setFeedError] = useState('')
@@ -115,10 +116,26 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
   const cover=projectReady&&data?safeRepoTitleCover(data.venture?.cover??coverUrl,owner,repo):null
+  const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
+  const retryButton=<button type="button" onClick={retryHome}>重新读取</button>
+  function readFailure(detail:{error?:string;status?:number;retryAfter?:string}){
+    return detail.status===429?'GitHub API 已限流。'+(detail.retryAfter?'请至少等待 '+detail.retryAfter+' 秒后重试。':'请稍后重试。'):detail.error
+  }
+  function useDefaultBranch(){
+    if(!data||data.readme.state!=='branch_missing'||!data.venture?.headSha||data.venture.state==='sync_branch_missing')return
+    try{localStorage.setItem(displayBranchKey(owner,repo),data.repository.default_branch);retryHome()}
+    catch{setPreferenceError('无法保存本机阅读设置，请检查浏览器存储权限。')}
+  }
   function readme(){
     if(!data)return null
     if(data.readme.state==='missing')return <p className={styles.muted}>暂无项目说明。</p>
-    if(data.readme.state==='error')return <p role="status">暂时无法读取项目说明。</p>
+    if(data.readme.state==='branch_missing'){
+      if(data.venture?.state==='sync_branch_missing'&&data.branch===data.repository.default_branch)return null
+      return <div role="status"><p>展示分支 {data.branch} 不存在，请核实本机阅读设置。</p>
+        {data.venture?.headSha&&data.branch!==data.repository.default_branch&&<button type="button" onClick={useDefaultBranch}>使用默认分支 {data.repository.default_branch} 阅读</button>} {retryButton}
+        {preferenceError&&<p role="alert">{preferenceError}</p>}</div>
+    }
+    if(data.readme.state==='error')return <div role="status"><p>暂时无法读取项目说明。{readFailure(data.readme)}</p>{retryButton}</div>
     return typeof data.readme.content==='string'?<SafeMarkdown body={data.readme.content} article/>:null
   }
   return <section className={[styles.page,styles.homePage].join(' ')} data-lc-theme={theme}>
@@ -129,7 +146,11 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 <button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
       {data&&!projectReady&&<div className={styles.readingProject}>
         <header className={styles.readingHeading}><h1>{data.repository.name}</h1>{admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}</header>
-        <div className={styles.readingBody}>{readme()}</div>
+        <div className={styles.readingBody}>
+          {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>实际默认分支 {data.venture.branch} 不存在。请核实并修正 GitHub 仓库的默认分支。</p>
+            {sourceUrl&&<a href={admin?sourceUrl+'/settings':sourceUrl} target="_blank" rel="noopener noreferrer">{admin?'前往 GitHub 仓库设置':'查看 GitHub 仓库'}</a>} {retryButton}</div>}
+          {data.venture?.state==='error'&&<div role="status"><p>暂时无法核验项目互动状态。{readFailure(data.venture)}</p>{retryButton}</div>}
+          {readme()}</div>
       </div>}
       {data&&projectReady&&<>
         {(readOnly||readUncertain||accessReason)&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}

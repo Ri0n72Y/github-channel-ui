@@ -3,7 +3,7 @@ import type { Member } from './domain.mjs'
 import {validCreationBranch} from '../../repository-create/src/domain.mjs'
 import {safeVentureCover} from './venture-domain.mjs'
 import { browserRequest, readResponse, record, requestFailure, requestStatus,
-  responseObject, type RequestFn } from '../../shared/src/browser-http'
+  responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type Team = { readonly state: 'ready' | 'empty' | 'missing' | 'invalid' | 'error';
   readonly members: readonly Member[]; readonly error?: string; readonly sha?: string | null }
@@ -11,10 +11,10 @@ export type RepoHomeData = ReadEvidence & {
   readonly repository: { readonly full_name: string; readonly name: string;
     readonly description: string | null; readonly html_url: string; readonly default_branch: string }
   readonly branch: string
-  readonly readme: { readonly state: 'ready' | 'missing' | 'error';
-    readonly content?: string; readonly path?: string; readonly error?: string }
+  readonly readme: ReadFailureDetails & { readonly state: 'ready' | 'missing' | 'branch_missing' | 'error';
+    readonly content?: string; readonly path?: string }
   readonly team: Team
-  readonly venture?: {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;cover?:string;updates?:number;error?:string}
+  readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;cover?:string;updates?:number;error?:string}
 }
 export type RepoFeedIssue = { readonly id: number; readonly number: number; readonly state: string;
   readonly title: string; readonly body: string | null; readonly html_url: string;
@@ -90,12 +90,13 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   const readme = responseObject(body.readme)
   const v=responseObject(body.venture)
   if(typeof v.state!=='string'||!validCreationBranch(v.branch)||v.branch!==repo.default_branch)throw repoHomeError('Venture 来源无效',502)
-  const venture:NonNullable<RepoHomeData['venture']>={state:v.state,branch:v.branch}
+  const venture:NonNullable<RepoHomeData['venture']>={state:v.state,branch:v.branch,...parseReadFailureDetails(v),
+    ...(v.state!=='sync_branch_missing'&&typeof v.headSha==='string'&&/^[a-f0-9]{40}$/i.test(v.headSha)?{headSha:v.headSha}:{})}
   if(v.state==='ready'){
     if(typeof v.headSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.headSha)||typeof v.fileSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.fileSha)||typeof v.updates!=='number'||!Number.isSafeInteger(v.updates)||v.updates<1)throw repoHomeError('Venture 版本无效',502)
     Object.assign(venture,{headSha:v.headSha,fileSha:v.fileSha,updates:v.updates,description:typeof v.description==='string'?v.description:undefined,cover:safeVentureCover(v.cover,owner,name)??undefined})
   }
-  if (!['ready','missing','error'].includes(String(readme.state))) {
+  if (!['ready','missing','branch_missing','error'].includes(String(readme.state))) {
     throw repoHomeError('README 状态无效', 502)
   }
   if(typeof repo.full_name!=='string'||repo.full_name.toLowerCase()!==(owner+'/'+name).toLowerCase())throw repoHomeError('项目身份未确认',502)
@@ -112,7 +113,7 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
       state: readme.state as RepoHomeData['readme']['state'],
       ...(typeof readme.content === 'string' ? {content:readme.content} : {}),
       ...(typeof readme.path === 'string' ? {path:readme.path} : {}),
-      ...(typeof readme.error === 'string' ? {error:readme.error} : {}),
+      ...parseReadFailureDetails(readme),
     },
     team: venture.state==='ready'?parseTeam(body.team):{state:'missing',members:[]},venture,
   }

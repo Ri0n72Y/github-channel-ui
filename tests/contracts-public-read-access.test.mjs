@@ -62,10 +62,14 @@ function fakeGitHub(options = {}) {
         token: 'scoped-read-token', repositories: [{ id: 50 }],
       })
     }
-    if (path === '/repos/collective/ledger/branches/main' && method === 'GET')
-      return reply(200, { name: 'main', commit: { sha: 'a'.repeat(40) } })
+    if (path === '/repos/collective/ledger/branches/main' && method === 'GET'){
+      if(options.branchNetwork)throw Error('network unavailable')
+      return options.branchResponse?.clone()||reply(200, { name: 'main', commit: { sha: 'a'.repeat(40) } })
+    }
+    if (path === '/repos/collective/ledger/branches/feature' && method === 'GET')
+      return options.displayResponse?.clone()||reply(200,{name:'feature',commit:{sha:'c'.repeat(40)}})
     if (path === '/repos/collective/ledger/readme' && method === 'GET')
-      return reply(404)
+      return options.readmeResponse?.clone()||reply(404)
     if(path==='/repos/collective/ledger/contents/venture.config.yaml'&&method==='GET')return options.ventureResponse?.clone()||reply(200,ventureFile())
     if(path==='/repos/collective/ledger/contents/topics.config.yaml'&&method==='GET')return reply(404)
     if (path === '/repos/collective/ledger/contents/team-member.json' && method === 'GET')
@@ -326,6 +330,56 @@ test('all product read routes fail closed before dependent discussion content on
     else{assert.equal(response.status,409,path);assert.equal(body.state,'project_unavailable',path);assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'installed')}
     assert.ok(mock.calls.slice(start).every(c=>![prefix+'/issues',prefix+'/issues/2',prefix+'/issues/2/comments',prefix+'/contents/labourchain.config.yaml',prefix+'/labels'].includes(c.path)))
    }
+  })
+ }
+})
+
+test('home distinguishes actual and display branches without extra probes or writes',async()=>{
+ const readme=reply(200,{type:'file',encoding:'base64',path:'README.md',size:5,content:Buffer.from('hello').toString('base64')})
+ for(const [options,branch,ventureState,readmeState] of [
+  [{branchResponse:reply(404)},'main','sync_branch_missing','branch_missing'],
+  [{branchResponse:reply(404),readmeResponse:readme},'feature','sync_branch_missing','ready'],
+  [{displayResponse:reply(404)},'feature','ready','branch_missing'],
+  [{ventureResponse:reply(404)},'main','config_missing','missing'],
+  [{},'main','ready','missing']
+ ]){
+  const mock=fakeGitHub({missingInstallation:true,...options})
+  await visitor(mock,async()=>{
+   const response=await get(repoHome,'/api/repo-home'+target+'&branch='+branch),body=await response.json()
+   assert.equal(response.status,200);assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
+   assert.equal(body.venture.state,ventureState);assert.equal(body.readme.state,readmeState)
+   assert.equal(body.repository.default_branch,'main');assert.equal(body.branch,branch)
+   assert.equal(mock.calls.filter(c=>c.path===prefix+'/branches/main').length,1)
+   if(ventureState==='sync_branch_missing'){
+    assert.equal(body.venture.headSha,null)
+    assert.ok(!mock.calls.some(c=>c.path===prefix+'/contents/venture.config.yaml'||c.path===prefix+'/issues/12'))
+   }
+   if(readmeState==='branch_missing')assert.ok(!mock.calls.some(c=>c.path===prefix+'/readme'))
+   if(ventureState==='ready')assert.deepEqual(body.team.members,[])
+   assert.ok(mock.calls.every(c=>c.method==='GET'&&!c.path.split('/').includes('commits')&&!c.path.includes('/git/refs')))
+  })
+ }
+})
+test('home keeps branch read failures distinct from missing branches and preserves bounded retry hints',async()=>{
+ for(const [options,status] of [
+  [{branchResponse:reply(401)},401],
+  [{branchResponse:reply(403)},403],
+  [{branchResponse:reply(409)},409],
+  [{branchResponse:reply(429,{}, {'Retry-After':'60','X-RateLimit-Reset':'1796000000'})},429],
+  [{branchResponse:reply(503)},502],
+  [{branchNetwork:true},502],
+  [{branchResponse:new Response('not JSON',{status:200})},502],
+  [{branchResponse:reply(200,{name:'main',commit:{sha:'invalid'}})},502]
+ ]){
+  const mock=fakeGitHub({missingInstallation:true,...options})
+  await visitor(mock,async()=>{
+   const response=await get(repoHome,'/api/repo-home'+target),body=await response.json()
+   assert.equal(response.status,200);assert.equal(body.venture.state,'error');assert.equal(body.readme.state,'error')
+   assert.equal(body.venture.status,status);assert.equal(body.readme.status,status)
+   if(status===409){assert.match(body.venture.error,/读取冲突/);assert.doesNotMatch(body.venture.error,/写入冲突/)}
+   if(status===429){assert.equal(body.venture.retryAfter,'60');assert.equal(body.readme.rateLimitReset,'1796000000')}
+   assert.equal(mock.calls.filter(c=>c.path===prefix+'/branches/main').length,1)
+   assert.ok(!mock.calls.some(c=>c.path===prefix+'/readme'||c.path.startsWith(prefix+'/contents/')||c.path.startsWith(prefix+'/issues')))
   })
  }
 })

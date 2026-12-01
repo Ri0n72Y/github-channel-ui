@@ -74,6 +74,7 @@ function mockFetcher(options = {}) {
     const authorization = init.headers?.Authorization
     calls.push({ path, method, authorization, body: init.body || null })
     if (path === BASE + '/branches/develop' && method === 'GET') {
+      if(options.missingDefaultBranch)return respond(404,{message:'Branch not found'})
       if (options.failMainAfterLabelCreate && createdLabelsCount > 0) {
         return respond(429, { message: 'rate limited' }, { 'retry-after': '60' })
       }
@@ -578,4 +579,19 @@ test('create-only sync cannot report success when the exact label changes casing
  assert.deepEqual(body.createdLabels,['channel:new']);assert.deepEqual(body.removedAssociations,[])
  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['channel:old','status:todo'])
  const [write]=checkWrites(mock,[['POST',BASE+'/labels']]);assert.equal(JSON.parse(write.body).name,'channel:new')
+})
+
+test('missing actual default branch preserves explicit management state and denies all writes',async()=>{
+ const mock=mockFetcher({missingDefaultBranch:true}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
+ for(const view of ['summary','venture','capability','import']){
+  const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+  assert.equal(response.status,200);const body=await response.json()
+  assert.equal(body.branch,'develop');assert.equal(body.state,'sync_branch_missing')
+  if(view==='summary')for(const module of Object.values(body.modules))assert.equal(module.state,'sync_branch_missing')
+  else{assert.equal(body.headSha,null);assert.equal(body.fileSha,null);assert.equal(body.importPreview,undefined)
+   for(const key of ['canSaveConfig','canInitialize','canPublish','canCreateLabels','canRemoveLabels'])assert.equal(body.capability[key],false)}
+ }
+ const denied=await submit(mock,savePayload);assert.equal(denied.status,409);assert.equal((await denied.json()).outcomeUnknown,false)
+ assert.deepEqual(writes(mock.calls),[])
+ assert.ok(!mock.calls.some(c=>c.path.startsWith(BASE+'/contents/')||c.path.startsWith(BASE+'/rules/')||c.path.startsWith(BASE+'/issues')||c.path.startsWith(BASE+'/commits')))
 })

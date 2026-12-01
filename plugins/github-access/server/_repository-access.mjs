@@ -39,7 +39,7 @@ export async function repoFetch(fetcher, token, path, init = {}, missing = false
       } catch { /* Upstream may not return a JSON error body. */ }
     }
     const title = status === 422 ? 'GitHub 校验失败（422）' :
-      status === 409 ? 'GitHub 写入冲突（409）' :
+      status === 409 ? ((init.method||'GET').toUpperCase()==='GET'?'GitHub 读取冲突（409）':'GitHub 写入冲突（409）') :
       status === 403 ? 'GitHub 权限或分支规则拒绝请求（403）' :
       'GitHub 仓库 API 拒绝请求（' + status + '）'
     throw Object.assign(new IssueAccessError(limited ? 'GitHub API 已限流' :
@@ -76,4 +76,14 @@ export async function readText(access, path, {completeUtf8=false}={}) {
 }
 export function reply(data, status = 200, access) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...repositoryAccessHeaders(access) } })
+}
+
+/** Retain bounded read-failure information when a composite GET has partial data. */
+export function readFailureDetails(error) {
+  const status=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:502
+  const headers=status===429?error.rateLimitHeaders??{}:{}
+  const numeric=value=>typeof value==='string'&&/^\d{1,12}$/.test(value)
+  return {status,error:error instanceof Error?error.message:'GitHub 读取失败',
+    ...(numeric(headers['Retry-After'])?{retryAfter:headers['Retry-After']}:{}),
+    ...(numeric(headers['X-RateLimit-Reset'])?{rateLimitReset:headers['X-RateLimit-Reset']}:{})}
 }

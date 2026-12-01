@@ -3208,3 +3208,49 @@ test('registered fixture targeted label creation updates readback without removi
   assert.equal(after.plan.requiresConfirmation,true)
  }finally{await app.close()}
 })
+
+test('project home exposes actual default branch failure independently of README and only repairs local preference on explicit action',async()=>{
+ const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ const key='labourchain:display-branch:sample/branch-test',calls=[]
+ localStorage.setItem(key,'feature')
+ let mode='default_missing'
+ const api=createRepoHomeApi(async(address,init={})=>{
+  const url=new URL(address,'https://local.test');calls.push(url)
+  assert.equal(init.method||'GET','GET');assert.equal(url.pathname,'/api/repo-home')
+  const branch=url.searchParams.get('branch')
+  return Response.json({repository:{name:'branch-test',full_name:'sample/branch-test',description:null,html_url:'https://github.com/sample/branch-test',default_branch:'main'},branch,
+   venture:mode==='default_missing'?{state:'sync_branch_missing',branch:'main',headSha:null}:mode==='failure'?{state:'error',branch:'main',status:429,retryAfter:'60'}:{state:'config_missing',branch:'main',headSha:'a'.repeat(40)},
+   readme:mode==='default_missing'?{state:'ready',content:'# Existing README',path:'README.md'}:mode==='failure'?{state:'error',status:429,retryAfter:'60'}:branch==='feature'?{state:'branch_missing',status:404}:{state:'missing'},team:{state:'missing',members:[]}}, {headers:installedHeaders})
+ })
+ const app=await mount('/sample/branch-test','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})
+ try{
+  assert.match(app.host.textContent,/实际默认分支 main 不存在/);assert.match(app.host.textContent,/Existing README/)
+  assert.equal(app.host.querySelector('a[href="/sample/branch-test/config"],a[href="/sample/branch-test/channels"],#team-heading'),null)
+  assert.equal(buttonWith(app.host,'使用默认分支'),undefined);assert.equal(localStorage.getItem(key),'feature')
+  mode='display_missing';await act(async()=>buttonWith(app.host,'重新读取').click());await flush()
+  assert.match(app.host.textContent,/展示分支 feature 不存在/);assert.doesNotMatch(app.host.textContent,/实际默认分支 main 不存在/)
+  assert.equal(localStorage.getItem(key),'feature')
+  await act(async()=>buttonWith(app.host,'使用默认分支 main 阅读').click());await flush()
+  assert.equal(localStorage.getItem(key),'main');assert.match(app.host.textContent,/暂无项目说明/)
+  assert.equal(calls.at(-1).searchParams.get('branch'),'main')
+  mode='failure';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.match(app.host.textContent,/GitHub API 已限流/);assert.match(app.host.textContent,/60 秒/)
+  assert.doesNotMatch(app.host.textContent,/分支 main 不存在/)
+  mode='display_missing';await act(async()=>buttonWith(app.host,'重新读取').click());await flush()
+  assert.match(app.host.textContent,/暂无项目说明/)
+ }finally{localStorage.removeItem(key);await app.close()}
+})
+test('project interaction settings explain missing actual default branch without opening initialization',async()=>{
+ let snapshot={state:'sync_branch_missing',branch:'main',headSha:null,fileSha:null,configText:null,capability:{state:'error',canInitialize:false,canSaveConfig:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
+ const j=await configJourney({read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
+ try{
+  assert.match(j.app.host.textContent,/实际默认分支 main 不存在/)
+  assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/settings"]'))
+  assert.equal(buttonWith(j.app.host,'读取迁移预览'),undefined)
+  assert.equal(buttonWith(j.app.host,'提交设置'),undefined)
+  snapshot=configSnapshot()
+  await act(async()=>j.app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  assert.doesNotMatch(j.app.host.textContent,/实际默认分支 main 不存在/)
+  assert.deepEqual(j.posts(),[])
+ }finally{await j.app.close()}
+})
