@@ -105,7 +105,7 @@ const expected = {
 const visible = {
   'repo-panel': /LabourChain/,
   'repo-home': /repo|项目主页/i,
-  'repo-config': /项目设置|项目运营设置/,
+  'repo-config': /项目设置|项目互动设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
   'topic-page': /Topic 样例活动/,
@@ -535,8 +535,8 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
     html_url:'https://github.com/'+full,private:false,visibility:'public',has_issues:true,default_branch:'develop'}},{status:201})
  })
  const {createRepoHomePlugin}=await vite.ssrLoadModule('/plugins/repo-home/src/index.tsx')
- const branches=[]
- const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
+ const branches=[];let homeAvailable=false
+ const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);if(homeAvailable)return {...projectData(owner,repo),repositoryAccess:'unconfirmed',venture:{state:'config_missing'},readme:{state:'ready',path:'README.md',content:'Created project README'}};throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
  const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,configApi:{getSessionActor:async()=>actor||null},issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})])
  const open=(path='/repository-create')=>mounted(h(MemoryRouter,{initialEntries:[path]},h(App,{ui:runtime.ui})))
  let view
@@ -618,7 +618,11 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
   assert.deepEqual(branches.at(-1),['sample','demo','develop'])
   await act(async()=>releaseSession());sessionWait=null
-  await expectLoaded(view.host,/仓库已创建/,'same actor receipt')
+  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectLoaded(view.host,/Created project README/,'independent README')
+  await expectLoaded(view.host,/仓库已创建/,'same actor handoff receipt survives README')
+  assert.equal(view.host.querySelector('a[href="/sample/demo/channels"]'),null)
+  await view.close();view=await open('/sample/demo');await expectLoaded(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/仓库已创建/);homeAvailable=false
   await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'different actor public read')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
   await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'anonymous public read')
@@ -694,9 +698,9 @@ test('registered configuration routes keep real parent links and local read reco
   assert.ok(view.host.querySelector('button[aria-label="重新读取劳动协作状态"]').closest('section'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
   await expectLoaded(view.host,/功能模块/,'return to settings')
-  await act(async()=>view.host.querySelector('a[aria-label="查看项目运营"]').click())
-  await expectLoaded(view.host,/项目运营设置/,'Venture settings')
-  check('项目运营',['/sample/repo','/sample/repo/config'])
+  await act(async()=>view.host.querySelector('a[aria-label="查看项目互动"]').click())
+  await expectLoaded(view.host,/项目互动设置/,'Venture settings')
+  check('项目互动',['/sample/repo','/sample/repo/config'])
   assert.ok(view.host.querySelector('button[aria-label="重新读取当前设置"]').closest('section'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
   await expectLoaded(view.host,/功能模块/,'return from Venture')
@@ -712,7 +716,7 @@ test('registered configuration routes keep real parent links and local read reco
   for(const owner of ['topic','ToPiC']){
    for(const [kind,current,loaded] of [
     ['labourchain','劳动协作',/现有配置：已配置/],
-    ['venture','项目运营',/查看技术详情/],
+    ['venture','项目互动',/查看技术详情/],
     ['topic','活动设置',/Topic YAML|topics.config.yaml/],
    ]){
     const project='/'+owner+'/demo'

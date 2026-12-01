@@ -1977,7 +1977,9 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
  }
 })
 
-const publishKey='labourchain:issue-create:v1:sample/repo'
+const legacyPublishKey='labourchain:issue-create:v1:sample/repo'
+const draftKey=(actor=1,channel=null)=>'labourchain:issue-create:v2:'+JSON.stringify(['live',actor,'sample','repo',channel])
+const publishKey=draftKey()
 const publishTarget={owner:'sample',repo:'repo'}
 function publishNetwork(write,authenticated=true,detailService=issueService()) {
  const calls=[]
@@ -2005,17 +2007,17 @@ const fillPublication=async(page,title,body)=>act(async()=>{
  if(!page.host.querySelector('#create-issue-title').readOnly)input(page.host.querySelector('#create-issue-title'),title)
  input(page.host.querySelector('#create-issue-body'),body)
 })
-const createdIssue=(number,repo='sample/repo')=>Response.json({issue:{
- number,html_url:'https://github.com/'+repo+'/issues/'+number}},{status:201})
+const createdIssue=(number,repo='sample/repo',title='Review')=>Response.json({issue:{
+ number,title,html_url:'https://github.com/'+repo+'/issues/'+number}},{status:201})
 
 test('channel publication preserves the scoped login and distinguishes confirmed creation from classification',async()=>{
  for(const state of ['associated','not_associated','unconfirmed','denied','unknown','invalid']){
-  localStorage.removeItem(publishKey+':channel:ideas');window.sessionStorage.clear()
+  localStorage.removeItem(draftKey(1,'channel:ideas'));window.sessionStorage.clear()
   const remote=publishNetwork(()=>{
-   if(state==='denied')return Response.json({error:'频道权限未确认，尚未创建动态'},{status:403})
+   if(state==='denied')return Response.json({error:'频道权限未确认，尚未创建动态',state:'rejected',outcomeUnknown:false},{status:403})
    if(state==='unknown')throw Error('connection lost')
-   return Response.json({issue:{number:52,html_url:'https://github.com/sample/repo/issues/52'},
-    ...(state==='unconfirmed'?{}:{channel:{label:'channel:ideas',state}})},{status:201})
+   return Response.json({issue:{number:52,title:'ideas',html_url:'https://github.com/sample/repo/issues/52'},
+    channel:{label:'channel:ideas',state}},{status:201})
   })
   const app=await remote.open(state==='invalid'?'?channel=ideas&channel=other':'?channel=ideas')
   try{
@@ -2031,18 +2033,18 @@ test('channel publication preserves the scoped login and distinguishes confirmed
    assert.deepEqual(remote.posts().map(x=>x.body),[{...publishTarget,title:'ideas',body:'Draft body',channel:'channel:ideas',actorId:1,branch:'main',expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)}])
    if(state==='denied'||state==='unknown'){
     assert.match(app.host.textContent,state==='denied'?/尚未创建动态/:/发布结果尚未确认/)
-    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey+':channel:ideas')),{title:'',description:'Draft body'})
+    assert.deepEqual(JSON.parse(localStorage.getItem(draftKey(1,'channel:ideas'))),{title:'',description:'Draft body'})
     assert.equal(app.host.querySelector('form'),null)
    }else{
     await app.settleRoute()
     assert.equal(app.location().pathname,state==='associated'?'/sample/repo/issues/52':'/sample/repo/issues/new')
-    assert.match(app.host.textContent,state==='associated'?/动态已发布 · #52/:/Issue 已创建 · #52/)
+    assert.match(app.host.textContent,state==='associated'?/讨论已创建 · #52/:/讨论已创建 · #52/)
     assert.match(app.host.textContent,state==='associated'?/已关联频道 ideas/:state==='not_associated'?/未正确关联频道/:/频道关联结果尚未确认/)
     assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/52"]'))
     assert.equal(app.host.querySelector('#create-issue-title'),null)
-    assert.equal(localStorage.getItem(publishKey+':channel:ideas')===null,state==='associated')
+    assert.equal(localStorage.getItem(draftKey(1,'channel:ideas'))===null,state==='associated')
    }
-  }finally{await app.close();localStorage.removeItem(publishKey+':channel:ideas');window.sessionStorage.clear()}
+  }finally{await app.close();localStorage.removeItem(draftKey(1,'channel:ideas'));window.sessionStorage.clear()}
  }
  const anon=publishNetwork(()=>{throw Error('Unexpected anonymous channel write')},false)
  const app=await anon.open('?channel=ideas')
@@ -2056,7 +2058,7 @@ test('channel publication preserves the scoped login and distinguishes confirmed
 
 test('Issue publication submits the latest restored draft once and clears only the exact acknowledged draft',async()=>{
  for(const changedDuringWrite of [false,true]){
-  localStorage.removeItem(publishKey)
+  localStorage.removeItem(publishKey);window.sessionStorage.clear()
   const pending=deferred(),remote=publishNetwork(()=>pending.promise)
   let page=await remote.open()
   try{
@@ -2069,12 +2071,12 @@ test('Issue publication submits the latest restored draft once and clears only t
    assert.equal(page.host.querySelector('#create-issue-body').value,'Reviewed body')
    assert.deepEqual(remote.posts(),[])
    await act(async()=>{formSubmit(page.host);formSubmit(page.host)})
-   assert.deepEqual(remote.posts().map(x=>x.body),[{...publishTarget,title:'Reviewed title',body:'Reviewed body'}])
+   assert.deepEqual(remote.posts().map(x=>x.body),[{...publishTarget,title:'Reviewed title',body:'Reviewed body',actorId:1}])
    if(changedDuringWrite)await fillPublication(page,'Newer title','Newer body')
-   pending.resolve(createdIssue(47));await flush()
+   pending.resolve(createdIssue(47,'sample/repo','Reviewed title'));await flush()
    await page.settleRoute()
    assert.equal(page.location().pathname,'/sample/repo/issues/47')
-   assert.match(page.host.textContent,/动态已发布 · #47/)
+   assert.match(page.host.textContent,/讨论已创建 · #47/)
    assert.ok(page.host.querySelector('a[href="https://github.com/sample/repo/issues/47"]'))
    assert.equal(page.host.querySelector('#create-issue-title'),null)
    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),changedDuringWrite?{title:'Newer title',description:'Newer body'}:null)
@@ -2086,36 +2088,36 @@ test('Issue publication submits the latest restored draft once and clears only t
 test('confirmed publication navigates before reads succeed, retains scoped receipt and retries without a POST',async()=>{
  let status=404
  const svc=issueService({issueError:()=>status?Object.assign(Error('controlled read failure'),{status}):null})
- const remote=publishNetwork(()=>createdIssue(48),true,svc)
+ const remote=publishNetwork(()=>createdIssue(48,'sample/repo','New issue'),true,svc)
  const app=await remote.open()
  try{
   await fillPublication(app,'New issue','Body')
   await act(async()=>formSubmit(app.host));await app.settleRoute()
   assert.equal(app.location().pathname,'/sample/repo/issues/48')
-  assert.match(app.host.textContent,/动态已发布，内容暂未加载，请稍候再刷新页面/)
+  assert.match(app.host.textContent,/讨论已创建，内容暂未加载，请稍候再刷新页面/)
   assert.match(app.host.textContent,/controlled read failure/)
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/48"]'))
   const receipt=app.location().state
   status=429
   await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试读取').click());await flush()
-  assert.match(app.host.textContent,/动态已发布 · #48/)
+  assert.match(app.host.textContent,/讨论已创建 · #48/)
   assert.match(app.host.textContent,/429/)
   assert.doesNotMatch(app.host.textContent,/内容暂未加载，请稍候/)
   status=0
   await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试读取').click());await flush()
   assert.match(app.host.textContent,/Issue 48/)
-  assert.match(app.host.textContent,/动态已发布 · #48/)
+  assert.match(app.host.textContent,/讨论已创建 · #48/)
   assert.equal(remote.posts().length,1)
   status=404
   await app.go('/sample/repo/issues/49',{state:receipt})
-  assert.doesNotMatch(app.host.textContent,/动态已发布/)
+  assert.doesNotMatch(app.host.textContent,/讨论已创建/)
   assert.match(app.host.textContent,/404/)
  }finally{await app.close();localStorage.removeItem(publishKey)}
 })
 
 test('a rejected publication preserves an editable draft; unverifiable success requires manual verification and never replays on reopening',async()=>{
  let attempt=0
- const remote=publishNetwork(()=>++attempt===1?Response.json({error:'Validation failed'},{status:422}):createdIssue(2,'other/repo'))
+ const remote=publishNetwork(()=>++attempt===1?Response.json({error:'Validation failed',state:'rejected',outcomeUnknown:false},{status:422}):createdIssue(2,'other/repo'))
  let page=await remote.open()
  try{
   await fillPublication(page,'Review','Preserve this draft')
@@ -2134,7 +2136,7 @@ test('a rejected publication preserves an editable draft; unverifiable success r
   assert.match(page.host.textContent,/发布结果尚未确认/)
   assert.equal(page.host.querySelector('#unsaved-issue-title').value,'Review')
   assert.equal(page.host.querySelector('#unsaved-issue-body').value,'Preserve this draft')
-  assert.deepEqual(remote.posts().map(x=>x.body),Array(2).fill({...publishTarget,title:'Review',body:'Preserve this draft'}))
+  assert.deepEqual(remote.posts().map(x=>x.body),Array(2).fill({...publishTarget,title:'Review',body:'Preserve this draft',actorId:1}))
  }finally{await page.close();localStorage.removeItem(publishKey)}
 })
 
@@ -2221,7 +2223,8 @@ test('dedicated publication invalidates authorization and pending writes on sess
    if(storageDenied){
     assert.match(page.host.textContent,/无法保存本机草稿/)
     await session(false)
-    assertCopyable()
+    assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
+    assert.doesNotMatch(page.host.textContent,/Preserve draft/)
     assert.equal(posts,0)
     await session(true)
     assert.equal(page.host.querySelector('#create-issue-body').value,'Preserve draft')
@@ -2232,12 +2235,12 @@ test('dedicated publication invalidates authorization and pending writes on sess
    assert.equal(posts,1)
    await session(false)
    assert.equal(signal.aborted,true)
-   assert.match(page.host.textContent,/发布结果尚未确认/)
+   assert.doesNotMatch(page.host.textContent,/发布结果尚未确认/)
    assert.equal(page.host.querySelector('form'),null)
-   if(storageDenied)assertCopyable()
+   assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
    pending.resolve({number:73,html_url:'https://github.com/sample/repo/issues/73'})
    await flush()
-   assert.doesNotMatch(page.host.textContent,/Issue 已创建/)
+   assert.doesNotMatch(page.host.textContent,/讨论已创建/)
    await session(true)
    assert.match(page.host.textContent,/发布结果尚未确认/)
    assert.equal(page.host.querySelector('form'),null)
@@ -2255,7 +2258,7 @@ test('dedicated publication reports storage failures without discarding edits or
  const original={getItem:proto.getItem,setItem:proto.setItem,removeItem:proto.removeItem}
  let failure='getItem'
  for(const key of Object.keys(original))proto[key]=function(...args){
-  if([publishKey,publishKey+':channel:ideas'].includes(args[0])&&key===failure)throw Error('controlled storage denial')
+  if([publishKey,draftKey(1,'channel:ideas')].includes(args[0])&&key===failure)throw Error('controlled storage denial')
   return original[key].apply(this,args)
  }
  let page
@@ -2271,7 +2274,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>formSubmit(page.host));await flush()
   await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/Issue 已创建 · #74/)
+  assert.match(page.host.textContent,/讨论已创建 · #74/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
   assert.equal(remote.posts().length,1)
@@ -2287,9 +2290,9 @@ test('dedicated publication reports storage failures without discarding edits or
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'',description:'Saved body'})
   const oldDraft=localStorage.getItem(publishKey)
-  cleared.resolve(createdIssue(76));await page.settleRoute()
+  cleared.resolve(createdIssue(76,'sample/repo','Saved title'));await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/Issue 已创建 · #76/)
+  assert.match(page.host.textContent,/讨论已创建 · #76/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(localStorage.getItem(publishKey),oldDraft)
   assert.equal(clearing.posts().length,1)
@@ -2303,9 +2306,9 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>formSubmit(page.host))
   failure='setItem'
   await fillPublication(page,'Newer title','Newer unsaved body')
-  pending.resolve(Response.json({issue:{number:75,html_url:'https://github.com/sample/repo/issues/75'},channel:{label:'channel:ideas',state:'not_associated'}},{status:201}));await flush()
+  pending.resolve(Response.json({issue:{number:75,title:'ideas',html_url:'https://github.com/sample/repo/issues/75'},channel:{label:'channel:ideas',state:'not_associated'}},{status:201}));await flush()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/Issue 已创建 · #75/)
+  assert.match(page.host.textContent,/讨论已创建 · #75/)
   assert.match(page.host.textContent,/无法保存本机草稿/)
   assert.equal(page.host.querySelector('form'),null)
   for(const [id,value] of [['#unsaved-issue-title',''],['#unsaved-issue-body','Newer unsaved body']]){
@@ -2323,13 +2326,13 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>resultLink.click());await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/75')
   assert.equal(page.location().state.publicationReceipt.channelState,'not_associated')
-  assert.match(page.host.textContent,/动态已发布，内容暂未加载，请稍候再刷新页面/)
+  assert.match(page.host.textContent,/讨论已创建，内容暂未加载，请稍候再刷新页面/)
   assert.match(page.host.textContent,/未正确关联频道/)
   assert.ok(page.host.querySelector('a[href="https://github.com/sample/repo/issues/75"]'))
   assert.equal(next.posts().length,1)
  }finally{
   Object.assign(proto,original)
-  await page?.close();localStorage.removeItem(publishKey);localStorage.removeItem(publishKey+':channel:ideas')
+  await page?.close();localStorage.removeItem(publishKey);localStorage.removeItem(draftKey(1,'channel:ideas'))
  }
 })
 
@@ -2569,7 +2572,7 @@ test('L01 channel publication requires admin while ordinary Issue publication on
 test('L01 publication same-route channel switch invalidates old evidence before verification settles',async()=>{
  localStorage.removeItem(publishKey)
  let proof=null,push=false,writes=0
- const api={getSession:async()=>true,verify:async(o,r)=>proof?proof.promise:verifiedRepo(o,r,push),createIssue:async()=>{writes++;throw Object.assign(Error('permission revoked'),{status:403})}}
+ const api={getSession:async()=>true,verify:async(o,r)=>proof?proof.promise:verifiedRepo(o,r,push),createIssue:async()=>{writes++;throw Object.assign(Error('permission revoked'),{status:403,outcomeUnknown:false})}}
  const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
  try{
   await fillPublication(app,'same repository','retained draft')
@@ -2593,14 +2596,14 @@ test('L01 publication same-route channel switch invalidates old evidence before 
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
   assert.equal(app.host.querySelector('#create-issue-body').value,'retained channel draft')
   assert.equal(writes,1)
- }finally{await app.close();localStorage.removeItem(publishKey);localStorage.removeItem(publishKey+':channel:other')}
+ }finally{await app.close();localStorage.removeItem(publishKey);localStorage.removeItem(draftKey(1,'channel:other'))}
 })
 
 test('L01 Issue definitive permission denial closes tools; in-flight session change retains same actor unknown lock',async()=>{
  let stage='denied',userId=1,signedIn=true
  const late=deferred()
  const svc=issueService({session:()=>signedIn,userId:()=>userId,postComment:async()=>{
-  if(stage==='denied')throw Object.assign(Error('permission revoked'),{status:403})
+  if(stage==='denied')throw Object.assign(Error('permission revoked'),{status:403,outcomeUnknown:false})
   return late.promise
  }})
  const app=await issueMount(svc)
@@ -2962,7 +2965,7 @@ test('Venture original-operation no-number check preserves lock until independen
   assert.ok(readWriteCheck(scope));assert.equal(j.posts().length,1)
   window.confirm=()=>true;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click());await flush()
   assert.equal(readWriteCheck(scope),null);assert.equal(j.posts().length,1)
-  assert.equal(buttonWith(j.app.host,'确认初始化 Venture'),undefined)
+  assert.equal(buttonWith(j.app.host,'确认开通项目互动'),undefined)
  }finally{window.confirm=()=>true;await j.app.close()}
 })
 test('Venture invalid source stays read only despite capability and valid replacement text',async()=>{
@@ -3059,4 +3062,115 @@ test('confirmed Venture publication keeps source when ledger persistence and fee
   assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null)
   assert.equal(posts,1)
  }finally{proto.setItem=original;await app.close()}
+})
+
+test('registered publication hides actor drafts throughout delayed project revalidation',async()=>{
+ localStorage.removeItem(publishKey);localStorage.removeItem(draftKey(2));localStorage.setItem(legacyPublishKey,JSON.stringify({title:'unowned title',description:'unowned secret'}))
+ let actor=1,home=null,posts=0
+ const projectApi={getHome:(...args)=>home?home.promise:fixtureProjectApi.getHome(...args)}
+ const api={getSession:async()=>actor!==null,verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}}),createIssue:async()=>{posts++;throw Error('unexpected write')}}
+ const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api,projectApi})
+ const change=async()=>{await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()}
+ const hidden=()=>{assert.equal(app.host.querySelector('form'),null);assert.equal(app.host.querySelector('#unsaved-issue-body'),null);assert.doesNotMatch(app.host.textContent,/actor one secret|unowned secret/)}
+ try{
+  assert.equal(app.host.querySelector('#create-issue-body').value,'')
+  await fillPublication(app,'actor one title','actor one secret')
+  home=deferred();await change();hidden()
+  const old=home;home=deferred();actor=null;await change();hidden()
+  old.resolve(await fixtureProjectApi.getHome('sample','repo'));await flush();hidden()
+  home.resolve(await fixtureProjectApi.getHome('sample','repo'));await flush();hidden()
+  actor=2;home=null;await change()
+  assert.equal(app.host.querySelector('#create-issue-body').value,'')
+  await fillPublication(app,'actor two title','actor two secret')
+  actor=1;await change()
+  assert.equal(app.host.querySelector('#create-issue-body').value,'actor one secret')
+  assert.equal(JSON.parse(localStorage.getItem(draftKey(2))).description,'actor two secret')
+  assert.equal(JSON.parse(localStorage.getItem(legacyPublishKey)).description,'unowned secret')
+  const discard=buttonWith(app.host,'删除旧本机草稿')
+  const confirm=window.confirm;window.confirm=()=>false
+  try{await act(async()=>discard.click());assert.ok(localStorage.getItem(legacyPublishKey))}finally{window.confirm=confirm}
+  await act(async()=>discard.click());assert.equal(localStorage.getItem(legacyPublishKey),null)
+  home=deferred();await change();hidden()
+  home.resolve({...await fixtureProjectApi.getHome('sample','repo'),venture:{state:'config_missing'}});await flush();hidden()
+  home=deferred();await change();hidden();home.reject(Error('controlled home failure'));await flush();hidden()
+  home=null;await change();assert.equal(app.host.querySelector('#create-issue-body').value,'actor one secret')
+  assert.equal(posts,0)
+ }finally{await app.close();for(const k of [publishKey,draftKey(2),legacyPublishKey])localStorage.removeItem(k)}
+})
+test('registered publication locks malformed and contradictory responses and accepts only a trusted existing channel path',async()=>{
+ for(const [name,reply,known] of [
+  ['malformed rejection',()=>Response.json({}, {status:422}),false],
+  ['contradictory existing channel',()=>Response.json({state:'channel_already_active',path:'/sample/repo/issues/41',error:'contradiction',outcomeUnknown:true},{status:409}),false],
+  ['wrong target',()=>Response.json({state:'channel_already_active',path:'/other/repo/issues/41',error:'already active',outcomeUnknown:false},{status:409}),false],
+  ['contradictory success',()=>Response.json({issue:{number:41,title:'ideas',html_url:'https://github.com/sample/repo/issues/41'},channel:{label:'channel:ideas',state:'associated'},outcomeUnknown:true},{status:201}),false],
+  ['missing title',()=>Response.json({issue:{number:41,html_url:'https://github.com/sample/repo/issues/41'},channel:{label:'channel:ideas',state:'associated'}},{status:201}),false],
+  ['valid existing channel',()=>Response.json({state:'channel_already_active',path:'/sample/repo/issues/41',error:'already active',outcomeUnknown:false},{status:409}),true]
+ ]){
+  window.sessionStorage.clear();localStorage.removeItem(draftKey(1,'channel:ideas'))
+  const remote=publishNetwork(reply)
+  let app=await remote.open('?channel=ideas')
+  try{
+   await fillPublication(app,'ideas',name)
+   await act(async()=>{formSubmit(app.host);formSubmit(app.host)});await flush()
+   assert.equal(remote.posts().length,1,name)
+   assert.equal(app.host.querySelector('form'),null,name)
+   if(known){assert.ok(app.host.querySelector('a[href="/sample/repo/issues/41"]'));assert.doesNotMatch(app.host.textContent,/发布结果尚未确认/)}
+   else{
+    assert.match(app.host.textContent,/发布结果尚未确认/,name)
+    assert.equal(app.host.querySelector('a[href="/sample/repo/issues/41"]'),null)
+    await app.close();app=await remote.open('?channel=ideas')
+    assert.equal(app.host.querySelector('form'),null,name)
+    assert.equal(app.host.querySelector('#unsaved-issue-body').value,name)
+   }
+   assert.equal(remote.posts().length,1,name)
+  }finally{await app.close();localStorage.removeItem(draftKey(1,'channel:ideas'));window.sessionStorage.clear()}
+ }
+})
+
+test('registered home hides the operational draft during project and actor revalidation and restores only its owner',async()=>{
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=123,homeWait=null,roleWait=null,posts=[],feedReads=0
+ const pending=deferred(),source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
+ const configApi=createRepoConfigApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'}})
+  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  assert.equal(u.pathname,'/api/repo-feed');posts.push({body:JSON.parse(init.body),signal:init.signal});return pending.promise
+ })
+ const feed={state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}
+ const api={getHome:(...args)=>homeWait?homeWait.promise:fixtureProjectApi.getHome(...args),getFeed:async()=>{feedReads++;return feed},getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const issueApi={getSession:async()=>true,verify:async(o,r)=>{if(roleWait)await roleWait.promise;return {...verifiedRepo(o,r),user:{id:actor,login:'operator'}}}}
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi,configApi})
+ const change=async()=>{await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()}
+ const editor=()=>app.host.querySelector('#venture-update-content')
+ const hidden=()=>{assert.equal(editor(),null);assert.doesNotMatch(app.host.textContent,/owned operational draft/)}
+ try{
+  await flush();await act(async()=>input(editor(),'owned operational draft'))
+  const before=feedReads;homeWait=deferred();roleWait=deferred();await change();hidden();assert.equal(feedReads,before)
+  homeWait.resolve(await fixtureProjectApi.getHome('sample','repo'));homeWait=null;await flush();hidden()
+  roleWait.resolve();roleWait=null;await flush();assert.equal(editor().value,'owned operational draft')
+  await act(async()=>formSubmit(app.host));await flush();assert.equal(posts.length,1)
+  actor=124;await change();assert.equal(posts[0].signal.aborted,true);assert.equal(editor().value,'')
+  pending.resolve(Response.json({state:'published',comment:{id:77,body:'owned operational draft',author:'operator',createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z',url:commentUrl}}));await flush()
+  assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null);assert.equal(posts.length,1)
+  assert.equal(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}).state,'pending')
+  actor=123;await change();assert.equal(editor(),null);assert.match(app.host.textContent,/上次发布结果未知/);assert.equal(posts.length,1)
+ }finally{await app.close()}
+})
+test('registered config shows exact-label conflict and locks a contradictory targeted sync receipt',async()=>{
+ let snapshot={...configSnapshot(),state:'label_conflict',plan:null,error:'频道标签大小写冲突：channel:review'}
+ const j=await configJourney({read:()=>Response.json(snapshot),write:()=>Response.json({state:'ready',createdLabels:['channel:other'],removedAssociations:[]})})
+ try{
+  assert.match(j.app.host.textContent,/大小写冲突/);assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/labels"]'))
+  assert.equal(buttonWith(j.app.host,'仅创建 channel:review 标签'),undefined);assert.equal(j.posts().length,0)
+  snapshot=configSnapshot()
+  await act(async()=>j.app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  const create=buttonWith(j.app.host,'仅创建 channel:review 标签');assert.ok(create);assert.equal(create.disabled,false)
+  await act(async()=>create.click());await flush()
+  assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.channel,'channel:review');assert.equal(j.posts()[0].body.createOnly,true);assert.equal(j.posts()[0].body.confirmRemovals,false)
+  assert.match(j.app.host.textContent,/核查|结果未知/)
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(buttonWith(j.app.host,'仅创建 channel:review 标签').disabled,true);assert.equal(j.posts().length,1)
+ }finally{await j.app.close()}
 })

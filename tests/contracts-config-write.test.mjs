@@ -163,7 +163,10 @@ function mockFetcher(options = {}) {
       const payload=JSON.parse(init.body)
       return respond(201,{number:88,state:'open',html_url:'https://github.com/octocat/demo/pull/88',head:{ref:payload.head,repo:{full_name:OWNER+'/'+REPO}},base:{ref:payload.base,repo:{full_name:OWNER+'/'+REPO}}})
     }
-    if (path === BASE + '/labels' && method === 'GET') return respond(200, labels)
+    if (path === BASE + '/labels' && method === 'GET') {
+      if(options.caseConflictAfterCreate&&createdLabelsCount>0)labels=labels.map(label=>label.name==='channel:new'?{...label,name:'Channel:New'}:label)
+      return respond(200, labels)
+    }
     if (path === BASE + '/labels' && method === 'POST') {
       const data = JSON.parse(init.body)
       labels = [...labels, { name: data.name, color: data.color }]
@@ -172,7 +175,7 @@ function mockFetcher(options = {}) {
     }
     if (path.startsWith(BASE + '/labels/') && method === 'GET') {
       const name = path.slice((BASE + '/labels/').length)
-      const label = labels.find(item => item.name === name)
+      const label = labels.find(item => item.name.toLowerCase() === name.toLowerCase())
       return label ? respond(200, label) : respond(404, {})
     }
     const source={id:121,number:12,state:options.closed?'closed':'open',locked:!options.unlocked,labels:[],comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+BASE,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12'}
@@ -565,4 +568,14 @@ test('case-conflicting channel label is reported without a rename or write',asyn
  const mock=mockFetcher({content:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new]\n',labels:[{name:'Channel:New'}]})
  const handler=createRepoConfigHandler({fetcher:mock.fetcher}),response=await handler.fetch(new Request('https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  const body=await response.json();assert.equal(response.status,200);assert.equal(body.state,'label_conflict');assert.equal(body.plan,null);assert.match(body.error,/大小写冲突/);assert.deepEqual(writes(mock.calls),[])
+})
+
+test('create-only sync cannot report success when the exact label changes casing during readback',async()=>{
+ const mock=mockFetcher({content:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new, other]\n',issue:issue(['channel:old','status:todo']),caseConflictAfterCreate:true})
+ const previewId=await syncPreviewId(mock),payload={...savePayload,action:'sync_labels',previewId,confirmRemovals:false,createOnly:true,channel:'channel:new'}
+ const response=await submit(mock,payload),body=await response.json()
+ assert.equal(response.status,200);assert.equal(body.state,'partial_failure');assert.equal(body.outcomeUnknown,true)
+ assert.deepEqual(body.createdLabels,['channel:new']);assert.deepEqual(body.removedAssociations,[])
+ assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['channel:old','status:todo'])
+ const [write]=checkWrites(mock,[['POST',BASE+'/labels']]);assert.equal(JSON.parse(write.body).name,'channel:new')
 })

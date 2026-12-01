@@ -22,7 +22,7 @@ export function createChannelPlugin(api: ChannelApi = channelApi,issueApi?:Parti
         const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
         if(!resourcePath(owner,repo,'channels'))return <UnsupportedRepositoryRoute/>
         return <Suspense fallback={<PageLoading>正在加载频道页面…</PageLoading>}>
-          <ProjectGate owner={owner} repo={repo} api={projectApi}><ChannelPage key={channelTargetKey(owner, repo)} owner={owner}
+          <ProjectGate key={channelTargetKey(owner,repo)} owner={owner} repo={repo} api={projectApi}><ChannelPage key={channelTargetKey(owner, repo)} owner={owner}
             repo={repo} api={api} issueApi={issueApi} /></ProjectGate>
         </Suspense>
       }

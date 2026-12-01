@@ -21,7 +21,7 @@ export function createIssueDetailPlugin(service: IssueDetailApi = issueDetailApi
         const routeKey = owner + '/' + repo + '/issues/' + number
         if(!resourcePath(owner,repo,'issue',Number(number))||!/^[1-9]\d*$/.test(number))return <UnsupportedRepositoryRoute/>
         return <Suspense fallback={<PageLoading>正在加载讨论…</PageLoading>}>
-          <ProjectGate owner={owner} repo={repo} api={projectApi}><IssueDetailPage key={routeKey} service={service} /></ProjectGate>
+          <ProjectGate key={routeKey} owner={owner} repo={repo} api={projectApi} keepMounted><IssueDetailPage key={routeKey} service={service} /></ProjectGate>
         </Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({

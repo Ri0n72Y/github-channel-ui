@@ -162,7 +162,7 @@ test('channel creation validates existing user permission, actual default branch
   }
   const active=mock({active:true}),blocked=await issueCreate.fetch(request({...context,channel:'channel:ideas'}))
   assert.equal(blocked.status,409);assert.equal((await blocked.json()).path,'/sample/repo/issues/41');assert.equal(active.postCount(),0)
-  for(const [labels,state] of [[[{name:'channel:ideas'}],'associated'],[[],'not_associated'],
+  for(const [labels,state] of [[[{name:'channel:ideas'}],'associated'],[[],'not_associated'],[[{name:'Channel:Ideas'}],'not_associated'],
     [[{name:'channel:ideas'},{name:'channel:other'}],'not_associated'],[null,'unconfirmed']]){
    const github=mock({resultLabels:labels}),response=await issueCreate.fetch(request({...context,channel:'channel:ideas'}))
    assert.equal(response.status,201,await response.clone().text())

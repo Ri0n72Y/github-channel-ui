@@ -7,8 +7,8 @@ const reject=(error,status=400,state='rejected',detail={})=>json({error,state,ou
 const same=(a,b)=>typeof a==='string'&&a.toLowerCase()===b.toLowerCase()
 const next=/<[^>]+>;\s*rel="next"/
 const positive=n=>Number.isSafeInteger(n)&&n>0
-const safeIssue=(issue,owner,repo)=>positive(issue?.id)&&positive(issue.number)&&!issue.pull_request&&same(issue.html_url,'https://github.com/'+owner+'/'+repo+'/issues/'+issue.number)
-const labelsOf=issue=>Array.isArray(issue?.labels)&&issue.labels.every(item=>typeof item?.name==='string')?issue.labels.map(item=>item.name.toLowerCase()).filter(name=>name.startsWith('channel:')):null
+const safeIssue=(issue,owner,repo)=>positive(issue?.id)&&positive(issue.number)&&issue.pull_request==null&&same(issue.html_url,'https://github.com/'+owner+'/'+repo+'/issues/'+issue.number)
+const labelsOf=issue=>Array.isArray(issue?.labels)&&issue.labels.every(item=>typeof item?.name==='string')?issue.labels.map(item=>item.name).filter(name=>name.toLowerCase().startsWith('channel:')):null
 async function currentChannel(read,base,project,channel){
   if(project.sourceChannelConflict)throw Object.assign(Error('运营讨论存在频道标签冲突'),{status:409})
   const issues=[]

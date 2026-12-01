@@ -174,7 +174,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     const body = description
     if (!projectReady || !verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
         created || unknown || activeIssue || (channel&&!channelContext) || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 ||
-        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开创建此 Issue'+(channel?'并关联 '+channel:'')+'？')) return
+        !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发起这条讨论'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
     if (!controller) return
     const scope=ledgerScope.current
@@ -223,6 +223,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
           if(channel&&error instanceof Error&&'activeIssue' in error&&typeof error.activeIssue==='number'&&Number.isSafeInteger(error.activeIssue)&&error.activeIssue>0)setActiveIssue(error.activeIssue)
           if(channel){setChannelContext(null);authorizationReady.current=null}
           if([401,403].includes(requestStatus(error))){
+            hideActor();ledgerScope.current=null
             authorizationReady.current=null;setVerified(null);setVerifiedScope(null)
             setStatus(requestStatus(error)===401?'anonymous':'error');report(error)
           }
@@ -264,7 +265,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       {status==='ready'&&verifiedScope===permissionScope&&<button type="button" disabled={pending} onClick={release}>已核查，解除核查锁</button>}
     </section>}
     {actorVisible&&created && <section className={styles.success} role="status" aria-live="polite">
-      <h2 ref={resultHeading} tabIndex={-1}>Issue 已创建 · #{created.number}</h2>
+      <h2 ref={resultHeading} tabIndex={-1}>讨论已创建 · #{created.number}</h2>
       <p>提交已由 GitHub 确认。</p>
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>

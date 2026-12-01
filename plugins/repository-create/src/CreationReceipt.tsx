@@ -19,6 +19,6 @@ export function CreationReceipt({receipt,unavailable,retry}:{receipt:WriteCheck;
   return <section role="status">
     <strong>仓库已创建</strong> · <a href={receipt.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a>
     {unavailable&&<p>仓库已创建，内容暂未加载。 <button type="button" onClick={retry}>重新读取</button></p>}
-    {receipt.defaultBranch!=='main'&&<p>创建时的默认分支为 <code>{receipt.defaultBranch}</code>。频道和配置需要 main，请在 GitHub 检查分支。</p>}
+    {receipt.defaultBranch!=='main'&&<p>创建时的默认分支为 <code>{receipt.defaultBranch}</code>。项目互动使用仓库实际默认分支，请在 GitHub 检查分支。</p>}
   </section>
 }

@@ -300,12 +300,12 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     setCanScrollDown(false)
   }
   const publication=model.publication && <section className={styles.publicationReceipt} role="status" aria-live="polite">
-    <strong>动态已发布 · #{model.publication.number}</strong>
+    <strong>讨论已创建 · #{model.publication.number}</strong>
     {model.load.phase==='error'&&model.load.statusCode===404&&!accessBlocked&&
-      <p>动态已发布，内容暂未加载，请稍候再刷新页面。</p>}
+      <p>讨论已创建，内容暂未加载，请稍候再刷新页面。</p>}
     {model.publication.channelMessage&&<p>{model.publication.channelMessage}</p>}
     {model.publication.draftClearFailed&&<p>已发布，但无法清除本机草稿，旧内容可能仍会恢复。</p>}
-    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已发布动态</a>
+    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已创建讨论</a>
   </section>
   const navigation = <nav className={styles.top} aria-label="Issue 导航">
     {model.navigation.repositoryHref!==model.navigation.homeHref &&
