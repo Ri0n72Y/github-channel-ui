@@ -91,7 +91,7 @@ async function withSession(task) {
       origin, 'content-type': 'application/json', 'x-labourchain-write': '1',
       ...(loggedIn ? { cookie: SESSION_COOKIE + '=' + cookie.split('=')[1].split(';')[0] } : {}),
     },
-    body: JSON.stringify({ owner, repo, title: 'Scoped Issue', body: '', ...fields }),
+    body: JSON.stringify({ owner, repo, title: 'Scoped Issue', body: '', actorId:9, ...fields }),
   })
   try { await task({ request, mock: config => {
     const instance = fakeGitHub(config)
@@ -154,7 +154,7 @@ test('channel creation validates existing user permission, actual default branch
   for(const [options,channel,status,extra={}] of [
    [{},'channel:other:bad',400],[{admin:false,push:true},'channel:ideas',403],[{appIssues:'read'},'channel:ideas',403],
    [{config:'absent'},'channel:ideas',422],[{label:'missing'},'channel:ideas',409],[{config:'missing'},'channel:ideas',409],
-   [{source:{locked:false}},'channel:ideas',409],[{},'channel:ideas',409,{actorId:10}],[{},'channel:ideas',409,{expectedHeadSha:'0'.repeat(40)}]
+   [{source:{locked:false}},'channel:ideas',409],[{},'channel:ideas',403,{actorId:10}],[{},'channel:ideas',409,{expectedHeadSha:'0'.repeat(40)}]
   ]){
    const github=mock(options),response=await issueCreate.fetch(request({...context,...extra,channel}))
    assert.equal(response.status,status,await response.clone().text())
@@ -182,4 +182,9 @@ test('ordinary discussion is permitted for a verified non-admin only after the p
   const remote=mock(options),response=await issueCreate.fetch(request())
   assert.equal(response.status,status);assert.equal(remote.postCount(),status===201?1:0)
  }
+}))
+
+test('ordinary discussion actor mismatch is a definitive preflight rejection with zero POST',async()=>withSession(async({request,mock})=>{
+ const remote=mock({admin:false}),response=await issueCreate.fetch(request({actorId:10}))
+ assert.equal(response.status,403);assert.deepEqual(await response.json(),{error:'GitHub 账号已变化，请重新核验',state:'actor_changed',outcomeUnknown:false});assert.equal(remote.postCount(),0)
 }))

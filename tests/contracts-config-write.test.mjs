@@ -560,3 +560,9 @@ test('admin-only config reads and targeted create-only sync never remove unrelat
  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['channel:old','status:todo'])
  const [write]=checkWrites(mock,[['POST',BASE+'/labels']]);assert.equal(JSON.parse(write.body).name,'channel:new')
 })
+
+test('case-conflicting channel label is reported without a rename or write',async()=>{
+ const mock=mockFetcher({content:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new]\n',labels:[{name:'Channel:New'}]})
+ const handler=createRepoConfigHandler({fetcher:mock.fetcher}),response=await handler.fetch(new Request('https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+ const body=await response.json();assert.equal(response.status,200);assert.equal(body.state,'label_conflict');assert.equal(body.plan,null);assert.match(body.error,/大小写冲突/);assert.deepEqual(writes(mock.calls),[])
+})

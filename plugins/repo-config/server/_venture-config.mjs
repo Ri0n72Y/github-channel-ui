@@ -455,6 +455,9 @@ async function venturePreview(args,access,read){
   const labels=await readPages(access,base+'/labels','',read,10)
   const issues=labels.complete?await readPages(access,base+'/issues','?state=all',read,10):{complete:false}
   if(!issues.complete)return {state:'snapshot_incomplete',configText,headSha,fileSha,branch,config,plan:null,canApply:false}
+  const exactNames=new Set(labels.items.map(label=>label.name))
+  const conflicts=config.namespaces.channel.filter(name=>!exactNames.has(name)&&labels.items.some(label=>typeof label.name==='string'&&label.name.toLowerCase()===name))
+  if(conflicts.length)return {state:'label_conflict',error:'频道标签大小写冲突：'+conflicts.join('、')+'。请管理员在 GitHub 核查并修复后重新读取。',configText,headSha,fileSha,branch,config,plan:null,canApply:false}
   const plan=planLabelChanges(config,labels.items,issues.items,{complete:true})
   return {state:plan.hasChanges?'sync_pending':'ready',branch,headSha,fileSha,configText,config,plan,canApply:false,
     snapshotId:snapshotId(headSha,fileSha,labels.items,issues.items),counts:{labels:labels.items.length,issueObjects:issues.items.length}}
@@ -505,7 +508,10 @@ async function syncChannel(args,body,actor,cap,current){
       removedAssociations.push({number:group.number,label:name})
     }
     const after=await venturePreview(args,{},userRead(args.fetcher,args.token));assertBase(body,after)
-    if(body.createOnly===true?(!after.plan||after.plan.createLabels.some(label=>label.name===body.channel)):(after.state!=='ready'||after.plan?.hasChanges))throw Error('Channel 同步回读仍存在差异')
+    if(body.createOnly===true){
+      const exact=await githubRequest(args.fetcher,args.token,base+'/labels/'+encodeURIComponent(body.channel),{},true)
+      if(exact?.data?.name!==body.channel||!after.plan||after.plan.createLabels.some(label=>label.name===body.channel))throw Error('频道标签精确回读无法确认')
+    }else if(after.state!=='ready'||after.plan?.hasChanges)throw Error('Channel 同步回读仍存在差异')
     return {state:'ready',createdLabels,removedAssociations,plan:after.plan}
   }catch(error){return {state:'partial_failure',error:error.message,createdLabels,removedAssociations,failed:[{kind:'verify_channel',error:error.message,...(error.retryAfter?{retryAfter:error.retryAfter}:{})}],requiresRefresh:true,outcomeUnknown:true}}
 }

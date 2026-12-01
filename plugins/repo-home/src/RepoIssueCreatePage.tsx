@@ -9,7 +9,7 @@ import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi,ty
 import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useLocation, useNavigate } from 'react-router'
 import { publicationChannelMessage, type PublicationReceipt } from '../../repo-issues/src/publication-receipt'
-import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
+import { requestStatus } from '../../shared/src/browser-http'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,type WriteCheck,type WriteCheckScope} from '../../shared/src/write-check'
 import { useWriteGate } from '../../shared/src/useWriteGate'
@@ -166,7 +166,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     setMessage('')
     try {beginWriteCheck(scope);setLedger({state:'pending'})}catch(e){gate.finish(controller);setMessage(e instanceof Error?e.message:'无法保存核查记录');return}
     try {
-      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined,channelContext??undefined)
+      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined,channelContext??{actorId:scope.actor})
       if (!gate.isCurrent(controller)) return
       const url = trustedCreatedIssueUrl(result.html_url, result.number, verified)
       if (!url) {
@@ -198,7 +198,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     } catch (error) {
       if (gate.isCurrent(controller)) {
         const detail = error instanceof Error ? error.message : '发起讨论失败'
-        if (uncertainWriteResult(error)) {
+        if (!(error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false)) {
           gate.markUnknown(controller)
           setUnknownMessage(detail)
         } else {
@@ -206,7 +206,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
           setMessage(detail)
           if(channel&&error instanceof Error&&'activeIssue' in error&&typeof error.activeIssue==='number'&&Number.isSafeInteger(error.activeIssue)&&error.activeIssue>0)setActiveIssue(error.activeIssue)
           if(channel){setChannelContext(null);authorizationReady.current=null}
-          if(writePermissionDenied(error)){
+          if([401,403].includes(requestStatus(error))){
             authorizationReady.current=null;setVerified(null);setVerifiedScope(null)
             setStatus(requestStatus(error)===401?'anonymous':'error');report(error)
           }
