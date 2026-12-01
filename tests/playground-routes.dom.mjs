@@ -107,7 +107,7 @@ const visible = {
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
   'topic-page': /Topic 样例活动/,
-  'repository-create': /创建公开仓库/,
+  'repository-create': /创建项目/,
 }
 
 // Both globals are isolated while the real fixture runtime is mounted.
@@ -552,19 +552,53 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   const proto=Object.getPrototypeOf(window.sessionStorage),originalSet=proto.setItem
   try{proto.setItem=function(){throw Error('blocked storage')};await submit();assert.equal(posts,0)}finally{proto.setItem=originalSet}
   await view.close();view=await open();await expectLoaded(view.host,/@sample/,'storage restored')
+  await fill('#repository-name','demo')
+  await fill('#repository-description','😀'.repeat(351))
+  assert.equal(view.host.querySelector('#repository-description').value,'😀'.repeat(350))
+  assert.match(view.host.textContent,/350 \/ 350/)
+  await fill('#repository-description','private draft')
+  const crumbs=()=>view.host.querySelector('nav[aria-label="面包屑"]')
+  assert.equal(crumbs().querySelector('[aria-current="page"]').textContent,'创建项目')
+  const options=view.host.querySelector('[aria-label="固定初始化选项"]')
+  assert.match(options.textContent,/项目介绍.*项目讨论/)
+  assert.equal(options.querySelector('input,button,[role="switch"]'),null)
+  let cancelPrompts=0
+  window.confirm=()=>{cancelPrompts++;return false}
+  await click('打开项目');await click('取消')
+  assert.equal(cancelPrompts,2)
+  assert.equal(view.host.querySelector('#repository-name').value,'demo')
+  assert.equal(view.host.querySelector('#repository-description').value,'private draft')
+  await submit();assert.equal(posts,0)
+  window.confirm=()=>true;await click('打开项目')
+  assert.equal(view.host.querySelector('#repository-name'),null)
+  await view.close();view=await open();await expectLoaded(view.host,/@sample/,'return after cancel')
   await fill('#repository-name','demo');await fill('#repository-description','private draft')
-  window.confirm=()=>false;await submit();assert.equal(posts,0)
-  window.confirm=()=>true;await submit();await expectLoaded(view.host,/该名称已被使用/,'conflict')
+  let releaseCreate
+  mode=()=>new Promise(resolve=>{releaseCreate=resolve})
+  await submit()
+  assert.equal(posts,1)
+  assert.equal(crumbs().querySelector('button'),null)
+  assert.equal([...view.host.querySelectorAll('button')].some(b=>b.textContent==='取消'),false)
+  assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+  await act(async()=>releaseCreate(Response.json({error:'该名称已被使用',state:'name_conflict',outcomeUnknown:false},{status:422})))
+  await expectLoaded(view.host,/该名称已被使用/,'conflict')
+  assert.ok(crumbs().querySelector('button'))
   assert.equal(posts,1);assert.equal(readWriteCheck(scope),null)
   mode='unknown';await submit();await expectLoaded(view.host,/创建结果尚未确认/,'unknown')
   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
   assert.doesNotMatch(Object.keys(window.sessionStorage).map(k=>window.sessionStorage.getItem(k)).join(' '),/private draft/)
-  await view.close();view=await open();await expectLoaded(view.host,/创建结果尚未确认/,'remount pending')
+  putWriteCheck({...scope,repo:'other'},{state:'pending'})
+  await view.close();view=await open();await expectLoaded(view.host,/暂时无法确认项目是否创建成功/,'remount pending')
   assert.equal(view.host.querySelector('#repository-description').value,'')
   await fill('#repository-name','demo');assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
-  await click('重新检查');assert.equal(reads,1);assert.equal(posts,2);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.ok(view.host.querySelector('a[href="https://github.com/sample/other"]'))
+  await fill('#repository-name','another');assert.equal(view.host.querySelector('button[type=submit]').disabled,false)
+  await fill('#repository-name','demo');assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+  await act(async()=>view.host.querySelector('button[aria-label="重新检查项目 sample/demo"]').click())
+  assert.equal(reads,1);assert.equal(posts,2);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.deepEqual(readWriteCheck({...scope,repo:'other'}),{state:'pending'})
   actor=43;await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await expectLoaded(view.host,/@sample/,'new actor')
-  assert.doesNotMatch(view.host.textContent,/创建结果尚未确认/);assert.equal(view.host.querySelector('#repository-name').value,'')
+  assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/);assert.equal(view.host.querySelector('#repository-name').value,'')
   await fill('#repository-name','demo')
   mode='success';await submit();await expectLoaded(view.host,/仓库已创建/,'verified receipt')
   await expectLoaded(view.host,/controlled read failure/,'independent read failure')
@@ -609,7 +643,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
     assert.ok(view.host.querySelector('a[href="https://github.com/sample/verify"]'))
     assert.match(view.host.textContent,/仓库已创建：sample\/verify/)
     assert.match(view.host.textContent,/develop/)
-    assert.doesNotMatch(view.host.textContent,/创建结果尚未确认/)
+    assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/)
     assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
     assert.deepEqual(readWriteCheck(verifyScope),{state:'pending'})
   }finally{proto.setItem=originalSet}
