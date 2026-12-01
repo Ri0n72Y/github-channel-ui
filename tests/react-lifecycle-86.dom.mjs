@@ -1055,7 +1055,9 @@ test('confirmed comment and labour writes refresh only the viewed discussion pre
 })
 
 test('session change cancels a confirmed publication refresh and excludes late pages from the new reading scope',async()=>{
- const late=deferred()
+ const late=deferred(),gateWait=deferred()
+ let revalidating=false
+ const projectApi={getHome:(...args)=>revalidating?gateWait.promise:fixtureProjectApi.getHome(...args)}
  let stage='initial',userId=1,oldSignal
  const issueFields={comments:3}
  const record=(id,work,hours)=>replyComment(id,'\x60\x60\x60yaml\nlabour:\n  work: '+work+'\n  hr: ~'+hours+'h\n\x60\x60\x60')
@@ -1073,7 +1075,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
    replyComment(201,'new session first page'),record(202,'new session labour',2)],hasMore:true}
   throw Error('Unexpected publication refresh page: '+stage+' '+page)
  },postComment:async()=>{stage='refresh';issueFields.comments=4;return {id:999}}})
- const app=await issueMount(svc)
+ const app=await mount('/sample/repo/issues/1','/:owner/:repo/issues/:number',Issue,{service:svc,projectApi})
  const summary=()=>app.host.querySelector('[aria-label="最近劳动成果与工时摘要"]')
  const diagnostic=()=>app.host.querySelector('[aria-label="读取状态"] details')
  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
@@ -1092,7 +1094,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
   assert.ok(oldSignal,'the second refresh page must be in flight')
   assert.equal(oldSignal.aborted,false)
   assert.deepEqual(svc.calls.slice(beforeRefresh).map(x=>x.page),[1,2])
-  assert.equal(reading(),originalReading)
+  assert.ok(reading()===originalReading,'ordinary confirmed-write refresh preserves reading nodes')
   assert.match(diagnostic().textContent,/3 \/ 3/)
   assert.match(originalReading.textContent,/original first page/)
   assert.match(originalReading.textContent,/original third page/)
@@ -1105,12 +1107,17 @@ test('session change cancels a confirmed publication refresh and excludes late p
   assert.equal(replySend(app),null)
   assert.equal(labourSend(app),undefined)
   assert.equal(svc.writes.length,1)
-  stage='new session';userId=2
+  stage='new session';userId=2;revalidating=true
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()
   assert.equal(oldSignal.aborted,true)
+  assert.ok(!reading(),'project gate hides the previous reading surface until revalidated')
+  assert.equal(replyArea(app),null)
+  assert.equal(publishedLink(),null)
+  assert.deepEqual(svc.calls.slice(beforeRefresh).map(x=>x.page),[1,2])
+  await act(async()=>gateWait.resolve(await fixtureProjectApi.getHome('sample','repo')));await flush()
   assert.deepEqual(svc.calls.slice(beforeRefresh).map(x=>x.page),[1,2,1])
-  assert.equal(reading(),originalReading)
+  assert.ok(reading(),'current project reading surface is restored after revalidation')
   assert.match(diagnostic().textContent,/2 \/ 4/)
   assert.match(reading().textContent,/new session first page/)
   assert.doesNotMatch(reading().textContent,/original first page|original third page|uncommitted refresh first page/)
@@ -1130,7 +1137,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
   assert.equal(publishedLink(),null)
   assert.equal(replyArea(app).value,'new session draft')
   assert.equal(svc.writes.length,1)
- }finally{late.resolve(latePage);await app.close()}
+ }finally{gateWait.resolve(await fixtureProjectApi.getHome('sample','repo'));late.resolve(latePage);await app.close()}
 })
 
 test('labour advanced fields expand only for their validation errors and preserve the user toggle on write failures',async()=>{
