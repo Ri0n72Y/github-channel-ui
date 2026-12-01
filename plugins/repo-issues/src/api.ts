@@ -123,7 +123,7 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
     try{response=await request('/api/github-issue-create',{
       method:'POST',credentials:'same-origin',cache:'no-store',signal,
       headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({owner:repo.owner,repo:repo.name,title,body:content,actorId:context.actorId,...(channel?{channel,...context}:{})}),
+      body:JSON.stringify({owner:repo.owner,repo:repo.name,title,body:content,actorId:context.actorId,...(channel?{channel,branch:(context as ChannelCreateContext).branch,expectedHeadSha:(context as ChannelCreateContext).expectedHeadSha,expectedFileSha:(context as ChannelCreateContext).expectedFileSha}:{})}),
     })}catch{throw requestFailure('创建结果未知，请先去 GitHub 检查再决定是否重试',502)}
     let payload:unknown
     try{payload=await response.json()}
