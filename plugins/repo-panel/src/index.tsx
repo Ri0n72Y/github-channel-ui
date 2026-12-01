@@ -32,6 +32,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
       item.full_name===s.selected))
   const accessReason=repoAccessReason(Object.assign(new Error(s.error),{state:s.availability}))
   const [session, setSession] = useState<'checking' | 'connected' | 'anonymous' | 'blocked' | 'error'>('checking')
+  const sessionActor=useRef<number|null>(null)
   const [verification, setVerification] = useState<Verification>({ status: 'idle' })
   const verifyRevision = useRef(0)
   const verifyAbort = useRef<AbortController|null>(null)
@@ -39,7 +40,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   const [repositoryUrl,setRepositoryUrl]=useState('')
   const [inputError,setInputError]=useState('')
   useEffect(()=>subscribeSessionChanged(()=>{
-    setSession('checking');setSessionRevision(n=>n+1);setVerification({status:'idle'})
+    sessionActor.current=null;verifyRevision.current++;verifyAbort.current?.abort();setSession('checking');setSessionRevision(n=>n+1);setVerification({status:'idle'})
     void store.refresh()
   }),[store])
 
@@ -70,6 +71,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     try {
       const data=await store.api.verify(repo.owner,repo.name,controller.signal)
       if (revision !== verifyRevision.current || controller.signal.aborted) return
+      if(data.user.id!==sessionActor.current)throw Error('当前 GitHub 账号已变化，请重新核验')
       setVerification({status:'success',data})
     } catch (error) {
       if (revision !== verifyRevision.current || controller.signal.aborted) return
@@ -89,7 +91,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     const controller=new AbortController()
     setSession('checking')
     void store.api.getAppSession(controller.signal).then(value=>{
-      if(!controller.signal.aborted)setSession(!value.authenticated?'anonymous':value.installation==='installed'&&value.actor!==null?'connected':'blocked')
+      if(!controller.signal.aborted){sessionActor.current=value.actor;setSession(!value.authenticated?'anonymous':value.installation==='installed'&&value.actor!==null?'connected':'blocked')}
     }).catch(()=>{
       if(!controller.signal.aborted)setSession('error')
     })

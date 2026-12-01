@@ -1,3 +1,4 @@
+import {ProbeError,personalInstallationRejection} from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
 import { memberWriteCapability, registerMember } from './_repo-member-write.mjs'
 import { reply, issueError, paramsFor } from './_repo-home-access.mjs'
@@ -31,6 +32,6 @@ export default {
       if(!Number.isSafeInteger(actorId)||actorId!==capability.user.id)return reply({error:'当前 GitHub 操作者已变化',state:'rejected',outcomeUnknown:false},403)
       const result = await registerMember(capability, branch, member)
       return reply({ ...result, requestedBy: capability.user.login }, result.status === 'pending_pr' ? 202 : 201)
-    } catch (error) { return classify(issueError(error),error?.unknownResult===true) }
+    } catch (error) { if(error instanceof ProbeError&&(error.state?.startsWith('account_installation_')||error.state==='actor_changed'))return personalInstallationRejection(error);return classify(issueError(error),error?.unknownResult===true) }
   },
 }

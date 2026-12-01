@@ -141,7 +141,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       if(channel===null)throw Error('频道参数无效')
       const evidence=await api.verify(target.owner,target.name,controller.signal)
       if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
-      if(!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'仅项目管理员可以创建频道。':'当前账号未取得此仓库互动权限。')
+      if(evidence.user.id!==app.actor||!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'仅项目管理员可以创建频道。':'当前账号未取得此仓库互动权限。')
       const scope:WriteCheckScope={actor:evidence.user.id,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture}
       restoreDraft(evidence.user.id)
       const existing=readWriteCheck(scope)

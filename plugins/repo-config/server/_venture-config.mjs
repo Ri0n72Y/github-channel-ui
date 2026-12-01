@@ -83,7 +83,6 @@ export async function githubRequest(fetcher, token, path, init = {}, missing = f
 
 /** @summary Resolve the OAuth actor, target repository role and actual App Installation permissions. */
 export async function inspectActor({ owner, repo, token, fetcher, resolve = resolveInstalledRepository, personalActor, readOnlyCheck=false }) {
-  const installed = await resolve({ owner, repo, fetcher })
   const user = (await githubRequest(fetcher, token, '/user')).data
   if (!Number.isSafeInteger(user?.id) || user.id<=0 || !/^[a-z\d-]{1,39}$/i.test(user.login || '')) {
     deny('OAuth 用户身份验证失败', 401, 'unauthenticated')
@@ -93,6 +92,7 @@ export async function inspectActor({ owner, repo, token, fetcher, resolve = reso
     else await requirePersonalInstallation({token,actor:user,fetcher})
   }
 
+  const installed = await resolve({ owner, repo, fetcher })
   const expected = (owner + '/' + repo).toLowerCase()
   let target = null
   for (let page = 1; page <= 5; page++) {

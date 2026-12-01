@@ -218,7 +218,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
         }
         const verified = await service.verify(owner, repo, abort.signal)
         if (!abort.signal.aborted) setAuth(verified.repository.accessible &&
-          Number.isSafeInteger(verified.user?.id) && verified.user.id>0 &&
+          Number.isSafeInteger(verified.user?.id) && verified.user.id===app.actor &&
           verified.repository.full_name?.toLowerCase()===target.toLowerCase()
           ? { key: routeKey, status: 'authorized',userId:verified.user.id,epoch:authRevision,readEpoch:reload,
             message: '当前账号身份与项目访问权限已确认。' }

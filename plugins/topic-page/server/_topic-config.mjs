@@ -97,6 +97,12 @@ async function effectiveRules(fetcher, base, branch, token) {
 }
 async function verifyActor(fetcher, owner, repo, token, installationResolver,personalActor) {
   const base = pathFor(owner, repo)
+  const actor = await requestGitHub(fetcher, '/user', token)
+  if (!Number.isSafeInteger(actor?.id) ||
+      !/^[a-z\d-]{1,39}$/i.test(actor?.login || ''))
+    throw error('无法核实 GitHub OAuth 用户身份', 401)
+  if(personalActor)assertSamePersonalActor(actor,personalActor)
+  else await requirePersonalInstallation({token,actor,fetcher})
   const installed = await installationResolver({ owner, repo, fetcher })
   const app = await requestGitHub(fetcher,
     '/app/installations/' + installed.installationId, installed.jwt)
@@ -104,12 +110,6 @@ async function verifyActor(fetcher, owner, repo, token, installationResolver,per
       app.account?.login?.toLowerCase() !== owner.toLowerCase() ||
       app.suspended_at || app.permissions?.contents !== 'write')
     throw error('App Installation 尚无 Contents:write 授权', 403)
-  const actor = await requestGitHub(fetcher, '/user', token)
-  if (!Number.isSafeInteger(actor?.id) ||
-      !/^[a-z\d-]{1,39}$/i.test(actor?.login || ''))
-    throw error('无法核实 GitHub OAuth 用户身份', 401)
-  if(personalActor)assertSamePersonalActor(actor,personalActor)
-  else await requirePersonalInstallation({token,actor,fetcher})
   const target = await requestGitHub(fetcher, base, token)
   if (target?.private !== false ||
       target.full_name?.toLowerCase() !== (owner + '/' + repo).toLowerCase() ||
@@ -312,6 +312,7 @@ export function createTopicConfigEndpoint({
         if (result.state === 'committed') invalidate(context.body.owner,context.body.repo)
         return reply(result)
       } catch (caught) {
+        if(caught instanceof ProbeError&&(caught.state?.startsWith('account_installation_')||caught.state==='actor_changed'))return personalInstallationRejection(caught)
         if (caught?.outcomeUnknown === true) invalidate(context.body.owner,context.body.repo)
         const status = Number.isSafeInteger(caught?.status) ? caught.status : 502
         return reply({state:'rejected',

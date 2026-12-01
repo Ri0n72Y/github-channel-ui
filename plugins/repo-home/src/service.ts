@@ -202,7 +202,7 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
       const definite=data?.outcomeUnknown===false&&typeof data.error==='string'&&data.error.trim().length>0&&
         ((data.state==='rejected'&&[400,401,403,404,405,409,410,413,415,422].includes(response.status))||
          (data.state==='repo_access_required'&&response.status===403)||
-         ((data.state==='account_installation_required'||data.state==='account_installation_suspended')&&response.status===403)||
+         ((data.state==='account_installation_required'||data.state==='account_installation_suspended'||data.state==='actor_changed')&&response.status===403)||
          (data.state==='account_installation_unknown'&&[401,403,429,502,503].includes(response.status)))&&
         Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key))
       throw requestFailure(typeof data?.error==='string'?data.error:'成员写入结果未知',response.status,
