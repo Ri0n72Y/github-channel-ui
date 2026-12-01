@@ -3419,3 +3419,21 @@ test('stale Topic report page cannot acquire new proof for the different current
   assert.deepEqual(attempts,[42,43]);assert.ok(app.host.querySelector('[role="dialog"] form'));assert.equal(posts,0)
  }finally{await app.close()}
 })
+
+
+test('public browser entry supports session invalidation and BFCache subscription with disposal',async()=>{
+ const {subscribeSessionChanged}=await server.ssrLoadModule('/plugins/public-entries/client.ts')
+ let notifications=0
+ const dispose=subscribeSessionChanged(()=>notifications++)
+ try{
+  window.dispatchEvent(new Event('labourchain:session-change'))
+  assert.equal(notifications,1)
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:false}))
+  assert.equal(notifications,1)
+  window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true}))
+  assert.equal(notifications,2)
+ }finally{dispose()}
+ window.dispatchEvent(new Event('labourchain:session-change'))
+ window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true}))
+ assert.equal(notifications,2)
+})
