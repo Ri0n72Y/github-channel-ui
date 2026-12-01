@@ -16,7 +16,7 @@ const target = (owner = 'sample', name = 'repo') => ({
 })
 const install = owner => ({ id: 77, account: { login: owner }, suspended_at: null })
 
-function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true,admin=true, appIssues='write', config='valid', source={},active=false,competing=false, label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201 } = {}) {
+function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true,admin=true, appIssues='write', config='valid', source={},active=false,competing=false, label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201,personalStatus=200 } = {}) {
   const calls = []
   let created=null
   const fetcher = observeHttp(async (url, opts = {}) => {
@@ -41,7 +41,7 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
         { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
       return mockResponse(200, { repositories: member === 'ok' ? [{...target(),permissions:{push,admin}}] : [] })
     }
-    if(path==='/users/operator/installation'){assert.equal(method,'GET');assert.match(opts.headers?.Authorization,/^Bearer ey/);return mockResponse(200,{id:71,account:{id:9,login:'operator',type:'User'},suspended_at:null})}
+    if(path==='/users/operator/installation'){assert.equal(method,'GET');assert.match(opts.headers?.Authorization,/^Bearer ey/);return mockResponse(personalStatus,{id:71,account:{id:9,login:'operator',type:'User'},suspended_at:null})}
     if(path==='/user')return mockResponse(200,{id:9,login:'operator',type:'User'})
     if(path==='/app/installations/77')return mockResponse(200,{...install('sample'),permissions:{issues:appIssues,contents:'read'}})
     if(path==='/repos/sample/repo/issues/12'&&method==='GET')return mockResponse(200,operationsIssue('sample','repo',source))
@@ -188,4 +188,12 @@ test('ordinary discussion is permitted for a verified non-admin only after the p
 test('ordinary discussion actor mismatch is a definitive preflight rejection with zero POST',async()=>withSession(async({request,mock})=>{
  const remote=mock({admin:false}),response=await issueCreate.fetch(request({actorId:10}))
  assert.equal(response.status,403);assert.deepEqual(await response.json(),{error:'GitHub 账号已变化，请重新核验',state:'actor_changed',outcomeUnknown:false});assert.equal(remote.postCount(),0)
+}))
+
+test('personal installation rejection precedes ordinary and channel issue authorization',async()=>withSession(async({request,mock})=>{
+ for(const personalStatus of [404,403,429,503])for(const channel of [undefined,'channel:ideas']){
+  const github=mock({personalStatus}),response=await issueCreate.fetch(request(channel?{channel,title:'ideas',body:'First discussion'}:{})),body=await response.json()
+  assert.equal(body.state,personalStatus===404?'account_installation_required':'account_installation_unknown');assert.equal(body.outcomeUnknown,false)
+  assert.deepEqual(github.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/operator/installation']])
+ }
 }))

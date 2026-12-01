@@ -38,7 +38,7 @@ test('public search excludes private, malformed, mismatched and source candidate
 
 function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
   userPush=true,sha=null,actual='topic: labourchain\nwhitelist: true\n',
-  mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main'}={}){
+  mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main',personalStatus=200}={}){
   const calls=[]
   const base=ROOT
   const savedByBranch=new Map()
@@ -61,7 +61,7 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       id:17,account:{login:'sample'},permissions:{
         contents:appWrite?'write':'read',pull_requests:appPrWrite?'write':'read'},
       suspended_at:null})
-    if(path==='/users/sample/installation'){assert.equal(method,'GET');http.assertApp(req.auth);return reply(200,{id:71,account:{id:42,login:'sample',type:'User'},suspended_at:null})}
+    if(path==='/users/sample/installation'){assert.equal(method,'GET');http.assertApp(req.auth);return reply(personalStatus,{id:71,account:{id:42,login:'sample',type:'User'},suspended_at:null})}
     if(path==='/user')return reply(200,{id:42,login:'sample',type:'User'})
     if(path===base&&method==='GET')return reply(200,{
       id:50,private:false,full_name:'sample/repo',default_branch:defaultBranch,owner:{login:'sample',type:'User'},
@@ -349,4 +349,12 @@ test('maintenance ref permission revocation remains a known HTTP 200 partial fai
  assert.equal(body.outcomeUnknown,false)
  assert.match(body.branchUrl,/^https:\/\/github\.com\/sample\/repo\/tree\/labourchain\/topic-/)
  assert.deepEqual(mock.calls.filter(c=>c.method!=='GET').map(c=>[c.method,c.path]),[['POST',ROOT+'/git/refs']])
+})
+
+test('Topic configuration personal installation gate denies independent capability and mutation',async()=>{
+ for(const personalStatus of [404,429,503]){
+  const mock=configMock({personalStatus}),handler=createTopicConfigEndpoint({fetcher:mock.fetcher});const expected=personalStatus===404?'account_installation_required':'account_installation_unknown'
+  const cap=await handler.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers:{cookie:post().headers.get('cookie')}}));assert.equal((await cap.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/sample/installation'])
+  mock.calls.length=0;const response=await handler.fetch(post()),body=await response.json();assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/sample/installation']])
+ }
 })

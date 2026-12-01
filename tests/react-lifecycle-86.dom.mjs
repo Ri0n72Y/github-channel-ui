@@ -3055,7 +3055,7 @@ test('registered home keeps confirmed publication source through failed persiste
  putWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'repository-create'},{state:'confirmed',source:'https://github.com/sample/repo',defaultBranch:'develop'})
  const creationApi={getSession:async()=>{if(creationWait)await creationWait.promise;return {id:actor,login:'operator',avatarUrl:null,installation:'installed'}}}
  const homeApi={getHome:async(o,r,branch)=>{branches.push(branch);return fixtureProjectApi.getHome(o,r)},getFeed:async()=>{if(posts)throw Error('controlled readback failure');return {state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}},getCapability:async()=>{throw Error('member capability irrelevant')}}
- const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
  const app=await mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api,creationApi})
  const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
  try{
@@ -3157,7 +3157,7 @@ test('registered home aborts operational writes on session change and preserves 
  })
  const feed={state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}
  const api={getHome:(...args)=>homeWait?homeWait.promise:fixtureProjectApi.getHome(...args),getFeed:async()=>{feedReads++;return feed},getCapability:async()=>{throw Error('member capability irrelevant')}}
- const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>{if(roleWait)await roleWait.promise;return {...verifiedRepo(o,r),user:{id:actor,login:'operator'}}}}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>{if(roleWait)await roleWait.promise;return {...verifiedRepo(o,r),user:{id:actor,login:'operator'}}}}
  const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi,configApi})
  const change=async()=>{await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()}
  const editor=()=>app.host.querySelector('#venture-update-content')

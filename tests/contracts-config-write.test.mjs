@@ -89,7 +89,7 @@ function mockFetcher(options = {}) {
         path.startsWith(BASE + '/branches/labourchain/venture-')) {
       return respond(503, { message: 'failed to verify maintenance branch commit' })
     }
-    if(path==='/users/fixture-operator/installation'){assert.equal(method,'GET');http.assertApp(authorization);return respond(200,{id:71,account:{id:7,login:'fixture-operator',type:'User'},suspended_at:null})}
+    if(path==='/users/fixture-operator/installation'){assert.equal(method,'GET');http.assertApp(authorization);return respond(options.personalStatus??200,{id:71,account:{id:7,login:'fixture-operator',type:'User'},suspended_at:null})}
     if (path === '/user' || path.startsWith('/user/installations/') ||
         path === '/app/installations/17' ||
         path === BASE + '/rules/branches/develop') {
@@ -595,4 +595,17 @@ test('missing actual default branch preserves explicit management state and deni
  const denied=await submit(mock,savePayload);assert.equal(denied.status,409);assert.equal((await denied.json()).outcomeUnknown,false)
  assert.deepEqual(writes(mock.calls),[])
  assert.ok(!mock.calls.some(c=>c.path.startsWith(BASE+'/contents/')||c.path.startsWith(BASE+'/rules/')||c.path.startsWith(BASE+'/issues')||c.path.startsWith(BASE+'/commits')))
+})
+
+test('personal installation gate rejects all Venture mutations and management capability before target access',async()=>{
+ for(const personalStatus of [404,429,503]){
+  const expected=personalStatus===404?'account_installation_required':'account_installation_unknown'
+  for(const action of ['save_config','sync_labels','initialize','resume_initialize']){
+   const mock=mockFetcher({personalStatus}),response=await submit(mock,{...savePayload,action}),body=await response.json()
+   assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
+   assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
+  }
+  const mock=mockFetcher({personalStatus}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
+  const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=capability',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}));assert.equal((await response.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
+ }
 })

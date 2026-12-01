@@ -58,7 +58,7 @@ function makeGitHubMock(options = {}) {
       { id: 17, account: { login: 'octocat' }, suspended_at: null,
         permissions: { issues: 'read', contents: options.contents || 'write',
           pull_requests: options.pull_requests || 'write', metadata: 'read' } })
-    if(path==='/users/operator/installation'){assert.equal(method,'GET');assert.match(init.headers?.Authorization,/^Bearer ey/);return response(200,{id:71,account:{id:100,login:'operator',type:'User'},suspended_at:null})}
+    if(path==='/users/operator/installation'){assert.equal(method,'GET');assert.match(init.headers?.Authorization,/^Bearer ey/);return response(options.personalStatus??200,{id:71,account:{id:100,login:'operator',type:'User'},suspended_at:null})}
     if (method === 'GET' && path === '/user') return response(200, { id: 100, login: 'operator',type:'User' })
     if (method === 'GET' && path === '/user/installations/17/repositories') return response(200,
       { repositories: [{ ...repo, permissions: { push: options.push !== false,admin: options.push !== false&&options.admin!==false } }] })
@@ -274,4 +274,10 @@ test('member permission and registration reject revocation at the second strict 
    assert.deepEqual(mock.writes,[])
   })
  }
+})
+
+test('missing personal installation blocks member capability and registration before any Bot token or business mutation',async()=>{
+ for(const personalStatus of [404,429,503])await mocked({personalStatus},async mock=>{
+  for(const call of [permission,submit]){mock.calls.length=0;const result=await call(),body=await result.json();assert.equal(body.state,personalStatus===404?'account_installation_required':'account_installation_unknown');assert.equal(body.outcomeUnknown,false);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/operator/installation']);assert.deepEqual(mock.writes,[])}
+ })
 })
