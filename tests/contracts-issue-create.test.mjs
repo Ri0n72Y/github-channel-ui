@@ -41,7 +41,8 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
         { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
       return mockResponse(200, { repositories: member === 'ok' ? [{...target(),permissions:{push,admin}}] : [] })
     }
-    if(path==='/user')return mockResponse(200,{id:9,login:'operator'})
+    if(path==='/users/operator/installation'){assert.equal(method,'GET');assert.match(opts.headers?.Authorization,/^Bearer ey/);return mockResponse(200,{id:71,account:{id:9,login:'operator',type:'User'},suspended_at:null})}
+    if(path==='/user')return mockResponse(200,{id:9,login:'operator',type:'User'})
     if(path==='/app/installations/77')return mockResponse(200,{...install('sample'),permissions:{issues:appIssues,contents:'read'}})
     if(path==='/repos/sample/repo/issues/12'&&method==='GET')return mockResponse(200,operationsIssue('sample','repo',source))
     if(path==='/repos/sample/repo/branches/develop'&&method==='GET')return mockResponse(200,{name:'develop',commit:{sha:'b'.repeat(40)}})

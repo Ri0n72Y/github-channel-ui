@@ -31,7 +31,7 @@ const issue = (labels = ['channel:old']) => ({
 
 function actorEntries(options = {}) {
   return {
-    '/user': () => respond(200, { id: 7, login: 'fixture-operator' }),
+    '/user': () => respond(200, { id: 7, login: 'fixture-operator', type:'User' }),
     '/user/installations/17/repositories': () => respond(200, {
       repositories: [{
         id:10,full_name: OWNER + '/' + REPO, private: false,
@@ -89,6 +89,7 @@ function mockFetcher(options = {}) {
         path.startsWith(BASE + '/branches/labourchain/venture-')) {
       return respond(503, { message: 'failed to verify maintenance branch commit' })
     }
+    if(path==='/users/fixture-operator/installation'){assert.equal(method,'GET');http.assertApp(authorization);return respond(200,{id:71,account:{id:7,login:'fixture-operator',type:'User'},suspended_at:null})}
     if (path === '/user' || path.startsWith('/user/installations/') ||
         path === '/app/installations/17' ||
         path === BASE + '/rules/branches/develop') {

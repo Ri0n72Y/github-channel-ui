@@ -61,7 +61,8 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       id:17,account:{login:'sample'},permissions:{
         contents:appWrite?'write':'read',pull_requests:appPrWrite?'write':'read'},
       suspended_at:null})
-    if(path==='/user')return reply(200,{id:42,login:'sample'})
+    if(path==='/users/sample/installation'){assert.equal(method,'GET');http.assertApp(req.auth);return reply(200,{id:71,account:{id:42,login:'sample',type:'User'},suspended_at:null})}
+    if(path==='/user')return reply(200,{id:42,login:'sample',type:'User'})
     if(path===base&&method==='GET')return reply(200,{
       id:50,private:false,full_name:'sample/repo',default_branch:defaultBranch,owner:{login:'sample',type:'User'},
       permissions:{push:userPush}})

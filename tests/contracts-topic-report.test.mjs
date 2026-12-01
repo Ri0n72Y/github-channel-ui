@@ -19,6 +19,7 @@ function setup(opts = {}) {
   const config = { origin: SITE, key: randomBytes(32) }
   const calls = []
   let now = 1_800_000_000_000
+  let personalStatus=opts.personalStatus??200
   let appInstalled = opts.appInstalled !== false
   let appIssuesPermission = opts.appIssuesPermission ?? 'write'
   const fetcher = observeHttp(async (url, init = {}) => {
@@ -33,6 +34,8 @@ function setup(opts = {}) {
       private: opts.private === true,
       owner: { login: 'sample', type: 'User' },
     }
+    if(path==='/user'){assert.equal(method,'GET');assert.match(authorization,/^Bearer user-(alice|bob)$/);const login=authorization.slice('Bearer user-'.length);return Response.json({id:login==='alice'?42:43,login,type:'User'})}
+    if(path==='/users/alice/installation'||path==='/users/bob/installation'){assert.equal(method,'GET');http.assertApp(authorization);const login=path.split('/')[2];return Response.json({id:71,account:{id:login==='alice'?42:43,login,type:'User'},suspended_at:null},{status:personalStatus})}
     if (path === ghRepo && !authorization) {
       assert.equal(method, 'GET')
       return Response.json(metadata)
@@ -130,6 +133,7 @@ function setup(opts = {}) {
     }, body: JSON.stringify(payload) }))
   }
   return { endpoint, calls, preflight, submit, setNow: value => { now = value },
+    setPersonalStatus:value=>{personalStatus=value},
     setAppInstalled: value => { appInstalled = value },
     setAppIssuesPermission: value => { appIssuesPermission = value } }
 }
@@ -165,13 +169,14 @@ test('a verified report creates exactly one Issue as the current actor and reval
  assert.equal(response.status,201)
  assert.deepEqual(await response.json(),{state:'created',issue:{number:45,html_url:'https://github.com/sample/repo/issues/45'}})
  checkWrite(s)
- const sequence=[ghRepo,ghRepo+'/installation','/app/installations/17','/user/installations/17/repositories',ghRepo]
+ const sequence=['/user','/users/alice/installation',ghRepo,ghRepo+'/installation','/app/installations/17','/user/installations/17/repositories',ghRepo]
  assert.deepEqual(s.calls.map(c=>c.path),[...sequence,...sequence,ghRepo+'/issues'])
- for(const start of [0,5]){
-  const calls=s.calls.slice(start,start+5)
-  assert.equal(calls[0].authorization,undefined)
-  assert.ok(calls.slice(1,3).every(c=>c.method==='GET'&&/^Bearer ey/.test(c.authorization)))
-  assert.ok(calls.slice(3).every(c=>c.method==='GET'&&c.authorization==='Bearer user-alice'))
+ for(const start of [0,7]){
+  const calls=s.calls.slice(start,start+7)
+  assert.equal(calls[0].authorization,'Bearer user-alice');http.assertApp(calls[1].authorization)
+  assert.equal(calls[2].authorization,undefined)
+  assert.ok(calls.slice(3,5).every(c=>c.method==='GET'&&/^Bearer ey/.test(c.authorization)))
+  assert.ok(calls.slice(5).every(c=>c.method==='GET'&&c.authorization==='Bearer user-alice'))
  }
  assert.ok(s.calls.every(c=>c.origin==='https://api.github.com'&&c.cookie===undefined))
 })
@@ -290,4 +295,9 @@ test('an upstream rejection differs from an uncertain completed write; neither i
   assert.equal(Object.hasOwn(body,'issue'),false)
   checkWrite(s)
  }
+})
+
+test('personal installation is independently required for proof and report submission',async()=>{
+ const missing=setup({personalStatus:404});const blocked=await missing.preflight();assert.equal(blocked.response.status,403);assert.equal(blocked.data.state,'account_installation_required');assert.equal(blocked.data.outcomeUnknown,false);assert.equal(blocked.data.proof,undefined);assert.deepEqual(missing.calls.map(c=>c.path),['/user','/users/alice/installation']);
+ const s=setup(),ready=await s.preflight();assert.equal(ready.data.state,'ready');s.setPersonalStatus(404);const start=s.calls.length;const response=await s.submit(ready.data.proof);assert.equal(response.status,403);assert.equal((await response.json()).outcomeUnknown,false);assert.deepEqual(s.calls.slice(start).map(c=>c.path),['/user','/users/alice/installation']);assert.deepEqual(postCalls(s),[])
 })

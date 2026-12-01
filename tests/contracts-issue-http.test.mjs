@@ -71,7 +71,8 @@ function fakeGitHub({ membership = true,ready=true } = {}) {
     if (path === '/user/installations/77/repositories') {
       return result(200, { repositories: membership ? [repo] : [] })
     }
-    if (path === '/user') return result(200, { id: 9, login: 'worker' })
+    if(path==='/users/worker/installation'){assert.equal(method,'GET');assert.match(options?.headers?.Authorization,/^Bearer ey/);return result(200,{id:71,account:{id:9,login:'worker',type:'User'},suspended_at:null})}
+    if (path === '/user') return result(200, { id: 9, login: 'worker', type:'User' })
     throw new Error('Unexpected GitHub request: ' + method + ' ' + u.href)
   })
   return { calls, fetcher }

@@ -8,15 +8,17 @@ const intent={actorId:42,expectedLogin:'sample',name:'demo-project',description:
 const profile={id:42,login:'sample',type:'User'}
 const repo={id:100,owner:profile,name:intent.name,full_name:'sample/'+intent.name,
   html_url:'https://github.com/sample/'+intent.name,private:false,visibility:'public',has_issues:true,default_branch:'develop'}
-function remote({user=profile,result=repo,status=201,headers={},fail=false}={}){
+function remote({user=profile,result=repo,status=201,headers={},fail=false,personalStatus=200}={}){
  const calls=[]
  http.use(async(address,init={})=>{
   const url=new URL(address),method=init.method||'GET'
   assert.equal(url.origin,'https://api.github.com')
-  assert.equal(init.headers.Authorization,'Bearer fixture-user-token')
+  if(url.pathname==='/users/sample/installation')http.assertApp(init.headers.Authorization)
+  else assert.equal(init.headers.Authorization,'Bearer fixture-user-token')
   assert.equal(init.redirect,'manual')
   calls.push({path:url.pathname,method,body:init.body?JSON.parse(init.body):undefined})
   if(url.pathname==='/user'&&method==='GET')return Response.json(user)
+  if(url.pathname==='/users/sample/installation'){assert.equal(method,'GET');return Response.json({id:70,account:profile,suspended_at:null},{status:personalStatus})}
   assert.equal(url.pathname,'/user/repos');assert.equal(method,'POST')
   if(fail)throw Error('unknown transport')
   return Response.json(result,{status,headers})
@@ -27,7 +29,7 @@ test('Repository creation binds actual personal identity and fixed public initia
  const calls=remote()
  const response=await handler.fetch(http.post('/api/repos',intent))
  assert.equal(response.status,201,await response.clone().text())
- assert.deepEqual(calls,[{path:'/user',method:'GET',body:undefined},
+ assert.deepEqual(calls,[{path:'/user',method:'GET',body:undefined},{path:'/users/sample/installation',method:'GET',body:undefined},
   {path:'/user/repos',method:'POST',body:{name:intent.name,description:intent.description,private:false,auto_init:true,has_issues:true}}])
  const result=await response.json()
  assert.equal(result.repository.default_branch,'develop');assert.equal(result.repository.path,'/sample/demo-project')
@@ -72,4 +74,12 @@ test('Create distinguishes definite rejection and unknown outcomes; only trusted
  }
  const calls=remote({fail:true}),response=await handler.fetch(http.post('/api/repos',intent))
  assert.equal((await response.json()).outcomeUnknown,true);assert.equal(calls.filter(c=>c.method==='POST').length,1)
+})
+
+test('missing or unavailable personal installation rejects before repository creation',async()=>{
+ for(const status of [404,403,429,503]){
+  const calls=remote({personalStatus:status});const response=await handler.fetch(http.post('/api/repos',intent));const body=await response.json()
+  assert.equal(body.state,status===404?'account_installation_required':'account_installation_unknown');assert.equal(body.outcomeUnknown,false)
+  assert.deepEqual(calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/sample/installation']])
+ }
 })

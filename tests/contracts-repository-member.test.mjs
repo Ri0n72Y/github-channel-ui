@@ -58,7 +58,8 @@ function makeGitHubMock(options = {}) {
       { id: 17, account: { login: 'octocat' }, suspended_at: null,
         permissions: { issues: 'read', contents: options.contents || 'write',
           pull_requests: options.pull_requests || 'write', metadata: 'read' } })
-    if (method === 'GET' && path === '/user') return response(200, { id: 100, login: 'operator' })
+    if(path==='/users/operator/installation'){assert.equal(method,'GET');assert.match(init.headers?.Authorization,/^Bearer ey/);return response(200,{id:71,account:{id:100,login:'operator',type:'User'},suspended_at:null})}
+    if (method === 'GET' && path === '/user') return response(200, { id: 100, login: 'operator',type:'User' })
     if (method === 'GET' && path === '/user/installations/17/repositories') return response(200,
       { repositories: [{ ...repo, permissions: { push: options.push !== false,admin: options.push !== false&&options.admin!==false } }] })
     if (method === 'GET' && path === '/repos/octocat/hello/readme') {
