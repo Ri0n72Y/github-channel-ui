@@ -12,8 +12,10 @@ import { configSnapshot } from './helpers/config-wire-fixture.mjs'
 const h = React.createElement
 const installedHeaders={'X-LabourChain-Repository-Access':'installed'}
 const installedData=value=>Object.defineProperty(value,'repositoryAccess',{value:'installed'})
-const verifiedRepo=(owner,repo,push=true)=>({user:{id:1,login:'operator'},repository:{full_name:owner+'/'+repo,accessible:true,permissions:{push,admin:false,maintain:false,triage:false,pull:true}}})
+const verifiedRepo=(owner,repo,push=true)=>({user:{id:1,login:'operator'},repository:{full_name:owner+'/'+repo,accessible:true,permissions:{push,admin:push,maintain:false,triage:false,pull:true}}})
 const authorizedIssueApi={getSession:async()=>true,verify:async(o,r)=>verifiedRepo(o,r)}
+const fixtureProjectApi={getHome:async(owner,repo)=>({repositoryAccess:'installed',repository:{full_name:owner+'/'+repo,name:repo},branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'empty',members:[]}})}
+const fixtureChannelsApi={getChannels:async()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),channels:['ideas','other'].map(name=>({label:'channel:'+name,name,labelReady:true,issue:null}))})}
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {url:'https://local.test'})
 for (const name of ['window','document','HTMLElement','Node','Event','MouseEvent','localStorage','HTMLInputElement','HTMLTextAreaElement'])
   globalThis[name] = dom.window[name]
@@ -55,11 +57,11 @@ async function mount(path, route, Component, prop) {
  let navigate,location,core,fiber,issueFiber
  function Nav(){navigate=useNavigate();location=useLocation();return null}
  const fixtureConfig=prop.configApi??{getSessionActor:async()=>1,get:async()=>({state:'ready',branch:'main',capability:{state:'denied',canPublish:false}})}
- const pluginFactory=Component===Issue?['issue-detail','createIssueDetailPlugin',prop.service]:
+ const pluginFactory=Component===Issue?['issue-detail','createIssueDetailPlugin',prop.service,prop.projectApi??fixtureProjectApi]:
    Component===Config?['repo-config','createRepoConfigPlugin',prop.api,{helpHref:prop.helpHref}]:
-   Component===CreateIssue?['repo-home','createRepoHomePlugin',undefined,{issueApi:prop.api}]:
+   Component===CreateIssue?['repo-home','createRepoHomePlugin',undefined,{issueApi:prop.api,projectApi:prop.projectApi??fixtureProjectApi,channelsApi:prop.channelsApi??fixtureChannelsApi}]:
    [Home,Member,Members].includes(Component)&&!Object.hasOwn(prop,'coverUrl')?
-     ['repo-home','createRepoHomePlugin',prop.api,{issueApi:prop.issueApi??authorizedIssueApi,configApi:fixtureConfig}]:
+     ['repo-home','createRepoHomePlugin',prop.api,{issueApi:prop.issueApi??authorizedIssueApi,configApi:fixtureConfig,projectApi:prop.projectApi??fixtureProjectApi}]:
    route==='/topic/:owner/:repo'?['topic-page','createTopicPagePlugin',prop.api]:null
  let entry
  try{
@@ -73,16 +75,16 @@ async function mount(path, route, Component, prop) {
    fiber=ctx.plugin(module[factory](...args));await fiber
    if(Component===CreateIssue){
     const detail=await server.ssrLoadModule('/plugins/issue-detail/src/index.tsx')
-    issueFiber=ctx.plugin(detail.createIssueDetailPlugin(prop.issueService??issueService()));await issueFiber
+    issueFiber=ctx.plugin(detail.createIssueDetailPlugin(prop.issueService??issueService(),fixtureProjectApi));await issueFiber
    }
    entry=h(App,{ui:ctx.reactUI})
   }else entry=h(Routes,null,h(Route,{path:route,element:h(Component,[Home,Members].includes(Component)?{issueApi:authorizedIssueApi,configApi:fixtureConfig,...prop}:prop)}))
   async function settleRoute(){
    await flush()
-   for(let i=0;pluginFactory&&i<100&&/^正在加载(?:项目页面|创建 Issue 页面|讨论|仓库配置|TopicPage)…$/.test(host.textContent);i++){
+   for(let i=0;pluginFactory&&i<100&&/^(?:正在加载(?:项目页面|创建 Issue 页面|讨论|仓库配置|TopicPage)|正在核验项目)…$/.test(host.textContent);i++){
     await act(async()=>{await new Promise(r=>setTimeout(r,20))})
    }
-   assert.doesNotMatch(host.textContent,/^正在加载(?:项目页面|创建 Issue 页面|讨论|仓库配置|TopicPage)…$/)
+   assert.doesNotMatch(host.textContent,/^(?:正在加载(?:项目页面|创建 Issue 页面|讨论|仓库配置|TopicPage)|正在核验项目)…$/)
   }
   await act(async()=>root.render(h(React.StrictMode,null,h(MemoryRouter,{initialEntries:[path]},h(Nav),entry))))
   await settleRoute()
@@ -154,7 +156,7 @@ test('Repo A -> B: StrictMode remount hides old cards and preserves per-repo bra
   getHome:async(o,r,b)=>{calls.push(o+'/'+r+':'+b)
     if(r==='beta') return pending.promise
     return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Home '+r},
-      branch:b,team:{state:'empty',members:[]},readme:{state:'missing'}}},
+      branch:b,venture:{state:'ready',branch:'main'},team:{state:'empty',members:[]},readme:{state:'missing'}}},
   getFeed:async(o,r,page)=>r==='alpha'?{repositoryAccess:'installed',page,hasMore:false,items:[
    {id:1,body:'Only in alpha',author:'alice',createdAt:'2026-11-17T00:00:00Z',updatedAt:'2026-11-17T00:00:00Z',url:'https://github.com/sample/alpha/issues/12#issuecomment-1'}]}:
    {repositoryAccess:'installed',page,hasMore:false,items:[]},
@@ -168,30 +170,25 @@ test('Repo A -> B: StrictMode remount hides old cards and preserves per-repo bra
   assert.doesNotMatch(app.host.textContent,/Only in alpha/)
   assert.ok(![...app.host.querySelectorAll('a')].some(a=>a.href.includes('/sample/beta/issues/1')))
   pending.resolve({repositoryAccess:'installed',repository:{name:'beta',full_name:'sample/beta',description:'Beta only'},
-    branch:'main',team:{state:'empty',members:[]},readme:{state:'missing'}})
+    branch:'main',venture:{state:'ready',branch:'main'},team:{state:'empty',members:[]},readme:{state:'missing'}})
   await flush()
   assert.match(app.host.textContent,/Beta only/)
   assert.ok(calls.some(x=>x==='sample/beta:feature'))
  } finally {await app.close()}
 })
-test('RepoHome renders the acquired README on demand without another read or unsafe links',async()=>{
- let reads=0
+test('RepoHome renders the acquired README directly in unopened read-only mode without another read or unsafe links',async()=>{
+ let reads=0,feedReads=0
  const content='# Project\n\nIntro paragraph. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n## Participation\n\n[Safe source](https://example.com/path) [Unsafe](javascript:bad) [Relative](./guide.md)\n\n![Unsafe image](data:image/png;base64,AA)\n\nLAST README CONTENT'
  const api={getHome:async(o,r,b)=>{reads++;return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b||'main',team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
-  getFeed:async(_o,_r,page)=>({repositoryAccess:'installed',page,items:[],hasMore:false}),getCapability:async()=>{throw Error('not authorized')}}
- const app=await mount('/sample/repo','/:owner/:repo',Home,{api})
+  getFeed:async()=>{feedReads++;throw Error('unopened project must not read feed')},getCapability:async()=>{throw Error('not authorized')}}
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}})
  try{
-  const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary')?.textContent==='站内阅读项目说明')
-  assert.ok(details)
-  assert.equal(details.open,false)
-  assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
-  const count=reads
-  await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle',{bubbles:true}))})
-  assert.match(details.textContent,/LAST README CONTENT/)
-  assert.ok(details.querySelector('a[href="https://example.com/path"]'))
-  assert.equal(details.querySelector('a[href^="javascript:"],a[href*="guide.md"],img[src^="data:"]'),null)
-  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/blob/main/README.md"]'))
-  assert.equal(reads,count)
+  assert.match(app.host.textContent,/LAST README CONTENT/)
+  assert.ok(app.host.querySelector('a[href="https://example.com/path"]'))
+  assert.equal(app.host.querySelector('a[href^="javascript:"],a[href*="guide.md"],img[src^="data:"]'),null)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"],a[href="/sample/repo/channels"],#team-heading'),null)
+  assert.ok(reads>0)
+  assert.equal(feedReads,0)
  }finally{await app.close()}
 })
 
@@ -797,6 +794,11 @@ test('compact team layout preserves missing, empty, error and unauthorized state
   }
   const app=await mount('/sample/repo','/:owner/:repo',Home,{api})
   try{
+   if(!['ready','empty'].includes(team.state)){
+    assert.equal(app.host.querySelector('#team-heading,a[href="/sample/repo/channels"],a[href="/sample/repo/members/register"]'),null)
+    assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
+    continue
+   }
    const panel=app.host.querySelector('#team-heading').parentElement
    assert.equal(panel.dataset.teamState,team.state)
    assert.ok(panel.textContent.includes(label))
@@ -1281,11 +1283,11 @@ test('structured repository denial coalesces read failures and retry adds no suc
    return Response.json({state:'needs_installation',repository:'sample/repo',action_url:'https://github.com/apps/labourchain/installations/new'})
  }
  const denial=()=>Object.assign(Error('denied'),{status:403,state:'repo_access_required'})
- const api={getHome:async(o,r,b)=>{if(!allowed)throw ordinary?Error('ordinary read failure'):denial();return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Recovered repository'},branch:b,team:{state:'empty',members:[]},readme:{state:'missing'}}},
+ const api={getHome:async(o,r,b)=>{if(!allowed)throw ordinary?Error('ordinary read failure'):denial();return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Recovered repository'},branch:b,venture:{state:'ready',branch:'main'},team:{state:'empty',members:[]},readme:{state:'missing'}}},
    getFeed:async(o,r,page)=>{if(!allowed)throw ordinary?Error('ordinary feed failure'):denial();return {repositoryAccess:'installed',page,items:[],hasMore:false}},
    getCapability:async()=>{capability++;throw Error('denied')}}
  function Page(){return h(RepoAccessRequestProvider,{request},h(Home,{api,issueApi:authorizedIssueApi}))}
- const originalLinks=app=>[...app.host.querySelectorAll('a')].filter(a=>a.textContent==='在 GitHub 查看原仓库')
+ const originalLinks=app=>[...app.host.querySelectorAll('a')].filter(a=>['在 GitHub 查看原仓库','查看项目来源'].includes(a.textContent))
  function assertSource(app){
    const links=originalLinks(app)
    assert.equal(links.length,1)
@@ -1298,12 +1300,12 @@ test('structured repository denial coalesces read failures and retry adds no suc
  const failed=await mount('/sample/repo','/:owner/:repo',Page,{})
  try{
    await flush()
-   assert.match(failed.host.textContent,/ordinary read failure/)
+   assert.match(failed.host.textContent,/暂时无法打开此项目/)
    assert.equal(failed.host.querySelector('[aria-label="仓库访问授权"]'),null)
    assertSource(failed)
    assert.deepEqual(requests,[])
    assert.equal(capability,0)
-   const retry=[...failed.host.querySelectorAll('button')].find(b=>b.textContent==='重试介绍')
+   const retry=[...failed.host.querySelectorAll('button')].find(b=>b.textContent==='重试')
    assert.ok(retry)
    allowed=true
    await act(async()=>retry.click());await flush()
@@ -2000,7 +2002,7 @@ function publishNetwork(write,authenticated=true,detailService=issueService()) {
   open:(search='')=>mount('/sample/repo/issues/new'+search,'/:owner/:repo/issues/new',CreateIssue,{api,owner:'sample',repo:'repo',issueService:detailService})}
 }
 const fillPublication=async(page,title,body)=>act(async()=>{
- input(page.host.querySelector('#create-issue-title'),title)
+ if(!page.host.querySelector('#create-issue-title').readOnly)input(page.host.querySelector('#create-issue-title'),title)
  input(page.host.querySelector('#create-issue-body'),body)
 })
 const createdIssue=(number,repo='sample/repo')=>Response.json({issue:{
@@ -2008,7 +2010,7 @@ const createdIssue=(number,repo='sample/repo')=>Response.json({issue:{
 
 test('channel publication preserves the scoped login and distinguishes confirmed creation from classification',async()=>{
  for(const state of ['associated','not_associated','unconfirmed','denied','unknown','invalid']){
-  localStorage.removeItem(publishKey)
+  localStorage.removeItem(publishKey+':channel:ideas');window.sessionStorage.clear()
   const remote=publishNetwork(()=>{
    if(state==='denied')return Response.json({error:'频道权限未确认，尚未创建动态'},{status:403})
    if(state==='unknown')throw Error('connection lost')
@@ -2026,21 +2028,21 @@ test('channel publication preserves the scoped login and distinguishes confirmed
    assert.match(app.host.textContent,/关联频道：ideas/)
    await fillPublication(app,'Channel idea','Draft body')
    await act(async()=>{formSubmit(app.host);formSubmit(app.host)});await flush()
-   assert.deepEqual(remote.posts().map(x=>x.body),[{...publishTarget,title:'Channel idea',body:'Draft body',channel:'channel:ideas'}])
+   assert.deepEqual(remote.posts().map(x=>x.body),[{...publishTarget,title:'ideas',body:'Draft body',channel:'channel:ideas',actorId:1,branch:'main',expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)}])
    if(state==='denied'||state==='unknown'){
     assert.match(app.host.textContent,state==='denied'?/尚未创建动态/:/发布结果尚未确认/)
-    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'Channel idea',description:'Draft body'})
+    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey+':channel:ideas')),{title:'',description:'Draft body'})
     assert.equal(app.host.querySelector('form'),null)
    }else{
     await app.settleRoute()
-    assert.equal(app.location().pathname,'/sample/repo/issues/52')
-    assert.match(app.host.textContent,/动态已发布 · #52/)
+    assert.equal(app.location().pathname,state==='associated'?'/sample/repo/issues/52':'/sample/repo/issues/new')
+    assert.match(app.host.textContent,state==='associated'?/动态已发布 · #52/:/Issue 已创建 · #52/)
     assert.match(app.host.textContent,state==='associated'?/已关联频道 ideas/:state==='not_associated'?/未正确关联频道/:/频道关联结果尚未确认/)
     assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/52"]'))
     assert.equal(app.host.querySelector('#create-issue-title'),null)
-    assert.equal(localStorage.getItem(publishKey),null)
+    assert.equal(localStorage.getItem(publishKey+':channel:ideas')===null,state==='associated')
    }
-  }finally{await app.close();localStorage.removeItem(publishKey)}
+  }finally{await app.close();localStorage.removeItem(publishKey+':channel:ideas');window.sessionStorage.clear()}
  }
  const anon=publishNetwork(()=>{throw Error('Unexpected anonymous channel write')},false)
  const app=await anon.open('?channel=ideas')
@@ -2128,8 +2130,10 @@ test('a rejected publication preserves an editable draft; unverifiable success r
   assert.equal(page.host.querySelector('a[href="https://github.com/other/repo/issues/2"]'),null)
   assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'Review',description:'Preserve this draft'})
   await page.close();page=await remote.open()
-  assert.equal(page.host.querySelector('#create-issue-title').value,'Review')
-  assert.equal(page.host.querySelector('#create-issue-body').value,'Preserve this draft')
+  assert.equal(page.host.querySelector('form'),null)
+  assert.match(page.host.textContent,/发布结果尚未确认/)
+  assert.equal(page.host.querySelector('#unsaved-issue-title').value,'Review')
+  assert.equal(page.host.querySelector('#unsaved-issue-body').value,'Preserve this draft')
   assert.deepEqual(remote.posts().map(x=>x.body),Array(2).fill({...publishTarget,title:'Review',body:'Preserve this draft'}))
  }finally{await page.close();localStorage.removeItem(publishKey)}
 })
@@ -2159,7 +2163,7 @@ test('RepoPanel publication uses the dedicated route and leaves list reads and d
  try{
   assert.match(app.host.textContent,/Existing issue/)
   const link=app.host.querySelector('a[href="/sample/repo/issues/new"]')
-  assert.equal(link?.textContent,'发布动态')
+  assert.equal(link?.textContent,'发起讨论')
   assert.equal(app.host.querySelector('section form'),null)
   const count=reads.length
   await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重新核验').click())
@@ -2236,7 +2240,7 @@ test('dedicated publication invalidates authorization and pending writes on sess
    assert.match(page.host.textContent,/发布结果尚未确认/)
    assert.equal(page.host.querySelector('form'),null)
    if(storageDenied)assertCopyable()
-   else assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
+   else assertCopyable()
    assert.equal(posts,1)
    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),storageDenied?
     {title:'Older title',description:'Older body'}:{title:'Review',description:'Preserve draft'})
@@ -2250,7 +2254,7 @@ test('dedicated publication reports storage failures without discarding edits or
  const original={getItem:proto.getItem,setItem:proto.setItem,removeItem:proto.removeItem}
  let failure='getItem'
  for(const key of Object.keys(original))proto[key]=function(...args){
-  if(args[0]===publishKey&&key===failure)throw Error('controlled storage denial')
+  if([publishKey,publishKey+':channel:ideas'].includes(args[0])&&key===failure)throw Error('controlled storage denial')
   return original[key].apply(this,args)
  }
  let page
@@ -2265,8 +2269,8 @@ test('dedicated publication reports storage failures without discarding edits or
   failure='removeItem'
   await act(async()=>formSubmit(page.host));await flush()
   await page.settleRoute()
-  assert.equal(page.location().pathname,'/sample/repo/issues/74')
-  assert.match(page.host.textContent,/动态已发布 · #74/)
+  assert.equal(page.location().pathname,'/sample/repo/issues/new')
+  assert.match(page.host.textContent,/Issue 已创建 · #74/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
   assert.equal(remote.posts().length,1)
@@ -2283,9 +2287,8 @@ test('dedicated publication reports storage failures without discarding edits or
   assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),{title:'',description:'Saved body'})
   const oldDraft=localStorage.getItem(publishKey)
   cleared.resolve(createdIssue(76));await page.settleRoute()
-  assert.equal(page.location().pathname,'/sample/repo/issues/76')
-  assert.equal(page.location().state.publicationReceipt.draftClearFailed,true)
-  assert.match(page.host.textContent,/动态已发布 · #76/)
+  assert.equal(page.location().pathname,'/sample/repo/issues/new')
+  assert.match(page.host.textContent,/Issue 已创建 · #76/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(localStorage.getItem(publishKey),oldDraft)
   assert.equal(clearing.posts().length,1)
@@ -2304,7 +2307,7 @@ test('dedicated publication reports storage failures without discarding edits or
   assert.match(page.host.textContent,/Issue 已创建 · #75/)
   assert.match(page.host.textContent,/无法保存本机草稿/)
   assert.equal(page.host.querySelector('form'),null)
-  for(const [id,value] of [['#unsaved-issue-title','Newer title'],['#unsaved-issue-body','Newer unsaved body']]){
+  for(const [id,value] of [['#unsaved-issue-title',''],['#unsaved-issue-body','Newer unsaved body']]){
    const field=page.host.querySelector(id)
    assert.equal(field?.value,value)
    assert.equal(field.readOnly,true)
@@ -2325,7 +2328,7 @@ test('dedicated publication reports storage failures without discarding edits or
   assert.equal(next.posts().length,1)
  }finally{
   Object.assign(proto,original)
-  await page?.close();localStorage.removeItem(publishKey)
+  await page?.close();localStorage.removeItem(publishKey);localStorage.removeItem(publishKey+':channel:ideas')
  }
 })
 
@@ -2345,7 +2348,7 @@ test('publication rejects a late pre-logout permission read and rechecks on sess
   stale.resolve(true);await flush()
   assert.equal(page.host.querySelector('form'),null)
   current.resolve(false);await flush()
-  assert.match(page.host.textContent,/登录 GitHub 后才能新建 Issue/)
+  assert.match(page.host.textContent,/登录 GitHub 后才能发起讨论/)
   phase='login'
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()
@@ -2420,15 +2423,15 @@ test('missing repository evidence cannot authorize an already logged-in discussi
  }finally{await app.close()}
 })
 
-test('unconfirmed Config remains readable and cannot save or sync even with affirmative capability',async()=>{
+test('unconfirmed Config does not expose management configuration even with affirmative capability',async()=>{
  const snapshot=configSnapshot()
  const j=await configJourney({accessHeaders:{'X-LabourChain-Repository-Access':'unconfirmed'},
    read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
  try{
-  assert.match(j.app.host.textContent,/仓库安装授权未确认，仅供读取/)
-  assert.equal(j.app.host.querySelector('#repo-config-source').readOnly,true)
-  assert.ok(buttonWith(j.app.host,'提交 Config 变更').disabled)
-  assert.ok(buttonWith(j.app.host,'确认并执行 Label 同步').disabled)
+  assert.match(j.app.host.textContent,/当前账号未确认管理权限/)
+  assert.equal(j.app.host.querySelector('#repo-config-source'),null)
+  assert.equal(buttonWith(j.app.host,'提交 Config 变更'),undefined)
+  assert.equal(buttonWith(j.app.host,'确认并执行 Label 同步'),undefined)
   assert.deepEqual(j.posts(),[])
  }finally{await j.app.close()}
 })
@@ -2454,24 +2457,24 @@ test('project home keeps public data while conflicting read evidence blocks inte
   assert.match(app.host.textContent,/Public member/)
   assert.match(app.host.textContent,/Public discussion/)
   assert.equal(app.host.querySelectorAll('[aria-label="仓库只读访问"]').length,1)
-  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
   assert.equal(calls.includes('/api/repo-member-permission'),false)
   state='installed'
   await act(async()=>buttonWith(app.host,'重新核验并读取').click())
   await flush()
   assert.equal(app.host.querySelector('[aria-label="仓库只读访问"]'),null)
-  assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
+  assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
   assert.ok(app.host.querySelector('a[href="/sample/repo/members/register"]'))
   assert.ok(calls.includes('/api/repo-member-permission'))
   assert.ok(calls.every(path=>['/api/repo-home','/api/repo-feed','/api/repo-member-permission'].includes(path)))
  }finally{await app.close()}
 })
 
-test('Members isolates a changed display branch before reads settle but retains same-branch data',async()=>{
+test('Members isolates a changed display branch before reads settle and same-branch refresh',async()=>{
  const key='labourchain:display-branch:sample/repo',old=localStorage.getItem(key)
  let pending=null,app
- const data=branch=>({repositoryAccess:'installed',repository:{name:'repo',full_name:'sample/repo'},branch,
+ const data=branch=>({repositoryAccess:'installed',repository:{name:'repo',full_name:'sample/repo'},branch,venture:{state:'ready',branch:'main'},
    team:{state:'ready',members:[{id:branch,name:'Member '+branch}]},readme:{state:'missing'}})
  const api={getHome:async(_o,_r,branch)=>pending?pending.promise:data(branch),getCapability:async()=>({user:{id:1,login:'operator'},mode:'commit',branch:'main'})}
  try{
@@ -2486,7 +2489,7 @@ test('Members isolates a changed display branch before reads settle but retains 
   assert.match(app.host.textContent,/Member feature\/docs/)
   pending=deferred()
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
-  assert.match(app.host.textContent,/Member feature\/docs/)
+  assert.doesNotMatch(app.host.textContent,/Member feature\/docs/)
   pending.resolve(data('feature/docs'));await flush()
  }finally{await app?.close();if(old===null)localStorage.removeItem(key);else localStorage.setItem(key,old)}
 })
@@ -2532,7 +2535,7 @@ test('direct publication in logged-in unconfirmed Playground cannot show the edi
 test('L01 public home hides write affordances without authenticated operation capability',async()=>{
  let signedIn=false,accessible=false,checks=0,memberChecks=0
  const issueApi={getSession:async()=>signedIn,verify:async(o,r)=>{checks++;return {...verifiedRepo(o,r),repository:{...verifiedRepo(o,r).repository,accessible}}}}
- const api={getHome:async(o,r,branch)=>({repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Readable project'},branch,
+ const api={getHome:async(o,r,branch)=>({repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Readable project'},branch,venture:{state:'ready',branch:'main'},
    team:{state:'ready',members:[{id:'a',name:'Public member'}]},readme:{state:'missing'}}),
   getFeed:async(_o,_r,page)=>({repositoryAccess:'installed',page,hasMore:false,items:[]}),
   getCapability:async()=>{memberChecks++;throw Object.assign(Error('permission denied'),{status:403})}}
@@ -2540,26 +2543,26 @@ test('L01 public home hides write affordances without authenticated operation ca
  try{
   assert.match(app.host.textContent,/Readable project/)
   assert.match(app.host.textContent,/Public member/)
-  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
   assert.equal(checks,0);assert.equal(memberChecks,0)
   signedIn=true;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.ok(checks>0)
-  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   accessible=true;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
+  assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
   signedIn=false;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   assert.match(app.host.textContent,/Readable project/)
  }finally{await app.close()}
 })
-test('L01 channel publication requires push while ordinary Issue publication only requires scoped participation',async()=>{
- const api={getSession:async()=>true,verify:async(o,r)=>verifiedRepo(o,r,false),createIssue:async()=>{throw Error('unexpected write')}}
+test('L01 channel publication requires admin while ordinary Issue publication only requires scoped participation',async()=>{
+ const api={getSession:async()=>true,verify:async(o,r)=>({...verifiedRepo(o,r),repository:{...verifiedRepo(o,r).repository,permissions:{push:true,admin:false}}}),createIssue:async()=>{throw Error('unexpected write')}}
  const ordinary=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
  try{assert.ok(ordinary.host.querySelector('#create-issue-title'))}finally{await ordinary.close()}
  const channel=await mount('/sample/repo/issues/new?channel=ideas','/:owner/:repo/issues/new',CreateIssue,{api})
- try{assert.equal(channel.host.querySelector('form'),null);assert.match(channel.host.textContent,/仓库写权限/)}finally{await channel.close()}
+ try{assert.equal(channel.host.querySelector('form'),null);assert.match(channel.host.textContent,/仅项目管理员/)}finally{await channel.close()}
 })
 
 test('L01 publication same-route channel switch invalidates old evidence before verification settles',async()=>{
@@ -2580,14 +2583,16 @@ test('L01 publication same-route channel switch invalidates old evidence before 
   assert.equal(app.host.querySelector('form'),null)
   proof=null;push=true
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
-  assert.equal(app.host.querySelector('#create-issue-title').value,'same repository')
+  assert.equal(app.host.querySelector('#create-issue-title').value,'other')
+  assert.equal(app.host.querySelector('#create-issue-body').value,'')
+  await fillPublication(app,'other','retained channel draft')
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(writes,1);assert.equal(app.host.querySelector('form'),null)
   assert.match(app.host.textContent,/permission revoked/)
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
-  assert.equal(app.host.querySelector('#create-issue-body').value,'retained draft')
+  assert.equal(app.host.querySelector('#create-issue-body').value,'retained channel draft')
   assert.equal(writes,1)
- }finally{await app.close();localStorage.removeItem(publishKey)}
+ }finally{await app.close();localStorage.removeItem(publishKey);localStorage.removeItem(publishKey+':channel:other')}
 })
 
 test('L01 Issue definitive permission denial closes tools; in-flight session change retains same actor unknown lock',async()=>{
@@ -2677,11 +2682,11 @@ test('L01 Topic report 403 invalidates proof, close/reopen and manual check reta
  }finally{await app.close()}
 })
 
-test('L01 Channel entry uses current push permission and preserves readable discussions across revocation',async()=>{
+test('L01 Channel entry uses current admin permission and preserves readable discussions across revocation',async()=>{
  const Channel=(await server.ssrLoadModule('/plugins/channel/src/ChannelPage.tsx')).default
  let push=false,check=null
  const api={getChannels:async()=>({repositoryAccess:'installed',branch:'main',state:'ready',channels:[
-  {label:'channel:ideas',name:'ideas',issue:null},
+  {label:'channel:ideas',name:'ideas',labelReady:true,issue:null},
   {label:'channel:existing',name:'existing',issue:{number:2,title:'Existing channel discussion',createdAt:'2026-11-17T00:00:00Z',comments:1,author:'alice'}}
  ]})}
  const issueApi={getSession:async()=>true,verify:async(o,r)=>check?check.promise:verifiedRepo(o,r,push)}
@@ -3000,7 +3005,7 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(u.pathname,'/api/repo-feed');posts.push(JSON.parse(init.body));throw Error('controlled lost response')
  })
  const feed=()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:'open'},url:'https://github.com/sample/repo/issues/'+number})
- const open=()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,feed:feed(),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
+ const open=()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin:true,feed:feed(),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update'}
  let app=await open()
  try{
@@ -3035,7 +3040,7 @@ test('confirmed Venture publication keeps source when ledger persistence and fee
  })
  function Page(){
   const [error,setError]=React.useState('')
-  return h(Updates,{owner:'sample',repo:'repo',api,fixture:false,feed:error?null:{state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source},accessBlocked:false,loading:false,error,onReload:()=>setError('controlled readback failure')})
+  return h(Updates,{owner:'sample',repo:'repo',api,fixture:false,admin:true,feed:error?null:{state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source},accessBlocked:false,loading:false,error,onReload:()=>setError('controlled readback failure')})
  }
  const app=await mount('/sample/repo','/:owner/:repo',Page,{})
  const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
