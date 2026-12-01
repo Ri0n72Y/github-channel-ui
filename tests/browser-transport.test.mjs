@@ -109,12 +109,12 @@ test('Issue reads decode only documented fields, preserve a real next-page link 
   assert.equal(await api.getSession(signal),false)
   assert.deepEqual(await api.verify(target.owner,target.repo,signal),{user:{id:19,login:'mira'},
     repository:{full_name:'collective/ledger',accessible:true,permissions:null}})
-  assert.deepEqual(await api.postComment(target.owner,target.repo,8,'Confirmed',signal),comment)
+  assert.deepEqual(await api.postComment(target.owner,target.repo,8,'Confirmed',signal,19),comment)
   network.check([{path:'/api/issue-detail',query:{...target,number:'8'}},
     {path:'/api/issue-comments',query:{...target,number:'8',page:'2'}},
     {path:'/api/issue-config',query:target},{path:'/api/github-session'},
     {path:'/api/github-verify',query:target},{path:'/api/github-issue-comment',method:'POST',write:'1',
-      body:{...target,number:8,body:'Confirmed'}}],signal)
+      body:{...target,number:8,body:'Confirmed',actorId:19}}],signal)
 })
 
 test('Channel response retains the selected Issue and main provenance, never treats an invalid shape as ready',async()=>{

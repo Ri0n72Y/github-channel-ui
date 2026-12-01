@@ -180,11 +180,11 @@ test('Topic Config verifies the actual write outcome and invalidates only the co
   const snapshot=await api.getSnapshot(target,signal())
   return api.getProjects(target,1,signal(),0,snapshot.headSha)
  }
- const save=()=>api.saveConfig(route,draft,sample.headSha,sample.configSha,signal())
+ const save=()=>api.saveConfig(route,draft,sample.headSha,sample.configSha,signal(),42)
  assert.equal((await read(route)).items[0].id,1)
  assert.equal((await read(other)).items[0].id,1001)
  assert.deepEqual(await save(),{state:'pending_pr',branch:'maintenance',effective:false,prUrl:'https://github.com/sample/repo/pull/81'})
- const expectedBody={...route,content:draft,expectedHeadSha:sample.headSha,expectedFileSha:sample.configSha,confirmed:true}
+ const expectedBody={...route,content:draft,expectedHeadSha:sample.headSha,expectedFileSha:sample.configSha,confirmed:true,actorId:42}
  assert.deepEqual(writeBodies,[expectedBody])
  for(const [response,expected] of [
   [()=>Response.json({error:'stale version'},{status:409}),{status:409,outcomeUnknown:false}],

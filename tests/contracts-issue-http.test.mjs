@@ -24,7 +24,7 @@ const result = (status, body, headers = {}) => new Response(
   body === undefined ? null : JSON.stringify(body),
   { status, headers: { 'content-type': 'application/json', ...headers } })
 
-function fakeGitHub({ membership = true,ready=true,personalStatus=200 } = {}) {
+function fakeGitHub({ membership = true,ready=true,personalStatus=200,actorId=9,login='worker' } = {}) {
   const calls = []
   const fetcher = observeHttp(async (url, options) => {
     const u = new URL(url)
@@ -71,8 +71,8 @@ function fakeGitHub({ membership = true,ready=true,personalStatus=200 } = {}) {
     if (path === '/user/installations/77/repositories') {
       return result(200, { repositories: membership ? [repo] : [] })
     }
-    if(path==='/users/worker/installation'){assert.equal(method,'GET');assert.match(options?.headers?.Authorization,/^Bearer ey/);return result(personalStatus,{id:71,account:{id:9,login:'worker',type:'User'},suspended_at:null})}
-    if (path === '/user') return result(200, { id: 9, login: 'worker', type:'User' })
+    if(path==='/users/'+login+'/installation'){assert.equal(method,'GET');assert.match(options?.headers?.Authorization,/^Bearer ey/);return result(personalStatus,{id:71,account:{id:actorId,login,type:'User'},suspended_at:null})}
+    if (path === '/user') return result(200, { id: actorId, login, type:'User' })
     throw new Error('Unexpected GitHub request: ' + method + ' ' + u.href)
   })
   return { calls, fetcher }
@@ -118,11 +118,11 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
     GITHUB_OAUTH_COOKIE_KEY: key })
   delete process.env.GITHUB_INSTALLATION_ID
   const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(key, 'base64url'))
-  const request = (number=1) => new Request('https://example.test/api/github-issue-comment', {
+  const request = (number=1,actorId=9) => new Request('https://example.test/api/github-issue-comment', {
     method: 'POST', headers: { origin: 'https://example.test',
       'content-type': 'application/json', 'x-labourchain-write': '1',
       cookie: SESSION_COOKIE + '=' + cookie.split('=')[1].split(';')[0] },
-    body: JSON.stringify({ owner: 'sample', repo: 'repo', number, body: 'Test comment' }),
+    body: JSON.stringify({ owner: 'sample', repo: 'repo', number, body: 'Test comment', actorId }),
   })
   try {
     let mock = fakeGitHub()
@@ -146,6 +146,17 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
       assert.equal(body.state,personalStatus===404?'account_installation_required':'account_installation_unknown');assert.equal(body.outcomeUnknown,false)
       assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/worker/installation']])
     }
+    // Both actual accounts have personal installation and target membership.
+    // A stale confirmation for A must never cause a business write as B.
+    mock=fakeGitHub({actorId:10,login:'worker-b'});globalThis.fetch=mock.fetcher
+    const stale=await issuePost.fetch(request()),staleBody=await stale.json()
+    assert.equal(stale.status,403);assert.equal(staleBody.state,'actor_changed');assert.equal(staleBody.outcomeUnknown,false)
+    assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/worker-b/installation']])
+    const current=await issuePost.fetch(request(1,10));assert.equal(current.status,201)
+    assert.equal(mock.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/comments')).length,1)
+    mock=fakeGitHub();globalThis.fetch=mock.fetcher
+    assert.equal((await issuePost.fetch(request(1,null))).status,400)
+    assert.ok(mock.calls.every(c=>c.method==='GET'&&!c.path.startsWith('/repos/')))
     mock = fakeGitHub({ membership: false })
     globalThis.fetch = mock.fetcher
     assert.equal((await issuePost.fetch(request())).status, 403)

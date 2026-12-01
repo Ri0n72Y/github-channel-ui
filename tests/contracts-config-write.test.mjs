@@ -539,6 +539,16 @@ test('initialization read-only original-operation check returns no match or orig
  assert.equal(writes(mock.calls).length,before);assert.equal(mock.getCreatedOps(),1)
 })
 
+test('stored initialization reconciliation without personal installation is read-only and actor/branch bound',async()=>{
+ const mock=mockFetcher({content:null,protected:false,personalStatus:404})
+ const payload={owner:OWNER,repo:REPO,action:'check_initialize',actorId:7,branch:'develop',confirmed:true,operation,reconcileOnly:true}
+ const result=await submit(mock,payload);assert.equal(result.status,200,await result.clone().text());assert.deepEqual(await result.json(),{state:'operation_not_found',operation,outcomeUnknown:true})
+ assert.deepEqual(writes(mock.calls),[]);assert.ok(!mock.calls.some(c=>c.path==='/users/fixture-operator/installation'))
+ for(const change of [{actorId:8},{branch:'main'},{action:'resume_initialize',issueNumber:22},{action:'initialize'},{issueNumber:22}]){
+  const rejected=await submit(mock,{...payload,...change});assert.ok(rejected.status>=400,JSON.stringify(change));assert.deepEqual(writes(mock.calls),[])
+ }
+})
+
 test('duplicate original operation markers deny recovery check without additional mutations',async()=>{
  const mock=mockFetcher({content:null,protected:false,createUnknown:true,duplicateOperation:true})
  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}

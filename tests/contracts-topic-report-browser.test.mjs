@@ -23,9 +23,10 @@ test('Report browser service rejects an invalid created issue link as an uncerta
   const api=createTopicPageApi(async(url,init)=>{
     assert.equal(url,'/api/topic-report')
     assert.equal(init.method,'POST')
+    assert.equal(JSON.parse(init.body).actorId,42)
     posts++
     return Response.json({state:'created',issue:{number:71,html_url:'https://evil.example/issues/71'}},{status:201})
   })
-  await assert.rejects(api.submitReport(route,report,'proof',signal()),{outcomeUnknown:true})
+  await assert.rejects(api.submitReport(route,report,'proof',signal(),42),{outcomeUnknown:true})
   assert.equal(posts,1)
 })

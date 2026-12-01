@@ -117,15 +117,15 @@ function setup(opts = {}) {
     installationResolver: args => resolveInstalledRepository({ ...args, env: appEnv }),
   })
   const cookieFor=()=>http.post('/api/topic-report',{}).headers.get('cookie')
-  const preflight = async (person = 'alice', owner = 'sample', repo = 'repo') => {
+  const preflight = async (person = 'alice', owner = 'sample', repo = 'repo', actorId=person==='alice'?42:43) => {
     const response = await endpoint.fetch(new Request(
-      api + '?owner=' + owner + '&repo=' + repo,
+      api + '?owner=' + owner + '&repo=' + repo + '&actorId=' + actorId,
       { headers: { cookie: opts.realSession?cookieFor():'session=' + person } }))
     return { response, data: await response.json() }
   }
   const submit = async (proof, changes = {}, headers = {}) => {
     const payload = { owner: 'sample', repo: 'repo', title: 'TopicPage report',
-      body: 'Error stage: readme\nHTTP: 502', confirmed: true, proof, ...changes }
+      body: 'Error stage: readme\nHTTP: 502', confirmed: true, proof, actorId:42, ...changes }
     return endpoint.fetch(new Request(api, { method: 'POST', headers: {
       origin: SITE, 'content-type': 'application/json',
       'x-labourchain-write': '1', 'sec-fetch-site': 'same-origin',
@@ -300,4 +300,17 @@ test('an upstream rejection differs from an uncertain completed write; neither i
 test('personal installation is independently required for proof and report submission',async()=>{
  const missing=setup({personalStatus:404});const blocked=await missing.preflight();assert.equal(blocked.response.status,403);assert.equal(blocked.data.state,'account_installation_required');assert.equal(blocked.data.outcomeUnknown,false);assert.equal(blocked.data.proof,undefined);assert.deepEqual(missing.calls.map(c=>c.path),['/user','/users/alice/installation']);
  const s=setup(),ready=await s.preflight();assert.equal(ready.data.state,'ready');s.setPersonalStatus(404);const start=s.calls.length;const response=await s.submit(ready.data.proof);assert.equal(response.status,403);assert.equal((await response.json()).outcomeUnknown,false);assert.deepEqual(s.calls.slice(start).map(c=>c.path),['/user','/users/alice/installation']);assert.deepEqual(postCalls(s),[])
+})
+
+
+test('a stale actor cannot obtain a fresh report proof for the current installed account',async()=>{
+ const s=setup()
+ const stale=await s.preflight('bob','sample','repo',42)
+ assert.equal(stale.response.status,403);assert.equal(stale.data.state,'actor_changed');assert.equal(stale.data.outcomeUnknown,false);assert.equal(stale.data.proof,undefined)
+ assert.deepEqual(s.calls.map(c=>c.path),['/user','/users/bob/installation'])
+ const current=await s.preflight('bob');assert.equal(current.response.status,200);assert.equal(current.data.state,'ready')
+ const count=s.calls.length
+ const wrong=await s.submit(current.data.proof,{}, {cookie:'session=bob'});assert.equal(wrong.status,403);assert.equal(s.calls.length,count)
+ const valid=await s.submit(current.data.proof,{actorId:43},{cookie:'session=bob'});assert.equal(valid.status,201,await valid.clone().text())
+ assert.deepEqual(postCalls(s).map(c=>c.authorization),['Bearer user-bob'])
 })
