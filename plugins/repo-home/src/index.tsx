@@ -6,7 +6,7 @@ import type { RepoIssuesApi } from '../../repo-issues/src/api'
 import type {RepositoryCreateApi} from '../../repository-create/src/service'
 import type { Context } from '@deepseek-ai/cordis'
 import { lazy, Suspense, type ComponentType } from 'react'
-import { useParams } from 'react-router'
+import { useParams,useLocation } from 'react-router'
 import {repoConfigApi,type RepoConfigApi} from '../../repo-config/src/service'
 import type { RepoHomeTheme } from './RepoHomePage'
 import { repoHomeApi, type RepoHomeApi } from './service'
@@ -38,9 +38,10 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
     register('repo-home-register', '/:owner/:repo/members/register', ScopedMemberRegisterPage)
 
     function ScopedIssueCreatePage() {
+      const {search}=useLocation()
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
       if(!resourcePath(owner,repo,'issues/new'))return <UnsupportedRepositoryRoute/>
-      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={api}><RepoIssueCreatePage key={owner + '/' + repo} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture}/></ProjectGate>
+      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={api}><RepoIssueCreatePage key={owner + '/' + repo + search} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-home-issue-create',

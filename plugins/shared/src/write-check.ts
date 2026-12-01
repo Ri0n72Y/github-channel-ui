@@ -3,8 +3,8 @@ import {creationPath,validCreationBranch} from '../../repository-create/src/doma
 
 /** Same-tab mutation reconciliation metadata, never session authority or draft content. */
 export type WriteCheckScope = {
-  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create'|VentureWriteKind;
-  issue?:number; branch?:string; fixture?:boolean
+  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create'|'issue-create'|'channel-create'|VentureWriteKind;
+  issue?:number; branch?:string; fixture?:boolean; channel?:string
 }
 export type WriteCheck = {
   state:'pending'|'confirmed'|'pending_pr'; source?:string;
@@ -19,15 +19,16 @@ export function stableActor(value:unknown):value is number{
   return typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 }
 export function writeCheckKey(scope:WriteCheckScope):string{
-  const {actor,owner,repo,kind,issue,branch,fixture}=scope
+  const {actor,owner,repo,kind,issue,branch,fixture,channel}=scope
   if(!stableActor(actor)||!/^[a-z\d-]{1,39}$/i.test(owner)||!/^[a-z\d._-]{1,100}$/i.test(repo)||repo==='.'||repo==='..'||
-      !['comment','labour','topic-report','topic-config','repository-create',...VENTURE_KINDS].includes(kind)||
-      (fixture!==undefined&&((kind!=='repository-create'&&!VENTURE_KINDS.includes(kind))||typeof fixture!=='boolean'))||
+      !['comment','labour','topic-report','topic-config','repository-create','issue-create','channel-create',...VENTURE_KINDS].includes(kind)||
+      (fixture!==undefined&&((!['repository-create','issue-create','channel-create'].includes(kind)&&!VENTURE_KINDS.includes(kind))||typeof fixture!=='boolean'))||
       (kind==='repository-create'&&!creationPath(owner,repo))||
+      (kind==='channel-create'?(typeof channel!=='string'||!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(channel)):channel!==undefined)||
       (kind==='comment'||kind==='labour'? !stableActor(issue)||branch!==undefined:issue!==undefined)||
       (kind==='topic-config'?typeof branch!=='string'||!branch||branch.length>255||/[\x00-\x20\x7f\\]/.test(branch):branch!==undefined))
     throw Error(WRITE_CHECK_ERROR)
-  return PREFIX+(fixture?'fixture:':'')+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),kind,issue??null,branch??null])
+  return PREFIX+(fixture?'fixture:':'')+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),kind,issue??null,branch??null,...(kind==='channel-create'?[channel]:[])])
 }
 function validSource(scope:WriteCheckScope,source:unknown):source is string{
   if(typeof source!=='string'||source.length>1200||/[\s\\%]/u.test(source))return false
@@ -41,7 +42,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
     const match=/^\/issues\/([1-9]\d*)#issuecomment-([1-9]\d*)$/.exec(suffix)
     return !!match&&match[1]===String(scope.issue)&&stableActor(Number(match[2]))
   }
-  if(scope.kind==='topic-report'){
+  if(['topic-report','issue-create','channel-create'].includes(scope.kind)){
     const match=/^\/issues\/([1-9]\d*)$/.exec(suffix)
     return !!match&&stableActor(Number(match[1]))
   }
@@ -70,6 +71,8 @@ export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteChe
       const match=typeof record.source==='string'?/\/issues\/([1-9]\d*)(?:#issuecomment-([1-9]\d*))?$/.exec(record.source):null
       if(!match||match[1]!==String(record.issueNumber)||record.state==='confirmed'&&!stableActor(Number(match[2])))throw Error(WRITE_CHECK_ERROR)
     }else if(record.source!==undefined&&(record.state==='pending'||typeof record.source==='string'&&!/#issuecomment-[1-9]\d*$/.test(record.source)))throw Error(WRITE_CHECK_ERROR)
+  }else if(scope.kind==='issue-create'||scope.kind==='channel-create'){
+    if(record.operation!==undefined||record.state==='pending_pr'||(record.issueNumber!==undefined?!stableActor(record.issueNumber)||typeof record.source!=='string'||!record.source.endsWith('/issues/'+record.issueNumber):record.source!==undefined)||record.state==='confirmed'&&record.issueNumber===undefined)throw Error(WRITE_CHECK_ERROR)
   }else if(record.operation!==undefined||record.issueNumber!==undefined)throw Error(WRITE_CHECK_ERROR)
   if(record.state==='pending_pr'){
     if(!['topic-config','venture-config','venture-init','venture-member'].includes(scope.kind)||typeof record.source!=='string'||!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(record.source)||
