@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto'
 import { readSession, oauthConfig, seal, unseal } from '../../github-access/server/_oauth.mjs'
-import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError, requirePersonalInstallation, assertSamePersonalActor } from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
 import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
 import { paramsFor, pathFor, reply, readFailureDetails } from '../../github-access/server/_repository-access.mjs'
@@ -82,11 +82,15 @@ export async function githubRequest(fetcher, token, path, init = {}, missing = f
 }
 
 /** @summary Resolve the OAuth actor, target repository role and actual App Installation permissions. */
-export async function inspectActor({ owner, repo, token, fetcher, resolve = resolveInstalledRepository }) {
+export async function inspectActor({ owner, repo, token, fetcher, resolve = resolveInstalledRepository, personalActor, readOnlyCheck=false }) {
   const installed = await resolve({ owner, repo, fetcher })
   const user = (await githubRequest(fetcher, token, '/user')).data
   if (!Number.isSafeInteger(user?.id) || user.id<=0 || !/^[a-z\d-]{1,39}$/i.test(user.login || '')) {
     deny('OAuth 用户身份验证失败', 401, 'unauthenticated')
+  }
+  if(!readOnlyCheck){
+    if(personalActor)assertSamePersonalActor(user,personalActor)
+    else await requirePersonalInstallation({token,actor:user,fetcher})
   }
 
   const expected = (owner + '/' + repo).toLowerCase()
@@ -591,12 +595,12 @@ export function createVentureConfigHandler(deps={}){
         return reply({...snapshot,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)
-      const context=await contextFn(request,{dynamicInstallation:true})
-      if(context.error){const data=await context.error.json();return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
+      const context=await contextFn(request,{dynamicInstallation:true,allowInitializationCheck:!deps.publication})
+      if(context.error){const data=await context.error.clone().json();if(typeof data.state==='string'&&data.state.startsWith('account_installation_'))return context.error;return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
       const {body,token}=context
       const actions=deps.publication?['publish_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize']
       if(!actions.includes(body.action))deny('未知 Venture 操作')
-      const args={owner:body.owner,repo:body.repo,token,fetcher,resolve}
+      const args={owner:body.owner,repo:body.repo,token,fetcher,resolve,personalActor:context.personalActor,readOnlyCheck:body.action==='check_initialize'&&!deps.publication}
       const actor=await inspectActor(args);scope(body,actor)
       if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
       const current=await currentSource({...args,actor});assertBase(body,current)

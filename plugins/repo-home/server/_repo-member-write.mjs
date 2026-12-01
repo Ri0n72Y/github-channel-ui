@@ -8,9 +8,10 @@ import {inspectActor,currentSource,capability,requireSourceIssue,githubRequest,s
 
 const deny=(message,status=403)=>{throw new IssueAccessError(message,status)}
 /** Reuse Venture's verified actor/installation/default source and rule checks before issuing a Bot token. */
-export async function memberWriteCapability({owner,repo,branch,userToken}){
-  const args={owner,repo,token:userToken,fetcher:fetch}
+export async function memberWriteCapability({owner,repo,branch,userToken,personalActor}){
+  const args={owner,repo,token:userToken,fetcher:fetch,personalActor}
   const actor=await inspectActor(args)
+  args.personalActor=actor.user
   if(!actor.userPermissions.admin)deny('当前用户没有成员维护权限')
   if(actor.appPermissions.contents!=='write')deny('缺少 Contents:write 权限')
   const source=await currentSource({...args,actor})
@@ -48,7 +49,7 @@ export async function registerMember(verified,branch,rawInput){
   }
   const id=randomUUID(),expectedActor=verified.user.id
   for(let attempt=0;attempt<3;attempt++){
-    const current=await memberWriteCapability({owner:verified.args.owner,repo:verified.args.repo,branch,userToken:verified.args.token})
+    const current=await memberWriteCapability({owner:verified.args.owner,repo:verified.args.repo,branch,userToken:verified.args.token,personalActor:verified.args.personalActor})
     if(current.user.id!==expectedActor||current.repositoryId!==verified.repositoryId||current.branch!==branch||
       current.protectedBranch!==verified.protectedBranch)deny('操作者、仓库或分支保护状态已变化',409)
     let text

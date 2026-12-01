@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { oauthConfig,readSession } from '../../github-access/server/_oauth.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
-import { resolveInstalledRepository, ProbeError, isGitHubRateLimited } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, isGitHubRateLimited, requirePersonalInstallation, assertSamePersonalActor, personalInstallationRejection } from '../../github-access/server/_installation-probe.mjs'
 import { parseTopicYaml } from '../src/domain.mjs'
 import { reply, encodedContent, TopicFetchError } from './_topic.mjs'
 import { topicSourceStore } from './_topic-source.mjs'
@@ -95,7 +95,7 @@ async function effectiveRules(fetcher, base, branch, token) {
     throw error('分支规则无法完整核验，拒绝写入', 409)
   return rules
 }
-async function verifyActor(fetcher, owner, repo, token, installationResolver) {
+async function verifyActor(fetcher, owner, repo, token, installationResolver,personalActor) {
   const base = pathFor(owner, repo)
   const installed = await installationResolver({ owner, repo, fetcher })
   const app = await requestGitHub(fetcher,
@@ -108,6 +108,8 @@ async function verifyActor(fetcher, owner, repo, token, installationResolver) {
   if (!Number.isSafeInteger(actor?.id) ||
       !/^[a-z\d-]{1,39}$/i.test(actor?.login || ''))
     throw error('无法核实 GitHub OAuth 用户身份', 401)
+  if(personalActor)assertSamePersonalActor(actor,personalActor)
+  else await requirePersonalInstallation({token,actor,fetcher})
   const target = await requestGitHub(fetcher, base, token)
   if (target?.private !== false ||
       target.full_name?.toLowerCase() !== (owner + '/' + repo).toLowerCase() ||
@@ -184,7 +186,7 @@ async function findPendingTopicPull(fetcher, base, owner, repo, branch, workBran
   return {pr,fileSha:saved.file.sha}
 }
 /** @summary Direct commit only on verified unprotected branches; PR elsewhere. */
-async function save({ body, token, fetcher, installationResolver }) {
+async function save({ body, token, fetcher, installationResolver,personalActor }) {
   const text = body.content
   if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > LIMIT)
     throw error('Topic YAML 内容为空或超出 64 KiB', 400)
@@ -195,7 +197,7 @@ async function save({ body, token, fetcher, installationResolver }) {
       body.expectedFileSha !== null && !SHA.test(body.expectedFileSha || ''))
     throw error('必须确认写入并携带当前 HEAD/文件 SHA', 400)
   const { base, branch, appPermissions } = await verifyActor(fetcher, body.owner, body.repo,
-    token, installationResolver)
+    token, installationResolver,personalActor)
   const current = await sourceState(fetcher, base, branch, token)
   const rules = await effectiveRules(fetcher, base, branch, token)
   if (current.headSha !== body.expectedHeadSha ||
@@ -286,6 +288,7 @@ async function readCapability(request,fetcher,installationResolver){
     if(protectedBranch&&appPermissions.pull_requests!=='write')throw error('App Installation 尚无 Pull requests:write 授权',403)
     return reply({state:'ready',target:owner+'/'+repo,branch,headSha:current.headSha,fileSha:current.file?.sha??null,mode:protectedBranch?'pr':'commit',canSave:true})
   }catch(caught){
+    if(caught instanceof ProbeError&&caught.state?.startsWith('account_installation_'))return personalInstallationRejection(caught)
     const status=Number.isSafeInteger(caught?.status)&&caught.status>=400&&caught.status<=599?caught.status:502
     return reply({state:'rejected',error:caught instanceof Error?caught.message:'Topic 管理权限无法确认'},status)
   }
@@ -305,7 +308,7 @@ export function createTopicConfigEndpoint({
       if (context.error) return context.error
       try {
         const result = await save({body:context.body,token:context.token,
-          fetcher,installationResolver})
+          fetcher,installationResolver,personalActor:context.personalActor})
         if (result.state === 'committed') invalidate(context.body.owner,context.body.repo)
         return reply(result)
       } catch (caught) {

@@ -4,7 +4,7 @@ import {validCreationActor,creationPath,validDescription,parseCreationReceipt,ty
 export type CreationUser=CreationActor&{avatarUrl:string|null}
 // Only the creation endpoint's explicit, consistent rejection contract can release a pending write.
 const rejectionStatus:Readonly<Record<string,readonly number[]>>=Object.freeze({
-  rejected:[400,401,403,405,413,415],actor_changed:[403],name_conflict:[422],
+  account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],rejected:[400,401,403,405,413,415],actor_changed:[403],name_conflict:[422],
   validation:[422],rate_limited:[429],preflight_failed:[502,503],
 })
 function unknownCreation(){return requestFailure('仓库创建结果尚未确认，请先在 GitHub 核查。',502,{outcomeUnknown:true})}

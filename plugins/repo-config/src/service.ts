@@ -402,7 +402,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
     }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
     if(!response.ok){
       const initAction=['initialize','resume_initialize','check_initialize'].includes(action)
-      const rejection:Record<string,readonly number[]>={rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],unauthenticated:[401],permission_denied:[403],user_permission_missing:[403],repo_access_required:[403],actor_changed:[403],invalid_target:[400,409],stale_preview:[409],permission_check_failed:[409,502],protection_unknown:[409,502],
+      const rejection:Record<string,readonly number[]>={account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],unauthenticated:[401],permission_denied:[403],user_permission_missing:[403],repo_access_required:[403],actor_changed:[403],invalid_target:[400,409],stale_preview:[409],permission_check_failed:[409,502],protection_unknown:[409,502],
         ...(action!=='sync_labels'?{source_invalid:[409]}:{}),
         ...(initAction?{invalid_import:[422],snapshot_incomplete:[409]}:{}),
         ...(action==='save_config'||initAction?{invalid_config:[422]}:{}),

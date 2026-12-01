@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { oauthConfig, readSession, oauthHeaders, seal, unseal } from '../../github-access/server/_oauth.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
-import { resolveInstalledRepository, ProbeError } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, requirePersonalInstallation, personalInstallationRejection } from '../../github-access/server/_installation-probe.mjs'
 
 const GH = 'https://api.github.com'
 const MAX_BYTES = 128 * 1024
@@ -283,6 +283,8 @@ export function createTopicReportEndpoint({
         }
       }
 
+      try{await requirePersonalInstallation({token:session.token,fetcher})}
+      catch(error){return personalInstallationRejection(error)}
       const installed = await allowedInstallation({
         fetcher, token: session.token, owner, repo, installationResolver,
       })

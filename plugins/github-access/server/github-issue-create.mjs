@@ -29,11 +29,12 @@ const sameSource=(a,b)=>a.branch===b.branch&&a.headSha===b.headSha&&a.fileSha===
 export default {async fetch(request){
   const context=await writeContext(request,{dynamicInstallation:true})
   if(context.error){
-    const body=await context.error.json()
+    const body=await context.error.clone().json()
+    if(typeof body.state==='string'&&body.state.startsWith('account_installation_'))return context.error
     const status=context.error.status
     return reject(typeof body.error==='string'?body.error:'创建前核验失败',status,status>=500?'preflight_failed':'rejected',body.relogin===true?{relogin:true}:{})
   }
-  const {body,token,repository}=context,{owner,repo,channel}=body
+  const {body,token,repository,personalActor}=context,{owner,repo,channel}=body
   if(typeof body.title!=='string'||!body.title.trim()||body.title.length>256||typeof body.body!=='string'||body.body.length>20000)
     return reject('标题须为 1–256 字，正文不超过 20000 字',400)
   if(channel!==undefined&&(typeof channel!=='string'||!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(channel)||body.title.trim()!==channel.slice(8)||!body.body.trim()))
@@ -43,9 +44,9 @@ export default {async fetch(request){
   let project
   try{
     if(channel&&repository?.permissions?.admin!==true)return reject('仅管理员可新建频道',403)
-    const currentUser=(await read({},'/user')).data
+    const currentUser=personalActor
     if(!positive(currentUser?.id)||currentUser.id!==body.actorId)return reject('GitHub 账号已变化，请重新核验',403,'actor_changed')
-    const args={owner,repo,token,fetcher:fetch}
+    const args={owner,repo,token,fetcher:fetch,personalActor}
     const actor=channel?await inspectActor(args):null
     if(actor&&(!actor.userPermissions.admin||actor.appPermissions.issues!=='write'||actor.repositoryId!==repository.id))
       return reject('管理员或 App 写入权限未确认',403)

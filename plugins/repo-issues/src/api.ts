@@ -130,7 +130,7 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
     catch{throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502)}
     const data=record(payload)
     if(!response.ok){
-      const allowed:Record<string,number[]>={rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],invalid_actor:[400],actor_changed:[403],project_unavailable:[409],stale_preview:[409],channel_already_active:[409]}
+      const allowed:Record<string,number[]>={account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],invalid_actor:[400],actor_changed:[403],project_unavailable:[409],stale_preview:[409],channel_already_active:[409]}
       const state=typeof data?.state==='string'?data.state:''
       const active=state==='channel_already_active'
       const match=active&&channel&&typeof data?.path==='string'?/^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d*)$/.exec(data.path):null
