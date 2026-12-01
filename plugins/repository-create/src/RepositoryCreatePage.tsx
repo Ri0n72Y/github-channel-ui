@@ -8,6 +8,7 @@ import {definitiveCreationRejection,type CreationUser,type RepositoryCreateApi} 
 import type {CreationReceipt} from './domain.mjs'
 import {useCreationSession} from './useCreationSession'
 import {displayBranchKey} from '../../repo-home/src/service'
+import {ExternalIcon} from '../../shared/src/Presentation'
 import styles from './repository-create.module.css'
 type Item={scope:WriteCheckScope;record:WriteCheck}
 export default function RepositoryCreatePage({api,fixture=false}:{api:RepositoryCreateApi;fixture?:boolean}){
@@ -133,56 +134,71 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     catch{setStorageError(WRITE_CHECK_ERROR)}
   }
   return <main className={styles.page}>
-    {!pending&&<button className={styles.back} type="button" onClick={cancel}>‹ 返回打开项目</button>}
-    <header><h1>创建公开仓库</h1><p>在你的 GitHub 个人账号下创建项目仓库。</p></header>
+    <nav className={styles.breadcrumb} aria-label="面包屑">
+      {pending?<span>打开项目</span>:<button type="button" onClick={cancel}>打开项目</button>}
+      <span aria-hidden="true">/</span><span aria-current="page">创建项目</span>
+    </nav>
+    <header className={styles.heading}><h1>创建项目</h1></header>
     <section className={styles.panelShell}>
-    {session.checking?<p role="status">正在核验 GitHub 账号…</p>:
-      !user?<div className={styles.panel}>{(session.error||error)&&<p role="alert">{session.error||error}</p>}
-        {session.error?<button type="button" onClick={session.refresh}>重新核验账号</button>:
-          <a href={loginHref('/repository-create')}>登录 GitHub</a>}</div>:
+    {session.checking?<p role="status" className={styles.panel}>正在核验 GitHub 账号…</p>:
+      !user?<div className={styles.panel}>
+        {(session.error||error)&&<p role="alert" className={styles.error}>{session.error||error}</p>}
+        <div className={styles.login}>
+          {session.error?<><p>暂时无法核验项目所属账号。</p><button type="button" onClick={session.refresh}>重新核验账号</button></>:
+            <><p>登录 GitHub 后，在你的个人账号下创建项目。</p><a className={styles.textAction} href={loginHref('/repository-create')}>登录 GitHub</a></>}
+        </div>
+      </div>:
       <form className={styles.panel} onSubmit={event=>void submit(event)} noValidate>
         <div className={styles.account}>
-          {user.avatarUrl&&!avatarFailed?<img className={styles.avatar} src={user.avatarUrl} alt="" onError={()=>setAvatarFailed(true)}/>:
-            <span className={styles.avatar} aria-hidden="true">{user.login.slice(0,1).toUpperCase()}</span>}
-          <div className={styles.accountText}><small>当前创建账号</small><strong>@{user.login}</strong><small>个人账号 · 仓库归属固定</small></div>
-          <span className={styles.tag}>公开仓库</span>
+          <div className={styles.identity}>
+            {user.avatarUrl&&!avatarFailed?<img className={styles.avatar} src={user.avatarUrl} alt="" onError={()=>setAvatarFailed(true)}/>:
+              <span className={styles.avatar} aria-hidden="true">{user.login.slice(0,1).toUpperCase()}</span>}
+            <div className={styles.accountText}><small>项目所属账号</small><strong>@{user.login}</strong></div>
+          </div>
+          <span className={styles.tag}><span aria-hidden="true">◎</span> 公开项目</span>
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
-        {permissionBlocked&&<button type="button" onClick={session.refresh}>重新核验账号</button>}
-        {confirmedHere&&<section role="status" className={styles.initial}>
+        {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}
+        {confirmedHere&&<section role="status" className={styles.notice+' '+styles.confirmed}>
           <strong>仓库已创建：{confirmedHere.full_name}</strong>
           <p>核查记录保存失败，当前页面已确认创建成功。离开后可能需要重新核查，禁止重复提交。</p>
           <p>默认分支：{confirmedHere.default_branch}</p>
-          <p><Link to={confirmedHere.path}>打开已创建仓库</Link> · <a href={confirmedHere.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>
+          <div className={styles.row}><Link to={confirmedHere.path}>打开已创建仓库</Link><a href={confirmedHere.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
         </section>}
-        {records.filter(item=>item.record.state==='pending'&&item.scope.repo.toLowerCase()!==confirmedHere?.name.toLowerCase()).map(({scope})=><section key={scope.repo} className={styles.initial} role="status">
-          <strong>创建结果尚未确认</strong><p>{scope.owner}/{scope.repo} · 请先核查目标仓库，不要重复创建。</p>
-          <p><a href={'https://github.com/'+scope.owner+'/'+scope.repo} target="_blank" rel="noopener noreferrer">在 GitHub 核查</a></p>
-          <button type="button" disabled={checking||pending} onClick={()=>void check(scope)}>重新检查</button>
+        {records.filter(item=>item.record.state==='pending'&&item.scope.repo.toLowerCase()!==confirmedHere?.name.toLowerCase()).map(({scope})=><section key={scope.repo} className={styles.notice} role="status">
+          <strong>暂时无法确认项目是否创建成功</strong><p>{scope.owner}/{scope.repo}</p>
+          <small>请先在 GitHub 核查目标项目，避免重复创建。</small>
+          <div className={styles.row}>
+            <a href={'https://github.com/'+scope.owner+'/'+scope.repo} target="_blank" rel="noopener noreferrer">在 GitHub 核查 <ExternalIcon/></a>
+            <button className={styles.icon+' '+styles.ghost} type="button" aria-label={'重新检查项目 '+scope.owner+'/'+scope.repo} title="重新检查项目" disabled={checking||pending} onClick={()=>void check(scope)}><span aria-hidden="true">↻</span></button>
+            <button type="button" disabled={checking||pending} onClick={()=>acknowledge(scope)}>我已核查，允许再次提交</button>
+          </div>
           {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有仓库（创建来源未确认）</Link>}</p>}
-          <button type="button" disabled={checking||pending} onClick={()=>acknowledge(scope)}>我已核查，允许再次提交</button>
         </section>)}
-        {matching?.record.state==='confirmed'&&<p role="status">此目标已创建。 <Link to={'/'+matching.scope.owner+'/'+matching.scope.repo}>打开已创建仓库</Link> · <a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>}
-        <div className={styles.fieldGrid}><div className={styles.fieldStack}>
-          <div className={styles.field}><label htmlFor="repository-name">仓库名称（必填）</label>
+        {matching?.record.state==='confirmed'&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>此目标已创建。</strong><div className={styles.row}><Link to={'/'+matching.scope.owner+'/'+matching.scope.repo}>打开已创建仓库</Link><a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div></section>}
+        <div className={styles.divider}/>
+        <div className={styles.fieldGrid}>
+          <div className={styles.field}><label htmlFor="repository-name">项目名称 <small>（必填）</small></label>
             <input ref={nameRef} id="repository-name" value={name} maxLength={100} required disabled={pending}
               aria-invalid={Boolean(nameError)} aria-describedby={'repository-preview repository-name-help'+(nameError?' repository-name-error':'')}
               onChange={e=>{setName(e.target.value);setNameError('')}}/>
             <small id="repository-preview" className={styles.wrap}>github.com/{user.login}/{name}</small>
-            <small id="repository-name-help">1–100 个字母、数字、点、下划线或连字符。</small>
+            <small id="repository-name-help">1–100 个英文字母、数字、点、下划线或连字符</small>
             {nameError&&<p id="repository-name-error" className={styles.error} role="alert">{nameError}</p>}
           </div>
-          <div className={styles.field}><div className={styles.labelLine}><label htmlFor="repository-description">简介（选填）</label><small>{Array.from(description).length} / {DESCRIPTION_LIMIT}</small></div>
-            <textarea id="repository-description" value={description} disabled={pending}
+          <div className={styles.field}><div className={styles.labelLine}><label htmlFor="repository-description">项目简介 <small>（选填）</small></label><small>{Array.from(description).length} / {DESCRIPTION_LIMIT}</small></div>
+            <textarea id="repository-description" value={description} rows={2} placeholder="你想做什么项目？" disabled={pending}
               onChange={e=>setDescription(Array.from(e.target.value).slice(0,DESCRIPTION_LIMIT).join(''))}/>
-            <small>可在 GitHub 中继续完善项目说明。</small>
-          </div></div>
-          <aside className={styles.initial} aria-label="固定初始化选项"><h2>初始内容</h2><p>✓ 初始化 README</p><p>✓ 启用 Issues</p><small>仓库将公开，任何人都可以阅读。默认不添加许可证。</small></aside>
+          </div>
         </div>
-        <small>离开页面或重新登录前，请复制尚未提交的草稿。</small>
-        <div className={styles.actions}>
-          {!pending&&<button type="button" onClick={cancel}>取消</button>}
-          <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)}>{pending?'正在创建…':'创建公开仓库'}</button>
+        <div className={styles.divider}/>
+        <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success} aria-hidden="true">✓</span> 项目介绍</span><span><span className={styles.success} aria-hidden="true">✓</span> 项目讨论</span></div>
+        <div className={styles.footer}>
+          <small>项目保存在 GitHub，任何人均可阅读。默认不设置作品使用许可。<br/>离开或重新登录前，请复制尚未提交的内容。</small>
+          <div className={styles.actions}>
+            {!pending&&<button className={styles.ghost} type="button" onClick={cancel}>取消</button>}
+            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)}>{pending?'正在创建…':<><span aria-hidden="true">＋</span> 创建项目</>}</button>
+          </div>
         </div>
       </form>}
     </section>

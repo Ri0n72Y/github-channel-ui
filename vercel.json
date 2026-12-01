@@ -103,7 +103,8 @@
       "fix/bfcache-runtime-20261130": false,
       "feat/repository-create-20261130": false,
       "feat/venture-module-20261201": false,
-      "fix/config-v3-navigation-20261201": false
+      "fix/config-v3-navigation-20261201": false,
+      "fix/repository-create-v5-20261201": false
     }
   }
 }
