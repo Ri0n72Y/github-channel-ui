@@ -11,7 +11,7 @@ const deny=(message,status=403)=>{throw new IssueAccessError(message,status)}
 export async function memberWriteCapability({owner,repo,branch,userToken}){
   const args={owner,repo,token:userToken,fetcher:fetch}
   const actor=await inspectActor(args)
-  if(!actor.canPush)deny('当前用户没有成员维护权限')
+  if(!actor.userPermissions.admin)deny('当前用户没有成员维护权限')
   if(actor.appPermissions.contents!=='write')deny('缺少 Contents:write 权限')
   const source=await currentSource({...args,actor})
   if(source.state!=='ready')deny('请先初始化或修复 Venture 配置',409)
@@ -20,7 +20,7 @@ export async function memberWriteCapability({owner,repo,branch,userToken}){
   const cap=await capability(args,actor,source)
   if(!cap.canSaveConfig)deny('缺少 Pull requests:write 或 Venture 成员维护权限')
   const confirmed=await inspectActor(args)
-  if(confirmed.user.id!==actor.user.id||confirmed.repositoryId!==actor.repositoryId||confirmed.installationId!==actor.installationId||!confirmed.canPush||confirmed.appPermissions.contents!=='write'||cap.protectedBranch&&confirmed.appPermissions.pull_requests!=='write')deny('成员维护授权已变化')
+  if(confirmed.user.id!==actor.user.id||confirmed.repositoryId!==actor.repositoryId||confirmed.installationId!==actor.installationId||!confirmed.userPermissions.admin||confirmed.appPermissions.contents!=='write'||cap.protectedBranch&&confirmed.appPermissions.pull_requests!=='write')deny('成员维护授权已变化')
   return {...actor,...cap,base:pathFor(owner,repo),branch:source.branch,branchHead:source.headSha,
     fileSha:source.fileSha,source,args,actor,cap}
 }

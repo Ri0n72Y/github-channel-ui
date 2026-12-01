@@ -83,11 +83,12 @@ export async function writeContext(request, { dynamicInstallation = false } = {}
 
   const session = readSession(request)
   if (!session) return { error: json({ error: '请先登录 GitHub', relogin: true }, 401) }
-  let installation = process.env.GITHUB_INSTALLATION_ID
+  let installation = process.env.GITHUB_INSTALLATION_ID, repositoryId
   if (dynamicInstallation) {
     try {
       const resolved = await resolveInstalledRepository({ owner: body.owner, repo: body.repo })
       installation = String(resolved.installationId)
+      repositoryId=resolved.repositoryId
     } catch (error) {
       if (error instanceof ProbeError) return { error: json({ error: error.message }, error.status) }
       return { error: json({ error: 'Installation verification unavailable' }, 502) }
@@ -106,7 +107,7 @@ export async function writeContext(request, { dynamicInstallation = false } = {}
       }
       const data = await response.json()
       if (!Array.isArray(data.repositories)) return { error: json({ error: 'GitHub 安装仓库响应异常' }, 502) }
-      const repository=data.repositories.find(item => item.full_name?.toLowerCase() === expected && !item.private)
+      const repository=data.repositories.find(item => item.full_name?.toLowerCase() === expected && item.private===false && (!dynamicInstallation||item.id===repositoryId))
       if (repository) return { body, token: session.token, repository }
       if (data.repositories.length < 100) break
       if (page === 5) return { error: json({ error: '仓库列表超出验证上限' }, 409) }

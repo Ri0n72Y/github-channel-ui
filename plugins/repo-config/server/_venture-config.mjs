@@ -190,11 +190,11 @@ export async function capability(args,actor,current){
   const rules=await readBranchRules({...args,branch:current.branch})
   const protectedBranch=selected.protected||rules.length>0
   return {state:'ready',user:actor.user,branch:current.branch,branchHead:current.headSha,
-    protectedBranch,canSaveConfig:actor.canPush&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
-    canInitialize:actor.canPush&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
-    canPublish:actor.canPush&&actor.appPermissions.issues==='write',
-    canCreateLabels:actor.canPush&&actor.appPermissions.issues==='write',
-    canRemoveLabels:actor.canTriage&&actor.appPermissions.issues==='write',
+    protectedBranch,canSaveConfig:actor.userPermissions.admin&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canInitialize:actor.userPermissions.admin&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canPublish:actor.userPermissions.admin&&actor.appPermissions.issues==='write',
+    canCreateLabels:actor.userPermissions.admin&&actor.appPermissions.issues==='write',
+    canRemoveLabels:actor.userPermissions.admin&&actor.appPermissions.issues==='write',
     userPermissions:actor.userPermissions,appPermissions:actor.appPermissions}
 }
 async function inspectIssue(args,number){
@@ -393,7 +393,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const now=await currentSource({...args,actor});assertBase(body,now)
     const fresh=await capability(args,actor,now)
     const verified=await inspectActor(args)
-    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!fresh.canInitialize||!verified.canPush||verified.appPermissions.issues!=='write'||verified.appPermissions.contents!=='write')deny('初始化权限已变化',403,'permission_denied')
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!fresh.canInitialize||!verified.userPermissions.admin||verified.appPermissions.issues!=='write'||verified.appPermissions.contents!=='write')deny('初始化权限已变化',403,'permission_denied')
     let result
     try{
       result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
@@ -411,7 +411,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
   try{
     confirmed.receipt=receiptFor(args,actor,issue,operation)
     const verified=await inspectActor(args)
-    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.canPush||verified.appPermissions.issues!=='write')deny('锁定权限已变化',403,'permission_denied')
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.userPermissions.admin||verified.appPermissions.issues!=='write')deny('锁定权限已变化',403,'permission_denied')
     if(!issue.locked)await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/lock',jsonInit('PUT',{}))
     const locked=validateInitIssue(await inspectIssue(args,issue.number),args,actor,operation)
     if(!locked.locked)throw Error('运营 Issue 锁定尚未确认')
@@ -430,7 +430,7 @@ async function publish(args,body,actor,cap,current){
   const latest=await currentSource({...args,actor});assertBase(body,latest)
   await requireSourceIssue(args,issue.number,{open:true})
   const verified=await inspectActor(args)
-  if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.canPush||verified.appPermissions.issues!=='write')deny('运营发布权限已变化',403,'permission_denied')
+  if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.userPermissions.admin||verified.appPermissions.issues!=='write')deny('运营发布权限已变化',403,'permission_denied')
   let response
   try{
     response=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/comments',
@@ -460,17 +460,19 @@ async function venturePreview(args,access,read){
 }
 async function syncChannel(args,body,actor,cap,current){
   if(current.state!=='ready'||!Object.hasOwn(current.namespaces,'channel'))deny('当前 Venture 不管理 Channel',409)
-  if(actor.appPermissions.issues!=='write')deny('缺少 Issues:write',403)
+  if(actor.userPermissions.admin!==true||actor.appPermissions.issues!=='write')deny('缺少管理员或 Issues:write 权限',403)
+  await requireSourceIssue(args,current.config.updates)
   const preview=await venturePreview(args,{},userRead(args.fetcher,args.token))
   assertBase(body,preview)
   if(!preview.plan||!preview.snapshotId||preview.snapshotId!==body.previewId)deny('Channel 快照已变化',409,'stale_preview')
-  const plan=preview.plan
+  if(body.createOnly!==undefined&&body.createOnly!==true)deny('无效标签同步模式',400)
+  const plan=body.createOnly===true?{...preview.plan,removeIssueLabels:[],requiresConfirmation:false}:preview.plan
   if(plan.createLabels.length&&!cap.canCreateLabels||plan.removeIssueLabels.length&&!cap.canRemoveLabels)deny('Channel Label 权限不足',403)
   if(plan.requiresConfirmation&&body.confirmRemovals!==true)deny('清理关联需要明确确认',400,'confirmation_required')
   const base=pathFor(args.owner,args.repo),createdLabels=[],removedAssociations=[]
   const verify=async()=>{
     const verified=await inspectActor(args)
-    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||verified.appPermissions.issues!=='write'||plan.createLabels.length&&!verified.canPush||plan.removeIssueLabels.length&&!verified.canTriage)deny('Channel 同步权限已变化',403)
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||verified.appPermissions.issues!=='write'||plan.createLabels.length&&!verified.userPermissions.admin||plan.removeIssueLabels.length&&!verified.userPermissions.admin)deny('Channel 同步权限已变化',403)
     const now=await currentSource({...args,actor});assertBase(body,now)
     if(now.state!=='ready'||!Object.hasOwn(now.namespaces,'channel'))deny('Channel 配置已变化',409)
   }
@@ -498,8 +500,8 @@ async function syncChannel(args,body,actor,cap,current){
       removedAssociations.push({number:group.number,label:name})
     }
     const after=await venturePreview(args,{},userRead(args.fetcher,args.token));assertBase(body,after)
-    if(after.state!=='ready'||after.plan?.hasChanges)throw Error('Channel 同步回读仍存在差异')
-    return {state:'ready',createdLabels,removedAssociations,plan:after.plan}
+    if(body.createOnly===true?(!after.plan||after.plan.createLabels.length>0):(after.state!=='ready'||after.plan?.hasChanges))throw Error('Channel 同步回读仍存在差异')
+    return {state:body.createOnly===true&&after.plan?.hasChanges?'sync_pending':'ready',createdLabels,removedAssociations,plan:after.plan}
   }catch(error){return {state:'partial_failure',error:error.message,createdLabels,removedAssociations,failed:[{kind:'verify_channel',error:error.message,...(error.retryAfter?{retryAfter:error.retryAfter}:{})}],requiresRefresh:true,outcomeUnknown:true}}
 }
 async function summary(args,access,read){
@@ -551,24 +553,23 @@ export function createVentureConfigHandler(deps={}){
         const {owner,repo}=paramsFor(request),view=query.get('view')||'summary'
         const args={owner,repo,fetcher,resolve}
         if(!['summary','venture','import','capability'].includes(view))deny('未知配置入口')
+        let session
+        try{session=sessionFn(request)}catch{}
+        if(!session?.token)deny('请先登录后管理项目设置',401,'unauthenticated')
+        const privateArgs={...args,token:session.token}
+        const actor=await inspectActor(privateArgs)
+        if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
         const access=await accessFactory({owner,repo,permissions:view==='summary'?['contents']:['contents','issues']})
+        if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')
         if(view==='summary')return reply(await summary(args,access,read),200,access)
         const snapshot=view==='venture'?await venturePreview(args,access,read):await readVentureSource(access,owner,repo,{read})
-        let cap={state:'unauthenticated',canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false},imported
-        if(access.repositoryAccess==='installed'){
-          let session
-          try{session=sessionFn(request)}catch{}
-          if(session?.token){
-            try{
-              const privateArgs={...args,token:session.token}
-              const actor=await inspectActor(privateArgs)
-              const current=await currentSource({...privateArgs,actor})
-              if(current.branch!==snapshot.branch||current.headSha!==snapshot.headSha||current.fileSha!==snapshot.fileSha)deny('配置版本已变化，请刷新',409)
-              cap=await capability(privateArgs,actor,current)
-              if(view==='import'&&current.state==='config_missing'&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor})
-            }catch(error){cap={state:error.state||'error',error:error.message,canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
-          }
-        }else cap={...cap,state:'repo_access_required'}
+        let cap,imported
+        try{
+          const current=await currentSource({...privateArgs,actor})
+          if(current.branch!==snapshot.branch||current.headSha!==snapshot.headSha||current.fileSha!==snapshot.fileSha)deny('配置版本已变化，请刷新',409)
+          cap=await capability(privateArgs,actor,current)
+          if(view==='import'&&current.state==='config_missing'&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor})
+        }catch(error){cap={state:error.state||'error',error:error.message,canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
         return reply({...snapshot,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)
@@ -579,6 +580,7 @@ export function createVentureConfigHandler(deps={}){
       if(!actions.includes(body.action))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve}
       const actor=await inspectActor(args);scope(body,actor)
+      if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
       const current=await currentSource({...args,actor});assertBase(body,current)
       const cap=await capability(args,actor,current)
       if(['initialize','resume_initialize','check_initialize'].includes(body.action))return reply(await initialize(args,body,actor,cap,current,body.action==='resume_initialize',body.action==='check_initialize'))

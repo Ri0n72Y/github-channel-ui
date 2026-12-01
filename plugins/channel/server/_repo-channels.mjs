@@ -1,6 +1,6 @@
 import { IssueAccessError } from '../../github-access/server/_issue-access.mjs'
 import { paramsFor, publicAccessFor, pathFor, readRepo, reply, issueError } from '../../github-access/server/_repository-access.mjs'
-import {readVentureSource} from '../../repo-home/server/_venture-source.mjs'
+import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
 import { selectChannelIssues } from '../src/domain.mjs'
 
 const NEXT = /<[^>]+>;\s*rel="next"/
@@ -20,9 +20,9 @@ export function createRepoChannelsHandler({
         const {owner,repo}=paramsFor(request)
         if(new URL(request.url).searchParams.has('branch'))throw new IssueAccessError('Channel 只使用仓库实际默认分支',400)
         const base=pathFor(owner,repo),access=await accessFactory(owner,repo)
-        const config=await readVentureSource(access,owner,repo,{read})
+        const config=await requireProjectReady(access,owner,repo,{read})
         const {branch,headSha}=config
-        if(config.state!=='ready')return reply({state:config.state,channels:[],branch,headSha},200,access)
+        if(config.sourceChannelConflict)throw new IssueAccessError('运营讨论存在频道标签冲突，请管理员核查',409,'source_invalid')
         if (!Array.isArray(config.namespaces.channel) ||
             config.namespaces.channel.length === 0) return reply({
           state: 'no_channels', channels: [], branch, headSha,
@@ -39,7 +39,7 @@ export function createRepoChannelsHandler({
           const hasNext = NEXT.test(result.link || '')
           if (!hasNext) {
             let channels
-            try { channels = selectChannelIssues(config, issues) }
+            try { channels = selectChannelIssues(config, issues.filter(issue=>issue?.number!==config.config.updates)) }
             catch { throw new IssueAccessError('GitHub Channel Issue 数据无效或重复', 502) }
             return reply({ state: 'ready', branch, headSha,
               channels, scannedIssues: issues.length, pages: page }, 200, access)

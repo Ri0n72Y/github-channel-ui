@@ -33,7 +33,7 @@ export function issueError(error) {
   return Response.json({ error: error instanceof ProbeError || error instanceof IssueAccessError
     ? error.message : 'Issue service temporarily unavailable',
     ...((error instanceof ProbeError || error instanceof IssueAccessError) && error.state ? { state: error.state } : {}) },
-    { status, headers: { 'Cache-Control': 'no-store', ...(status === 429 ? error.rateLimitHeaders : {}) } })
+    { status, headers: { 'Cache-Control': 'no-store', ...repositoryAccessHeaders(error), ...(status === 429 ? error.rateLimitHeaders : {}) } })
 }
 
 async function makeRequest(fetcher, url, init) {
