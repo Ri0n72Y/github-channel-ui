@@ -205,3 +205,82 @@ export function resolveInstalledRepository(options) {
 export function resolvePublicReadRepository(options) {
   return resolvePublicRepository(options, true)
 }
+
+
+/** Personal installation evidence must originate from the current OAuth /user response. */
+export function validPersonalActor(actor) {
+  return actor?.type==='User'&&Number.isSafeInteger(actor.id)&&actor.id>0&&
+    typeof actor.login==='string'&&/^[a-z\d-]{1,39}$/i.test(actor.login)&&
+    !actor.login.startsWith('-')&&!actor.login.endsWith('-')
+}
+function personalUnknown(error){
+  const status=[403,429,502,503].includes(error?.status)?error.status:502
+  return {state:'unknown',status,reason:status===429?'rate_limited':'verification_failed',
+    ...(error?.rateLimitHeaders?.['Retry-After']?{retryAfter:error.rateLimitHeaders['Retry-After']}:{}),
+    ...(error?.rateLimitHeaders?.['X-RateLimit-Reset']?{rateLimitReset:error.rateLimitHeaders['X-RateLimit-Reset']}: {})}
+}
+export async function inspectPersonalInstallation({actor,env=process.env,fetcher=fetch,includeAction=false}){
+  if(!validPersonalActor(actor))return {state:'unknown',status:502,reason:'identity_unverified'}
+  let jwt,result
+  try{
+    jwt=appJwt(env)
+    result=await query('/users/'+encodeURIComponent(actor.login)+'/installation',{token:jwt,fetcher})
+    if(result.status===200){
+      const item=checkedInstallation(result.data,actor.login)
+      if(item.account.id!==actor.id||item.account.type!=='User'||
+        (item.target_id!==undefined&&item.target_id!==actor.id)||
+        (item.target_type!==undefined&&item.target_type!=='User')||
+        (env.GITHUB_APP_ID&&/^\d+$/.test(env.GITHUB_APP_ID)&&item.app_id!==undefined&&String(item.app_id)!==env.GITHUB_APP_ID)||
+        !(item.suspended_at===null||(typeof item.suspended_at==='string'&&
+          /^\d{4}-\d{2}-\d{2}T/.test(item.suspended_at)&&Number.isFinite(Date.parse(item.suspended_at)))))
+        throw new ProbeError('Invalid personal installation evidence',502)
+      return item.suspended_at===null?{state:'installed'}:{state:'suspended'}
+    }
+  }catch(error){return personalUnknown(error)}
+  if(!includeAction)return {state:'not_installed'}
+  try{
+    let actionUrl=installUrl(env.GITHUB_APP_SLUG)
+    if(!actionUrl){
+      const app=await query('/app',{token:jwt,fetcher})
+      if(app.status!==200||env.GITHUB_APP_ID&&/^\d+$/.test(env.GITHUB_APP_ID)&&app.data?.id!==undefined&&String(app.data.id)!==env.GITHUB_APP_ID)
+        throw new ProbeError('App information unavailable',502)
+      actionUrl=installUrl(app.data?.slug)
+    }
+    return actionUrl?{state:'not_installed',actionUrl}:{state:'not_installed',reason:'action_unavailable'}
+  }catch(error){
+    const {retryAfter,rateLimitReset}=personalUnknown(error)
+    return {state:'not_installed',reason:'action_unavailable',...(retryAfter?{retryAfter}:{}),...(rateLimitReset?{rateLimitReset}:{})}
+  }
+}
+export async function readPersonalActor(token,fetcher=fetch){
+  let response
+  try{response=await fetcher(GH+'/user',{headers:{...HEADERS,Authorization:'Bearer '+token},redirect:'manual',signal:AbortSignal.timeout(10000)})}
+  catch{throw new ProbeError('GitHub 账号核验暂不可用',502,'account_installation_unknown')}
+  if(await isGitHubRateLimited(response))throw Object.assign(new ProbeError('GitHub 请求受限，请稍后重试',429,'account_installation_unknown'),{rateLimitHeaders:rateLimitHeaders(response)})
+  if(response.status===401)throw new ProbeError('GitHub 登录已失效',401,'account_installation_unknown')
+  if(response.status!==200)throw new ProbeError('GitHub 账号核验失败',response.status===403?403:502,'account_installation_unknown')
+  let actor
+  try{actor=await response.json()}catch{}
+  if(!validPersonalActor(actor))throw new ProbeError('当前个人 GitHub 账号无法核验',502,'account_installation_unknown')
+  return actor
+}
+export function assertSamePersonalActor(actor,expected){
+  if(!validPersonalActor(actor)||actor.id!==expected?.id||actor.login.toLowerCase()!==expected.login?.toLowerCase())
+    throw new ProbeError('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
+}
+export async function requirePersonalInstallation({token,actor,fetcher=fetch,env=process.env}){
+  const verified=actor??await readPersonalActor(token,fetcher)
+  const result=await inspectPersonalInstallation({actor:verified,fetcher,env})
+  if(result.state==='installed')return {id:verified.id,login:verified.login,type:'User'}
+  const state=result.state==='not_installed'?'account_installation_required':result.state==='suspended'?'account_installation_suspended':'account_installation_unknown'
+  const message=result.state==='not_installed'?'请先在个人 GitHub 账号安装 APP':result.state==='suspended'?'个人 APP 安装已暂停':result.status===429?'GitHub 请求受限，请稍后重试':'暂时无法确认个人 APP 安装状态'
+  throw Object.assign(new ProbeError(message,result.state==='unknown'?result.status:403,state),{
+    rateLimitHeaders:{...(result.retryAfter?{'Retry-After':result.retryAfter}:{}),...(result.rateLimitReset?{'X-RateLimit-Reset':result.rateLimitReset}:{})}
+  })
+}
+export function personalInstallationRejection(error){
+  const status=[401,403,429,502,503].includes(error?.status)?error.status:502
+  const state=['account_installation_required','account_installation_suspended','account_installation_unknown','actor_changed'].includes(error?.state)?error.state:'account_installation_unknown'
+  return Response.json({state,error:error instanceof ProbeError?error.message:'个人 APP 安装核验失败',outcomeUnknown:false},
+    {status,headers:{'Cache-Control':'no-store',...(status===429?error.rateLimitHeaders:{})}})
+}
