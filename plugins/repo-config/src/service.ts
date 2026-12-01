@@ -79,7 +79,7 @@ export interface RepoConfigApi {
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
-  readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
@@ -417,8 +417,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
   return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
     save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
       mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
-    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext)=>
-      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed},signal),
+    sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>
+      mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed,...(createOnlyChannel?{createOnly:true,channel:createOnlyChannel}:{})},signal),
     initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
     checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>

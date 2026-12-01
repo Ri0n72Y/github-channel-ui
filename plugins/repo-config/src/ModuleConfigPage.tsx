@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {subscribeSessionChanged} from '../../shared/src/session-change'
 import {Link} from 'react-router'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import type {ModuleSummary,RepoConfigApi} from './service'
@@ -10,7 +11,8 @@ const states:Record<string,string>={ready:'已配置',config_missing:'尚未开�
 export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api:RepoConfigApi;owner:string;repo:string;labourchain?:boolean}){
  const base='/'+owner+'/'+repo
  const [summary,setSummary]=useState<ModuleSummary|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0)
- useEffect(()=>{const abort=new AbortController();setSummary(null);setError('');void api.getSummary(owner,repo,abort.signal).then(s=>{if(!abort.signal.aborted)setSummary(s)}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:'读取失败')});return()=>abort.abort()},[api,owner,repo,revision])
+ useEffect(()=>subscribeSessionChanged(()=>{setSummary(null);setRevision(n=>n+1)}),[])
+ useEffect(()=>{const abort=new AbortController();setSummary(null);setError('');void api.getSummary(owner,repo,abort.signal).then(s=>{if(!abort.signal.aborted){if(s.repositoryAccess!=='installed')throw Error('未确认管理权限');setSummary(s)}}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:'读取失败')});return()=>abort.abort()},[api,owner,repo,revision])
  return <main className={styles.page}>
   <nav className={styles.breadcrumb} aria-label="面包屑">
     <RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span>
@@ -21,14 +23,14 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
     <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'功能模块'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={()=>setRevision(n=>n+1)}><span aria-hidden="true">↻</span></button></div>
     {error&&<p role="alert">{error}</p>}{!summary&&!error&&<p role="status">正在读取模块状态…</p>}
     {summary&&summary.repositoryAccess!=='installed'&&<p role="status">尚未确认仓库访问授权，模块状态仅供参考。</p>}
-    {labourchain?<p>现有配置：{summary?states[summary.modules.labourchain.state]??summary.modules.labourchain.state:'未确认'}。保留现有文件与 status 数据；此页面不提供初始化、编辑或标签同步。</p>:
+    {summary&&(labourchain?<p>现有配置：{summary?states[summary.modules.labourchain.state]??summary.modules.labourchain.state:'未确认'}。保留现有文件与 status 数据；此页面不提供初始化、编辑或标签同步。</p>:
       <div className={styles.moduleList}>{modules.map(m=><div className={styles.moduleRow} key={m.key}>
         <span className={styles.moduleIcon} aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d={moduleIcons[m.key]}/></svg></span>
         <div className={styles.moduleText}><h3>{m.name}</h3><small>{m.module} · {m.description}</small>{summary?.modules[m.key].error&&<p>{summary.modules[m.key].error}</p>}</div>
         <p className={styles.moduleState}>{m.key==='labourchain'?'功能暂未开放 · ':''}{summary?states[summary.modules[m.key].state]??summary.modules[m.key].state:'未确认'}</p>
         <Link className={styles.iconAction} to={base+'/config/'+m.key} aria-label={'查看'+m.name} title={'查看'+m.name}><span aria-hidden="true">→</span></Link>
-      </div>)}</div>}
+      </div>)}</div>)}
   </section>
-  {!labourchain&&<details className={styles.secondaryDetails}><summary>本机阅读设置</summary><DisplayBranchPreference owner={owner} repo={repo} base={base}/></details>}
+  {summary&&!labourchain&&<details className={styles.secondaryDetails}><summary>本机阅读设置</summary><DisplayBranchPreference owner={owner} repo={repo} base={base}/></details>}
  </main>
 }

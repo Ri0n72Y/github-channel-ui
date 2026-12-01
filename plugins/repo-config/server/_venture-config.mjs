@@ -7,7 +7,7 @@ import { paramsFor, pathFor, reply } from '../../github-access/server/_repositor
 import { decodeConfigFile, readPages, snapshotId } from './_repo-config-preview.mjs'
 import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
 import { parseVentureConfig, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
-import { readVentureSource, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
+import { readVentureSource, readProjectState, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
 
 const GH = 'https://api.github.com'
@@ -445,9 +445,10 @@ async function publish(args,body,actor,cap,current){
 }
 /** Channel-only plan. Unmanaged channel does not scan or authorize any operation. */
 async function venturePreview(args,access,read){
-  const source=await readVentureSource(access,args.owner,args.repo,{read})
+  const source=await readProjectState(access,args.owner,args.repo,{read})
   const {configText,headSha,fileSha,branch}=source
   if(source.state!=='ready')return {...source,plan:null,canApply:false}
+  if(source.sourceChannelConflict)return {...source,state:'source_invalid',error:'运营记录带有频道标签，请先在 GitHub 核查',plan:null,canApply:false}
   const config={state:'ready',namespaces:source.namespaces}
   if(!Object.hasOwn(config.namespaces,'channel'))return {state:'ready',configText,headSha,fileSha,branch,config,plan:null,canApply:false}
   const base=pathFor(args.owner,args.repo)
@@ -466,7 +467,8 @@ async function syncChannel(args,body,actor,cap,current){
   assertBase(body,preview)
   if(!preview.plan||!preview.snapshotId||preview.snapshotId!==body.previewId)deny('Channel 快照已变化',409,'stale_preview')
   if(body.createOnly!==undefined&&body.createOnly!==true)deny('无效标签同步模式',400)
-  const plan=body.createOnly===true?{...preview.plan,removeIssueLabels:[],requiresConfirmation:false}:preview.plan
+  if(body.createOnly===true&&(typeof body.channel!=='string'||!current.namespaces.channel.includes(body.channel)||!preview.plan.createLabels.some(label=>label.name===body.channel)))deny('仅可创建当前设置中确认缺少的频道标签',409,'stale_preview')
+  const plan=body.createOnly===true?{...preview.plan,createLabels:preview.plan.createLabels.filter(label=>label.name===body.channel),removeIssueLabels:[],requiresConfirmation:false}:preview.plan
   if(plan.createLabels.length&&!cap.canCreateLabels||plan.removeIssueLabels.length&&!cap.canRemoveLabels)deny('Channel Label 权限不足',403)
   if(plan.requiresConfirmation&&body.confirmRemovals!==true)deny('清理关联需要明确确认',400,'confirmation_required')
   const base=pathFor(args.owner,args.repo),createdLabels=[],removedAssociations=[]
@@ -475,6 +477,9 @@ async function syncChannel(args,body,actor,cap,current){
     if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||verified.appPermissions.issues!=='write'||plan.createLabels.length&&!verified.userPermissions.admin||plan.removeIssueLabels.length&&!verified.userPermissions.admin)deny('Channel 同步权限已变化',403)
     const now=await currentSource({...args,actor});assertBase(body,now)
     if(now.state!=='ready'||!Object.hasOwn(now.namespaces,'channel'))deny('Channel 配置已变化',409)
+    const checked=await readProjectState({},args.owner,args.repo,{read:userRead(args.fetcher,args.token)})
+    assertBase(body,checked)
+    if(checked.state!=='ready'||checked.sourceChannelConflict)deny('项目互动状态已变化',409,'source_invalid')
   }
   try{
     for(const label of plan.createLabels){
@@ -500,8 +505,8 @@ async function syncChannel(args,body,actor,cap,current){
       removedAssociations.push({number:group.number,label:name})
     }
     const after=await venturePreview(args,{},userRead(args.fetcher,args.token));assertBase(body,after)
-    if(body.createOnly===true?(!after.plan||after.plan.createLabels.length>0):(after.state!=='ready'||after.plan?.hasChanges))throw Error('Channel 同步回读仍存在差异')
-    return {state:body.createOnly===true&&after.plan?.hasChanges?'sync_pending':'ready',createdLabels,removedAssociations,plan:after.plan}
+    if(body.createOnly===true?(!after.plan||after.plan.createLabels.some(label=>label.name===body.channel)):(after.state!=='ready'||after.plan?.hasChanges))throw Error('Channel 同步回读仍存在差异')
+    return {state:'ready',createdLabels,removedAssociations,plan:after.plan}
   }catch(error){return {state:'partial_failure',error:error.message,createdLabels,removedAssociations,failed:[{kind:'verify_channel',error:error.message,...(error.retryAfter?{retryAfter:error.retryAfter}:{})}],requiresRefresh:true,outcomeUnknown:true}}
 }
 async function summary(args,access,read){
@@ -527,6 +532,10 @@ async function summary(args,access,read){
     module('labourchain.config.yaml',parseConfigNamespaces,false),
     module('topics.config.yaml',parseTopicYaml,true)
   ])
+  if(venture.state==='ready'){
+    const project=await readProjectState(access,args.owner,args.repo,{read})
+    if(project.state!=='ready'){venture.state='invalid_config';venture.error='项目互动来源未核验通过'}
+  }
   return {state:'ready',branch,modules:{venture,labourchain,topic}}
 }
 function failure(error){
@@ -559,7 +568,7 @@ export function createVentureConfigHandler(deps={}){
         const privateArgs={...args,token:session.token}
         const actor=await inspectActor(privateArgs)
         if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
-        const access=await accessFactory({owner,repo,permissions:view==='summary'?['contents']:['contents','issues']})
+        const access=await accessFactory({owner,repo,permissions:['contents','issues']})
         if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')
         if(view==='summary')return reply(await summary(args,access,read),200,access)
         const snapshot=view==='venture'?await venturePreview(args,access,read):await readVentureSource(access,owner,repo,{read})
