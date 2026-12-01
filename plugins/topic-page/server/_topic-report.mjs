@@ -235,7 +235,7 @@ export function createTopicReportEndpoint({
       let target
       if (request.method === 'GET') {
         const params = new URL(request.url).searchParams
-        target = { owner: params.get('owner'), repo: params.get('repo') }
+        target = { owner: params.get('owner'), repo: params.get('repo'), actorId: Number(params.get('actorId')) }
       } else {
         let raw, data
         try {
@@ -245,7 +245,7 @@ export function createTopicReportEndpoint({
         } catch { return validationError('请求必须是合法 JSON', 400) }
         if (!data || typeof data !== 'object' || Array.isArray(data) ||
             Object.keys(data).some(k =>
-              !['owner', 'repo', 'title', 'body', 'confirmed', 'proof'].includes(k))) {
+              !['owner', 'repo', 'title', 'body', 'confirmed', 'proof', 'actorId'].includes(k))) {
           return validationError('报告字段无效', 400)
         }
         target = data
@@ -260,7 +260,8 @@ export function createTopicReportEndpoint({
         }
         if (data.proof.length > 2000) return validationError('目标凭证无效', 403)
       }
-      const { owner, repo } = target
+      const { owner, repo, actorId } = target
+      if(!Number.isSafeInteger(actorId)||actorId<=0)return validationError('请重新核验当前 GitHub 账号',400)
       if (!validTopicRepository(owner, repo)) return validationError('仓库参数无效', 400)
       if (request.method === 'POST') {
         const source = request.headers.get('referer')
@@ -278,12 +279,15 @@ export function createTopicReportEndpoint({
         const proof = unseal(target.proof, 'topic-report-target', config.key)
         if (!proof || proof.exp <= clock() ||
             proof.target !== (owner + '/' + repo).toLowerCase() ||
-            proof.actor !== loginFingerprint(session.token)) {
+            proof.actorId !== actorId || proof.actor !== loginFingerprint(session.token)) {
           return validationError('报告目标确认已过期或不匹配，请重新打开报告弹窗', 403)
         }
       }
 
-      try{await requirePersonalInstallation({token:session.token,fetcher})}
+      try{
+        const actor=await requirePersonalInstallation({token:session.token,fetcher})
+        if(actor.id!==actorId)throw new ProbeError('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
+      }
       catch(error){return personalInstallationRejection(error)}
       const installed = await allowedInstallation({
         fetcher, token: session.token, owner, repo, installationResolver,
@@ -294,7 +298,7 @@ export function createTopicReportEndpoint({
       if (request.method === 'GET') {
         const proof = seal({
           target: (owner + '/' + repo).toLowerCase(),
-          actor: loginFingerprint(session.token), exp: clock() + REPORT_TTL_MS,
+          actor: loginFingerprint(session.token), actorId, exp: clock() + REPORT_TTL_MS,
         }, 'topic-report-target', config.key)
         return reply({ state: 'ready', proof, target: owner + '/' + repo })
       }

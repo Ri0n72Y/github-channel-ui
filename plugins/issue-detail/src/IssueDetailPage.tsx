@@ -355,7 +355,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     const active=()=>writeInFlight.current===flight&&!abort.signal.aborted&&
       current===revision.current&&activeScope.current===scope
     try {
-      const response=await service.postComment(owner,repo,numberValue,body,abort.signal)
+      const response=await service.postComment(owner,repo,numberValue,body,abort.signal,ledger.actor)
       if(!active())return
       const permalink=commentPermalink(response.html_url,owner,repo,numberValue,response.id)
       if(!Number.isSafeInteger(response.id)||response.id<=0||!permalink)
@@ -383,7 +383,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       if(unknown)rememberTransaction(scope,kind,notice,true)
       else try{clearWriteCheck(ledger)}catch{setStorageError(WRITE_CHECK_ERROR)}
       setNotices(previous=>({...previous,[kind]:notice}))
-      if(!unknown&&requestState(error).startsWith('account_installation_'))emitSessionChanged()
+      if(!unknown&&(requestState(error).startsWith('account_installation_')||requestState(error)==='actor_changed'))emitSessionChanged()
       else if(writePermissionDenied(error)){
         setAuth({key:routeKey,status:requestStatus(error)===401?'anonymous':'denied',message:asIssueError(error).message,epoch:authRevision,readEpoch:reload})
         report(error)

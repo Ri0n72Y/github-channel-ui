@@ -33,7 +33,7 @@ export interface IssueDetailApi {
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<GithubVerification>
   readonly postComment:(owner:string,repo:string,number:number,body:string,
-    signal:AbortSignal)=>Promise<GithubComment>
+    signal:AbortSignal,actorId:number)=>Promise<GithubComment>
 }
 export function issueRequestError(message:string,status:number,relogin=false){
   return requestFailure(message,status,{relogin})
@@ -142,10 +142,10 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     const {body}=await readResponse(request,'/api/github-verify'+query(owner,repo),signal)
     return parseVerification(body)
   }
-  async function postComment(owner:string,repo:string,number:number,content:string,signal:AbortSignal){
+  async function postComment(owner:string,repo:string,number:number,content:string,signal:AbortSignal,actorId:number){
     const {body}=await readResponse(request,'/api/github-issue-comment',signal,{
       method:'POST',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({owner,repo,number,body:content}),
+      body:JSON.stringify({owner,repo,number,body:content,actorId}),
     })
     return parseComment(responseObject(body).comment)
   }

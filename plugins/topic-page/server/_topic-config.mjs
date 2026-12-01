@@ -95,12 +95,14 @@ async function effectiveRules(fetcher, base, branch, token) {
     throw error('分支规则无法完整核验，拒绝写入', 409)
   return rules
 }
-async function verifyActor(fetcher, owner, repo, token, installationResolver,personalActor) {
+async function verifyActor(fetcher, owner, repo, token, installationResolver,personalActor,expectedActor) {
   const base = pathFor(owner, repo)
   const actor = await requestGitHub(fetcher, '/user', token)
   if (!Number.isSafeInteger(actor?.id) ||
       !/^[a-z\d-]{1,39}$/i.test(actor?.login || ''))
     throw error('无法核实 GitHub OAuth 用户身份', 401)
+  if(!Number.isSafeInteger(expectedActor)||expectedActor<=0)throw error('请重新核验当前 GitHub 账号',400)
+  if(actor.id!==expectedActor)throw new ProbeError('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
   if(personalActor)assertSamePersonalActor(actor,personalActor)
   else await requirePersonalInstallation({token,actor,fetcher})
   const installed = await installationResolver({ owner, repo, fetcher })
@@ -197,7 +199,7 @@ async function save({ body, token, fetcher, installationResolver,personalActor }
       body.expectedFileSha !== null && !SHA.test(body.expectedFileSha || ''))
     throw error('必须确认写入并携带当前 HEAD/文件 SHA', 400)
   const { base, branch, appPermissions } = await verifyActor(fetcher, body.owner, body.repo,
-    token, installationResolver,personalActor)
+    token, installationResolver,personalActor,body.actorId)
   const current = await sourceState(fetcher, base, branch, token)
   const rules = await effectiveRules(fetcher, base, branch, token)
   if (current.headSha !== body.expectedHeadSha ||
@@ -272,7 +274,7 @@ async function readCapability(request,fetcher,installationResolver){
   try{
     const session=readSession(request)
     if(!session)return reply({state:'rejected',error:'请先登录 GitHub'},401)
-    const {base,branch,appPermissions,installed}=await verifyActor(fetcher,owner,repo,session.token,installationResolver)
+    const {base,branch,appPermissions,installed}=await verifyActor(fetcher,owner,repo,session.token,installationResolver,undefined,Number(url.searchParams.get('actorId')))
     let member=false
     for(let page=1;page<=5;page++){
       const result=await requestGitHub(fetcher,'/user/installations/'+installed.installationId+'/repositories?per_page=100&page='+page,session.token)
@@ -288,7 +290,7 @@ async function readCapability(request,fetcher,installationResolver){
     if(protectedBranch&&appPermissions.pull_requests!=='write')throw error('App Installation 尚无 Pull requests:write 授权',403)
     return reply({state:'ready',target:owner+'/'+repo,branch,headSha:current.headSha,fileSha:current.file?.sha??null,mode:protectedBranch?'pr':'commit',canSave:true})
   }catch(caught){
-    if(caught instanceof ProbeError&&caught.state?.startsWith('account_installation_'))return personalInstallationRejection(caught)
+    if(caught instanceof ProbeError&&(caught.state?.startsWith('account_installation_')||caught.state==='actor_changed'))return personalInstallationRejection(caught)
     const status=Number.isSafeInteger(caught?.status)&&caught.status>=400&&caught.status<=599?caught.status:502
     return reply({state:'rejected',error:caught instanceof Error?caught.message:'Topic 管理权限无法确认'},status)
   }
@@ -304,7 +306,7 @@ export function createTopicConfigEndpoint({
       if(request.method==='GET')return readCapability(request,fetcher,installationResolver)
       if (request.method !== 'POST')
         return reply({ error:'Method not allowed' }, 405)
-      const context = await writeContextFn(request, {dynamicInstallation:true})
+      const context = await writeContextFn(request, {dynamicInstallation:true,bindActor:true})
       if (context.error) return context.error
       try {
         const result = await save({body:context.body,token:context.token,

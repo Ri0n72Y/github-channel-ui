@@ -74,7 +74,7 @@ export async function writeRequestBody(request) {
   return { body }
 }
 
-export async function writeContext(request, { dynamicInstallation = false, allowInitializationCheck = false } = {}) {
+export async function writeContext(request, { dynamicInstallation = false, allowInitializationCheck = false, bindActor = false } = {}) {
   const parsed = await writeRequestBody(request)
   if (parsed.error) return parsed
   const { body } = parsed
@@ -89,6 +89,10 @@ export async function writeContext(request, { dynamicInstallation = false, allow
   if(!readOnlyCheck){
     try{personalActor=await requirePersonalInstallation({token:session.token})}
     catch(error){return {error:personalInstallationRejection(error)}}
+  }
+  if(bindActor){
+    if(!Number.isSafeInteger(body.actorId)||body.actorId<=0)return {error:json({state:'invalid_actor',error:'请重新核验当前 GitHub 账号',outcomeUnknown:false},400)}
+    if(personalActor?.id!==body.actorId)return {error:json({state:'actor_changed',error:'当前 GitHub 账号已变化，请重新核验',outcomeUnknown:false},403)}
   }
   let installation = process.env.GITHUB_INSTALLATION_ID, repositoryId
   if (dynamicInstallation) {
