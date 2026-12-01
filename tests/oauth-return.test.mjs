@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { FLOW_COOKIE, newFlow, readFlow, validLoginReturnPath } from '../api/_oauth.mjs'
 
 test('OAuth return targets are explicitly allowlisted', () => {
-  assert.equal(validLoginReturnPath('/installation-probe.html'), '/installation-probe.html')
+  assert.equal(validLoginReturnPath('/installation-probe.html'), '/')
   assert.equal(validLoginReturnPath('/repository-create'),'/repository-create')
   assert.equal(validLoginReturnPath('/repository-create/repo'),'/repository-create/repo')
   for(const path of ['/repository-create/','/repository-create?next=evil','/repository-create#x','/repository%2dcreate','/REPOSITORY-CREATE'])assert.equal(validLoginReturnPath(path),'/')
@@ -30,7 +30,7 @@ test('OAuth flow seals a validated return target and rejects mismatched state', 
   const key = randomBytes(32)
   for (const [input, expected] of [
     [undefined, '/'],
-    ['/installation-probe.html', '/installation-probe.html'],
+    ['/installation-probe.html', '/'],
     ['/repository-create','/repository-create'],
     ['/sample/repo/issues/28', '/sample/repo/issues/28'],
     ['/sample/repo/issues/new?channel=ideas','/sample/repo/issues/new?channel=ideas'],
