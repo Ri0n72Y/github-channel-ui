@@ -189,7 +189,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
           return current?.url===published.url?{...previous,[published.kind]:{...current,message:'GitHub 已确认发表；讨论列表刷新失败，请通过评论来源核实。'}}:previous
         });publishedRefresh.current=null}
         const failure=asIssueError(error)
-        setState(previous=>previous.key===routeKey&&previous.issue
+        setState(previous=>(error as {state?:string})?.state!=='project_unavailable'&&previous.key===routeKey&&previous.issue
           ? {...previous,refreshing:false,fetchingMore:false,error:failure,pageError:failure.message}
           : {...empty,key:routeKey,loading:false,error:failure})
       }

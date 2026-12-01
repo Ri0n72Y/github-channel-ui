@@ -486,10 +486,10 @@ async function syncChannel(args,body,actor,cap,current){
       if(!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(label.name))throw Error('非法 Channel 计划')
       await verify()
       const existing=await githubRequest(args.fetcher,args.token,base+'/labels/'+encodeURIComponent(label.name),{},true)
-      if(existing){if(!same(existing.data?.name,label.name))throw Error('Label 核查不一致');continue}
+      if(existing){if(existing.data?.name!==label.name)throw Error('Label 核查不一致');continue}
       await githubRequest(args.fetcher,args.token,base+'/labels',jsonInit('POST',{name:label.name,color:randomBytes(3).toString('hex')}))
       const confirmed=await githubRequest(args.fetcher,args.token,base+'/labels/'+encodeURIComponent(label.name))
-      if(!same(confirmed.data?.name,label.name))throw Error('Label 创建结果未知')
+      if(confirmed.data?.name!==label.name)throw Error('Label 创建结果未知')
       createdLabels.push(label.name)
     }
     for(const group of plan.removeIssueLabels)for(const name of group.labels){

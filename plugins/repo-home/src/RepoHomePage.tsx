@@ -60,12 +60,13 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const [loaded, setLoaded] = useState<{generation:number;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
   const [homeLoading, setHomeLoading] = useState(true)
-  const [loadedFeed,setFeed]=useState<{generation:number;value:RepoFeedPage}|null>(null)
+  const [loadedFeed,setFeed]=useState<{generation:number;revision:number;value:RepoFeedPage}|null>(null)
   const [feedError, setFeedError] = useState('')
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
+  const [feedRevision,setFeedRevision]=useState(0)
   const data=loaded?.generation===generation?loaded.data:null
-  const feed=loadedFeed?.generation===generation?loadedFeed.value:null
+  const feed=loadedFeed?.generation===generation&&loadedFeed.revision===feedRevision?loadedFeed.value:null
   const projectReady=data?.venture?.state==='ready'
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
   const readInstalled=!accessReason&&values.home==='installed'&&!readOnly
@@ -104,11 +105,11 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
     const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
-      if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({generation,value:result})}
-    }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e))}})
+      if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({generation,revision:feedRevision,value:result})}
+    }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));if((e as {state?:string})?.state==='project_unavailable')setGeneration(n=>n+1)}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
-  },[api,owner,repo,generation,projectReady,data?.venture?.headSha,observe])
+  },[api,owner,repo,generation,feedRevision,projectReady,data?.venture?.headSha,observe])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
@@ -135,7 +136,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
             <div className={styles.titleIdentity}>
-              <div className={styles.identityCopy}><h1>{data.repository.name}</h1>{data.venture?.description&&<p className={styles.titleIntro}>{data.venture.description}</p>}</div>
+              <div className={styles.identityCopy}><h1>{data.repository.name}</h1>{(data.venture?.description||data.repository.description)&&<p className={styles.titleIntro}>{data.venture?.description||data.repository.description}</p>}</div>
             </div>
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
@@ -147,14 +148,14 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={()=>setGeneration(n=>n+1)}/>
             {data.team.state==='ready'&&<TeamStrip members={data.team.members} base={base}/>}
             <div className={styles.teamActions}>
-              {data.team.state==='ready'&&<Link to={base+'/members'}>查看全部成员</Link>}
+              {(data.team.state==='ready'||data.team.state==='empty')&&<Link to={base+'/members'}>查看全部成员</Link>}
               {admin&&<MemberManagementLink base={base} state={memberWrite.state}/>}
             </div>
           </section>
         </div>
         <div className={styles.readingBody}>{readme()}</div>
         <VentureUpdates owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setGeneration(n=>n+1)}/>
+          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setFeedRevision(n=>n+1)}/>
       </>}
     </div>
   </section>

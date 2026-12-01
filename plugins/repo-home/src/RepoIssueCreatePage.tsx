@@ -191,7 +191,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       // Do not discard newer in-memory input when browser storage is unavailable.
       // In that exceptional case the existing copyable draft and result link remain.
       const destination=resourcePath(verified.owner,verified.name,'issue',result.number)
-      if(confirmed&&recorded&&destination&&!unsavedDraftRef.current){
+      if(confirmed&&recorded&&destination&&!unsavedDraftRef.current&&!draftClearFailedRef.current){
         try{void navigate(destination,{replace:true,state:{publicationReceipt:receipt}})}
         catch{/* the confirmed result and its safe link remain available */}
       }
@@ -219,7 +219,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     if(pending||!ledgerScope.current||authorizationReady.current!==permissionScope||!window.confirm('已在 GitHub 核查实际结果，确认仅解除本地核查锁？'))return
     try{clearWriteCheck(ledgerScope.current);gate.unlock();setLedger(null);setCreated(null);setUnknownMessage('');setMessage('');setRevision(n=>n+1)}catch(e){setUnknownMessage(e instanceof Error?e.message:'核查锁无法解除')}
   }
-  const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && ledger?.state!=='pending' && channel!==null
+  const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && (ledger?.state!=='pending'||pending) && channel!==null
 
   return <section className={styles.page}>
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发起讨论</nav>
@@ -228,7 +228,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。请填写频道说明，确认后创建首条讨论。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
     {activeIssue&&<p role="status">此频道已有当前讨论。 <Link to={base+'/issues/'+activeIssue}>打开原频道</Link></p>}
-    {channel&&status==='ready'&&!channelContext&&!activeIssue&&ledger?.state!=='pending'&&!unknown&&<button onClick={()=>setRevision(n=>n+1)}>重新核验频道</button>}
+    {channel&&status==='ready'&&!channelContext&&!activeIssue&&ledger?.state!=='pending'&&!unknown&&<section>{message&&<p role="alert">{message}</p>}<button onClick={()=>setRevision(n=>n+1)}>重新核验频道</button></section>}
     {storageWarning && <p role="status">{storageWarning}</p>}
     {status === 'checking' && <p role="status">正在检查发布权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}

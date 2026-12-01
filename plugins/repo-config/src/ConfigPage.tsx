@@ -22,13 +22,14 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const savedDraft=useRef<{actor:number;text:string;head?:string;file?:string|null}|null>(null)
   const writes=useVentureWrites(api.getSessionActor,owner,repo,kinds,fixture,actor=>{
     if(actor&&dirty.current)savedDraft.current={actor,text:live.current.draft,head:draftBase.current?.head,file:draftBase.current?.file}
-    setChecked(null);dirty.current=false;discardOnSuccess.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
+    setChannelName('');setChecked(null);dirty.current=false;discardOnSuccess.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
   })
   useEffect(()=>{
     const abort=new AbortController();readAbort.current=abort
     setChecked(null);setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
     void api.get(owner,repo,abort.signal).then(value=>{
       if(abort.signal.aborted)return
+      if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
       setSnapshot(value)
       const previous=savedDraft.current
       if(writes.checking){if(!dirty.current&&!previous)setDraft(value.configText??'');return}
