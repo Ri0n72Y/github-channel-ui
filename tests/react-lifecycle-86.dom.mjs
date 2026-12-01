@@ -10,10 +10,12 @@ import {observeHttp} from './helpers/observe-http.mjs'
 import { configSnapshot } from './helpers/config-wire-fixture.mjs'
 
 const h = React.createElement
+const appSession=(authenticated,actor=1)=>({authenticated,actor:authenticated?actor:null,installation:authenticated?'installed':'unknown'})
+const sessionWire=(authenticated,id=1,login='operator')=>authenticated?{authenticated:true,user:{id,login,avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false}
 const installedHeaders={'X-LabourChain-Repository-Access':'installed'}
 const installedData=value=>Object.defineProperty(value,'repositoryAccess',{value:'installed'})
 const verifiedRepo=(owner,repo,push=true)=>({user:{id:1,login:'operator'},repository:{full_name:owner+'/'+repo,accessible:true,permissions:{push,admin:push,maintain:false,triage:false,pull:true}}})
-const authorizedIssueApi={getSession:async()=>true,verify:async(o,r)=>verifiedRepo(o,r)}
+const authorizedIssueApi={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>verifiedRepo(o,r)}
 const fixtureProjectApi={getHome:async(owner,repo)=>({repositoryAccess:'installed',repository:{full_name:owner+'/'+repo,name:repo},branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'empty',members:[]}})}
 const fixtureChannelsApi={getChannels:async()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),channels:['ideas','other'].map(name=>({label:'channel:'+name,name,labelReady:true,issue:null}))})}
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {url:'https://local.test'})
@@ -56,7 +58,7 @@ async function mount(path, route, Component, prop) {
  const root=createRoot(host)
  let navigate,location,core,fiber,issueFiber
  function Nav(){navigate=useNavigate();location=useLocation();return null}
- const fixtureConfig=prop.configApi??{getSessionActor:async()=>1,get:async()=>({state:'ready',branch:'main',capability:{state:'denied',canPublish:false}})}
+ const fixtureConfig=prop.configApi??{getSessionActor:async()=>1,getAppSession:async()=>appSession(true),get:async()=>({state:'ready',branch:'main',capability:{state:'denied',canPublish:false}})}
  const pluginFactory=Component===Issue?['issue-detail','createIssueDetailPlugin',prop.service,prop.projectApi??fixtureProjectApi]:
    Component===Config?['repo-config','createRepoConfigPlugin',prop.api,{helpHref:prop.helpHref}]:
    Component===CreateIssue?['repo-home','createRepoHomePlugin',undefined,{issueApi:prop.api,projectApi:prop.projectApi??fixtureProjectApi,channelsApi:prop.channelsApi??fixtureChannelsApi}]:
@@ -111,7 +113,7 @@ function issueService(opts={}){
   try{
    assert.equal(init.credentials,'same-origin')
    if(url.pathname==='/api/github-session'&&method==='GET')
-    return Response.json({authenticated:opts.session?await opts.session():Boolean(opts.authorized)})
+    return Response.json(sessionWire(opts.session?await opts.session():Boolean(opts.authorized),opts.userId?opts.userId():1,opts.login?opts.login():'fixture-user'))
    const o=url.searchParams.get('owner'),r=url.searchParams.get('repo'),n=Number(url.searchParams.get('number'))
    if(url.pathname==='/api/github-verify'&&method==='GET'){
     assert.equal(o,'sample');assert.equal(r,'repo')
@@ -181,7 +183,7 @@ test('RepoHome renders the acquired README directly in unopened read-only mode w
  const content='# Project\n\nIntro paragraph. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n## Participation\n\n[Safe source](https://example.com/path) [Unsafe](javascript:bad) [Relative](./guide.md)\n\n![Unsafe image](data:image/png;base64,AA)\n\nLAST README CONTENT'
  const api={getHome:async(o,r,b)=>{reads++;return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b||'main',team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
   getFeed:async()=>{feedReads++;throw Error('unopened project must not read feed')},getCapability:async()=>{throw Error('not authorized')}}
- const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}})
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('anonymous verify')}}})
  try{
   assert.match(app.host.textContent,/LAST README CONTENT/)
   assert.ok(app.host.querySelector('a[href="https://example.com/path"]'))
@@ -283,7 +285,7 @@ async function configJourney({read,write,helpHref,accessHeaders=installedHeaders
   const entry={path:url.pathname,query:Object.fromEntries(url.searchParams),method:init.method||'GET',
    signal:init.signal,credentials:init.credentials,body:init.body?JSON.parse(init.body):undefined,
    write:init.headers?.['X-LabourChain-Write']}
-  if(entry.path==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'}})
+  if(entry.path==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'},accountInstallation:{state:'installed'}})
   requests.push(entry)
   if(entry.path!=='/api/repo-config')throw Error('Unexpected HTTP path')
   if(entry.method!=='GET')return write(entry)
@@ -409,7 +411,7 @@ async function memberJourney(write){
   if(entry.path==='/api/repo-member-register'&&entry.method==='POST')return write(entry)
   throw Error('Unexpected member HTTP request')
  })
- const app=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api,configApi:{getSessionActor:async()=>12}})
+ const app=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api,configApi:{getSessionActor:async()=>12,getAppSession:async()=>appSession(true,12)}})
  return {app,requests,posts:()=>requests.filter(x=>x.method==='POST'),verify:()=>{
   for(const request of requests){
    assert.equal(request.credentials,'same-origin')
@@ -471,7 +473,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
   const pendingWrite=deferred()
   const api=createRepoConfigApi(async(address,init={})=>{
    const url=new URL(address,'https://local.test')
-   if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'}})
+   if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'},accountInstallation:{state:'installed'}})
    if(url.pathname!=='/api/repo-config'){
     unexpected.push(String(address));throw Error('Unexpected Config request')
    }
@@ -563,7 +565,7 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
    return installedData([{number:1,title:'受控公开 Issue',comments:1,
      html_url:'https://github.com/sample/repo/issues/1'}])
   },
-  getSession:async()=>{calls.session++;return false},
+  getSession:async()=>{calls.session++;return false},getAppSession:async()=>{calls.session++;return appSession(false)},
   verify:async()=>{throw Error('OAuth not available')},
   createIssue:async()=>{calls.writes++;throw Error('OAuth write not allowed')},
  })
@@ -1285,7 +1287,7 @@ test('structured repository denial coalesces read failures and retry adds no suc
  const request=async(path,init)=>{
    requests.push(path)
    assert.ok(init.signal)
-   if(path==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
+   if(path==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
    assert.match(path,/github-installation-probe/)
    return Response.json({state:'needs_installation',repository:'sample/repo',action_url:'https://github.com/apps/labourchain/installations/new'})
  }
@@ -1348,7 +1350,7 @@ test('actual RepoPanel route keeps current list and refresh after invalid or res
  const api=Object.freeze({
   getRepositories:async(...args)=>{probes.push(args);throw Error('unexpected probe')},
   getIssues:async(owner,name)=>{reads.push(owner+'/'+name);return installedData([{number:1,title:'List '+owner+'/'+name,comments:0,html_url:'https://github.com/'+owner+'/'+name+'/issues/1'}])},
-  getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')},
+  getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('unexpected verify')},
   createIssue:async()=>{throw Error('unexpected write')},
  })
  const store=makeRepoStore(api)
@@ -1458,7 +1460,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   const url=new URL(address,'https://local.test'),method=init.method||'GET'
   requests.push({path:url.pathname,method})
   assert.equal(url.origin,'https://local.test')
-  if(url.pathname==='/api/github-session'&&method==='GET')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
+  if(url.pathname==='/api/github-session'&&method==='GET')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
   if(url.pathname==='/api/topic-page'&&method==='GET'){
    assert.equal(url.searchParams.get('owner'),'sample')
    assert.equal(url.searchParams.get('repo'),'repo')
@@ -1637,7 +1639,7 @@ test('Topic report controller blocks duplicate and unknown POSTs until explicit 
  let proofs=0
  const api=createTopicPageApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
   if(url.pathname==='/api/topic-page')return Response.json({error:'controlled source 503',stage:'source'},{status:503})
   if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){
    preflights.push([url.searchParams.get('owner'),url.searchParams.get('repo')])
@@ -1695,7 +1697,7 @@ test('Topic denied report preflight cannot dispatch a write and offers the exact
  const api=createTopicPageApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
   requests.push({path:url.pathname,query:url.search,method:init.method||'GET'})
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
   if(url.pathname==='/api/topic-page')return Response.json({error:'source unavailable',stage:'source'},{status:503})
   if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET')
    return Response.json({error:'permission denied'},{status:403})
@@ -1749,7 +1751,7 @@ test('Theme preference is restored on remount and remains usable when persistenc
  }
 })
 
-test('Session control retries a failed read and emits session invalidation only after confirmed logout',async()=>{
+test('Session control retries a failed read and invalidates after confirmed logout',async()=>{
  const SessionMenu=(await server.ssrLoadModule('/plugins/react-ui/src/SessionMenu.tsx')).default
  let readReady=false,logoutReady=false,reads=0,writes=0,changes=0,app
  const changed=()=>{changes++}
@@ -1758,7 +1760,7 @@ test('Session control retries a failed read and emits session invalidation only 
   if(path==='/api/github-session'){
    reads++
    return readReady
-    ? Response.json({authenticated:true,user:{login:'fixture-user',avatarUrl:null}})
+    ? Response.json({authenticated:true,user:{id:1,login:'fixture-user',avatarUrl:null},accountInstallation:{state:'installed'}})
     : Response.json({error:'unavailable'},{status:503})
   }
   assert.equal(path,'/api/github-logout')
@@ -1787,13 +1789,13 @@ test('Session control retries a failed read and emits session invalidation only 
   await act(async()=>menu.querySelector('button').click())
   await flush()
   assert.equal(writes,1)
-  assert.equal(changes,0)
+  assert.equal(changes,1)
   assert.match(app.host.querySelector('[role="alert"]').textContent,/退出登录失败/)
   logoutReady=true
   await act(async()=>menu.querySelector('button').click())
   await flush()
   assert.equal(writes,2)
-  assert.equal(changes,1)
+  assert.equal(changes,2)
   assert.equal(app.host.querySelector('[aria-expanded]'),null)
   assert.match(app.host.querySelector('a').textContent,/使用 GitHub 登录/)
  }finally{
@@ -1808,7 +1810,7 @@ test('account disclosure requires explicit activation; Escape and outside close 
  const request=async(path,init)=>{
    calls.push({path,method:init?.method||'GET'})
    assert.equal(path,'/api/github-session')
-   return Response.json({authenticated:true,user:{login:'a'.repeat(39),avatarUrl:null}})
+   return Response.json({authenticated:true,user:{id:1,login:'a'.repeat(39),avatarUrl:null},accountInstallation:{state:'installed'}})
  }
  const app=await mount('/sample/repo','/:owner/:repo',SessionMenu,{request})
  const pointer=(type,pointerType)=>{const e=new MouseEvent(type,{bubbles:true});Object.defineProperty(e,'pointerType',{value:pointerType});return e}
@@ -2163,7 +2165,7 @@ test('RepoPanel publication uses the dedicated route and leaves list reads and d
  const api=Object.freeze({
   getRepositories:async()=>{throw Error('Unexpected repository probe')},
   getIssues:async(owner,repo)=>{reads.push(owner+'/'+repo);return installedData([{number:1,title:'Existing issue',comments:0,html_url:'https://github.com/'+owner+'/'+repo+'/issues/1'}])},
-  getSession:async()=>true,verify:async(o,r)=>verifiedRepo(o,r),
+  getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>verifiedRepo(o,r),
   createIssue:async(...args)=>{writes.push(args);throw Error('Unexpected inline POST')},
  })
  const store=makeRepoStore(api)
@@ -2194,7 +2196,7 @@ test('dedicated publication invalidates authorization and pending writes on sess
   const proto=Object.getPrototypeOf(localStorage),original=proto.setItem
   const api={
    getRepositories:async()=>[{owner:'sample',name:'repo',full_name:'sample/repo'}],verify:async(o,r)=>verifiedRepo(o,r),
-   getSession:async()=>{reads++;return authenticated},
+   getSession:async()=>{reads++;return authenticated},getAppSession:async()=>{reads++;return appSession(authenticated)},
    createIssue:async(_repo,_title,_body,s)=>{posts++;signal=s;return pending.promise}
   }
   const page=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
@@ -2349,7 +2351,7 @@ test('publication rejects a late pre-logout permission read and rechecks on sess
  let phase='old',posts=0
  const api={
   getRepositories:async()=>[{owner:'sample',name:'repo',full_name:'sample/repo'}],verify:async(o,r)=>verifiedRepo(o,r),
-  getSession:()=>phase==='old'?stale.promise:phase==='logout'?current.promise:Promise.resolve(true),
+  getSession:()=>phase==='old'?stale.promise:phase==='logout'?current.promise:Promise.resolve(true),getAppSession:async()=>appSession(await (phase==='old'?stale.promise:phase==='logout'?current.promise:Promise.resolve(true))),
   createIssue:async()=>{posts++;throw Error('Unexpected write')}
  }
  const page=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
@@ -2508,7 +2510,7 @@ test('Members isolates a changed display branch before reads settle and same-bra
 test('temporary discussion list refresh failure keeps visible discussions and hides publication until recovery',async()=>{
  let failure=0
  const api=createRepoIssuesApi(async address=>{
-  if(address==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null}})
+  if(address==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
   if(String(address).startsWith('/api/github-verify?'))return Response.json(verifiedRepo('sample','repo'))
   if(String(address).startsWith('/api/issues?'))return failure?Response.json({error:'Controlled upstream '+failure},{status:failure}):
     Response.json({issues:[{number:1,title:'Previously loaded discussion',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:installedHeaders})
@@ -2545,7 +2547,7 @@ test('direct publication in logged-in unconfirmed Playground cannot show the edi
 
 test('L01 public home hides write affordances without authenticated operation capability',async()=>{
  let signedIn=false,accessible=false,checks=0,memberChecks=0
- const issueApi={getSession:async()=>signedIn,verify:async(o,r)=>{checks++;return {...verifiedRepo(o,r),repository:{...verifiedRepo(o,r).repository,accessible}}}}
+ const issueApi={getSession:async()=>signedIn,getAppSession:async()=>appSession(signedIn),verify:async(o,r)=>{checks++;return {...verifiedRepo(o,r),repository:{...verifiedRepo(o,r).repository,accessible}}}}
  const api={getHome:async(o,r,branch)=>({repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Readable project'},branch,venture:{state:'ready',branch:'main'},
    team:{state:'ready',members:[{id:'a',name:'Public member'}]},readme:{state:'missing'}}),
   getFeed:async(_o,_r,page)=>({repositoryAccess:'installed',page,hasMore:false,items:[]}),
@@ -2569,7 +2571,7 @@ test('L01 public home hides write affordances without authenticated operation ca
  }finally{await app.close()}
 })
 test('L01 channel publication requires admin while ordinary Issue publication only requires scoped participation',async()=>{
- const api={getSession:async()=>true,verify:async(o,r)=>({...verifiedRepo(o,r),repository:{...verifiedRepo(o,r).repository,permissions:{push:true,admin:false}}}),createIssue:async()=>{throw Error('unexpected write')}}
+ const api={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>({...verifiedRepo(o,r),repository:{...verifiedRepo(o,r).repository,permissions:{push:true,admin:false}}}),createIssue:async()=>{throw Error('unexpected write')}}
  const ordinary=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
  try{assert.ok(ordinary.host.querySelector('#create-issue-title'))}finally{await ordinary.close()}
  const channel=await mount('/sample/repo/issues/new?channel=ideas','/:owner/:repo/issues/new',CreateIssue,{api})
@@ -2579,7 +2581,7 @@ test('L01 channel publication requires admin while ordinary Issue publication on
 test('L01 publication same-route channel switch invalidates old evidence before verification settles',async()=>{
  localStorage.removeItem(publishKey)
  let proof=null,push=false,writes=0
- const api={getSession:async()=>true,verify:async(o,r)=>proof?proof.promise:verifiedRepo(o,r,push),createIssue:async()=>{writes++;throw Object.assign(Error('permission revoked'),{status:403,outcomeUnknown:false})}}
+ const api={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>proof?proof.promise:verifiedRepo(o,r,push),createIssue:async()=>{writes++;throw Object.assign(Error('permission revoked'),{status:403,outcomeUnknown:false})}}
  const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
  try{
   await fillPublication(app,'same repository','retained draft')
@@ -2660,7 +2662,7 @@ test('L01 Topic report 403 invalidates proof, close/reopen and manual check reta
  let checks=0,writes=0,actor='alice',pending=null
  const api=createTopicPageApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor==='alice'?1:2,login:actor,avatarUrl:null}})
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor==='alice'?1:2,login:actor,avatarUrl:null},accountInstallation:{state:'installed'}})
   if(url.pathname==='/api/topic-page')return Response.json({error:'source unavailable'},{status:503})
   if(url.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){checks++;return pending?pending.promise:Response.json({state:'ready',proof:'proof-'+checks})}
   if(url.pathname==='/api/topic-report'&&init.method==='POST'){writes++;return Response.json({error:'proof expired'},{status:403})}
@@ -2700,7 +2702,7 @@ test('L01 Channel entry uses current admin permission and preserves readable dis
   {label:'channel:ideas',name:'ideas',labelReady:true,issue:null},
   {label:'channel:existing',name:'existing',issue:{number:2,title:'Existing channel discussion',createdAt:'2026-11-17T00:00:00Z',comments:1,author:'alice'}}
  ]})}
- const issueApi={getSession:async()=>true,verify:async(o,r)=>check?check.promise:verifiedRepo(o,r,push)}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>check?check.promise:verifiedRepo(o,r,push)}
  const app=await mount('/sample/repo/channels','/:owner/:repo/channels',Channel,{owner:'sample',repo:'repo',api,issueApi})
  const publish=()=>app.host.querySelector('a[href*="/issues/new?channel="]')
  try{
@@ -2726,7 +2728,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
  let actor='alice',capability='denied',pending=null,checks=0,writes=0
  const api=createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor==='alice'?1:2,login:actor,avatarUrl:null}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor==='alice'?1:2,login:actor,avatarUrl:null},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/topic-page')return Response.json(baseline)
   if(u.pathname==='/api/topic-projects')return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
   if(u.pathname==='/api/topic-config'&&method==='GET'){
@@ -2816,7 +2818,7 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
  let configResponse={state:'partial_failure',effective:false,branch:'maintenance',branchUrl:'https://github.com/sample/repo/tree/maintenance',error:'permission denied'}
  const api=createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/topic-page')return Response.json(snapshot)
   if(u.pathname==='/api/topic-projects')return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
   if(u.pathname==='/api/topic-config'&&method==='GET')return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'pr',canSave:true})
@@ -2892,7 +2894,7 @@ test('Topic report cross-document lock and confirmed link use stable ID, not log
  const late=deferred()
  const api=createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/topic-page')return Response.json({error:'read failure'},{status:503})
   if(u.pathname==='/api/topic-report'&&method==='GET')return Response.json({state:'ready',proof:'current-proof'})
   if(u.pathname==='/api/topic-report'&&method==='POST'){
@@ -3011,7 +3013,7 @@ test('Venture publication binds pending original Issue across changed feed and a
  let actor=123,number=12,posts=[]
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
   assert.equal(u.pathname,'/api/repo-feed');posts.push(JSON.parse(init.body));throw Error('controlled lost response')
  })
@@ -3043,7 +3045,7 @@ test('registered home keeps confirmed publication source through failed persiste
  const source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
   assert.equal(u.pathname,'/api/repo-feed');posts++;const payload=JSON.parse(init.body)
   return Response.json({state:'published',comment:{id:77,body:payload.content,author:'operator',createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z',url:commentUrl}})
@@ -3051,9 +3053,9 @@ test('registered home keeps confirmed publication source through failed persiste
  const branchKey='labourchain:display-branch:sample/repo',previousBranch=localStorage.getItem(branchKey),branches=[]
  localStorage.removeItem(branchKey)
  putWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'repository-create'},{state:'confirmed',source:'https://github.com/sample/repo',defaultBranch:'develop'})
- const creationApi={getSession:async()=>{if(creationWait)await creationWait.promise;return {id:actor,login:'operator',avatarUrl:null}}}
+ const creationApi={getSession:async()=>{if(creationWait)await creationWait.promise;return {id:actor,login:'operator',avatarUrl:null,installation:'installed'}}}
  const homeApi={getHome:async(o,r,branch)=>{branches.push(branch);return fixtureProjectApi.getHome(o,r)},getFeed:async()=>{if(posts)throw Error('controlled readback failure');return {state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}},getCapability:async()=>{throw Error('member capability irrelevant')}}
- const issueApi={getSession:async()=>true,verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
  const app=await mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api,creationApi})
  const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
  try{
@@ -3083,7 +3085,7 @@ test('registered publication hides actor drafts throughout delayed project reval
  localStorage.removeItem(publishKey);localStorage.removeItem(draftKey(2));localStorage.setItem(legacyPublishKey,JSON.stringify({title:'unowned title',description:'unowned secret'}))
  let actor=1,home=null,posts=0
  const projectApi={getHome:(...args)=>home?home.promise:fixtureProjectApi.getHome(...args)}
- const api={getSession:async()=>actor!==null,verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}}),createIssue:async()=>{posts++;throw Error('unexpected write')}}
+ const api={getSession:async()=>actor!==null,getAppSession:async()=>appSession(actor!==null,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}}),createIssue:async()=>{posts++;throw Error('unexpected write')}}
  const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api,projectApi})
  const change=async()=>{await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()}
  const hidden=()=>{assert.equal(app.host.querySelector('form'),null);assert.equal(app.host.querySelector('#unsaved-issue-body'),null);assert.doesNotMatch(app.host.textContent,/actor one secret|unowned secret/)}
@@ -3149,13 +3151,13 @@ test('registered home aborts operational writes on session change and preserves 
  const pending=deferred(),source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
  const configApi=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
-  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'}})
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
   assert.equal(u.pathname,'/api/repo-feed');posts.push({body:JSON.parse(init.body),signal:init.signal});return pending.promise
  })
  const feed={state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}
  const api={getHome:(...args)=>homeWait?homeWait.promise:fixtureProjectApi.getHome(...args),getFeed:async()=>{feedReads++;return feed},getCapability:async()=>{throw Error('member capability irrelevant')}}
- const issueApi={getSession:async()=>true,verify:async(o,r)=>{if(roleWait)await roleWait.promise;return {...verifiedRepo(o,r),user:{id:actor,login:'operator'}}}}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true),verify:async(o,r)=>{if(roleWait)await roleWait.promise;return {...verifiedRepo(o,r),user:{id:actor,login:'operator'}}}}
  const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi,configApi})
  const change=async()=>{await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()}
  const editor=()=>app.host.querySelector('#venture-update-content')
@@ -3222,7 +3224,7 @@ test('project home exposes actual default branch failure independently of README
    venture:mode==='default_missing'?{state:'sync_branch_missing',branch:'main',headSha:null}:mode==='failure'?{state:'error',branch:'main',status:429,retryAfter:'60'}:{state:'config_missing',branch:'main',headSha:'a'.repeat(40)},
    readme:mode==='default_missing'?{state:'ready',content:'# Existing README',path:'README.md'}:mode==='failure'?{state:'error',status:429,retryAfter:'60'}:branch==='feature'?{state:'branch_missing',status:404}:{state:'missing'},team:{state:'missing',members:[]}}, {headers:installedHeaders})
  })
- const app=await mount('/sample/branch-test','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})
+ const app=await mount('/sample/branch-test','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('unexpected verify')}}})
  try{
   assert.match(app.host.textContent,/实际默认分支 main 不存在/);assert.match(app.host.textContent,/Existing README/)
   assert.equal(app.host.querySelector('a[href="/sample/branch-test/config"],a[href="/sample/branch-test/channels"],#team-heading'),null)
@@ -3253,4 +3255,59 @@ test('project interaction settings explain missing actual default branch without
   assert.doesNotMatch(j.app.host.textContent,/实际默认分支 main 不存在/)
   assert.deepEqual(j.posts(),[])
  }finally{await j.app.close()}
+})
+
+
+test('personal installation Header: fresh explicit recheck, same actor and official navigation only',async()=>{
+ const SessionMenu=(await server.ssrLoadModule('/plugins/react-ui/src/SessionMenu.tsx')).default
+ const official='https://github.com/apps/labourchain/installations/new'
+ let state='not_installed',id=1,login='operator',url=official,reads=0
+ const navigations=[]
+ const request=async(path)=>{
+  assert.equal(path,'/api/github-session');reads++
+  return Response.json({authenticated:true,user:{id,login,avatarUrl:null},accountInstallation:{state,actionUrl:url}})
+ }
+ const app=await mount('/sample/repo','/:owner/:repo',SessionMenu,{request,navigateToInstallation:value=>navigations.push(value)})
+ const install=()=>app.host.querySelector('button[aria-label$="重试安装状态检查"]')
+ const retry=async()=>{const before=reads;await act(async()=>install().click());await flush();assert.ok(reads>before)}
+ const refresh=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
+ try{
+  assert.match(install().textContent,/未安装APP/)
+  state='installed';await retry();assert.equal(install(),null);assert.deepEqual(navigations,[])
+  state='unknown';await refresh();assert.match(install().textContent,/状态待确认/)
+  state='not_installed';await retry();assert.match(install().textContent,/未安装APP/);assert.deepEqual(navigations,[])
+  url='https://evil.test/apps/labourchain/installations/new';await retry();assert.deepEqual(navigations,[])
+  url=official;id=2;login='other';await retry();assert.deepEqual(navigations,[])
+  await retry();assert.deepEqual(navigations,[official])
+  state='suspended';await refresh();await retry();assert.match(install().textContent,/安装已暂停/);assert.deepEqual(navigations,[official])
+ }finally{await app.close()}
+})
+test('personal installation Header rejects delayed recheck after session invalidation',async()=>{
+ const SessionMenu=(await server.ssrLoadModule('/plugins/react-ui/src/SessionMenu.tsx')).default
+ const old=deferred(),official='https://github.com/apps/labourchain/installations/new',navigations=[]
+ let phase='initial'
+ const response=(id,login,state)=>Response.json({authenticated:true,user:{id,login,avatarUrl:null},accountInstallation:{state,actionUrl:official}})
+ const request=async()=>phase==='retry'?old.promise:phase==='switched'?response(2,'other','installed'):response(1,'operator','not_installed')
+ const app=await mount('/sample/repo','/:owner/:repo',SessionMenu,{request,navigateToInstallation:value=>navigations.push(value)})
+ try{
+  phase='retry';await act(async()=>app.host.querySelector('button[aria-label$="重试安装状态检查"]').click())
+  assert.match(app.host.textContent,/检查中/)
+  phase='switched';const event=new Event('pageshow');Object.defineProperty(event,'persisted',{value:true})
+  await act(async()=>window.dispatchEvent(event));await flush()
+  old.resolve(response(1,'operator','not_installed'));await flush()
+  assert.equal(app.host.querySelector('button[aria-expanded]').getAttribute('aria-label'),'other')
+  assert.equal(app.host.querySelector('button[aria-label$="重试安装状态检查"]'),null)
+  assert.deepEqual(navigations,[])
+ }finally{await app.close()}
+})
+test('missing personal installation blocks direct Issue publication before repository capability',async()=>{
+ let checks=0,posts=0,installation='not_installed'
+ const api={getAppSession:async()=>({authenticated:true,actor:1,installation}),verify:async(o,r)=>{checks++;return verifiedRepo(o,r)},createIssue:async()=>{posts++;throw Error('unexpected write')}}
+ const app=await mount('/sample/repo/issues/new','/:owner/:repo/issues/new',CreateIssue,{api})
+ try{
+  assert.match(app.host.textContent,/个人 GitHub 账号安装 APP/)
+  assert.equal(app.host.querySelector('form'),null);assert.equal(checks,0);assert.equal(posts,0)
+  installation='installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.ok(app.host.querySelector('form'));assert.ok(checks>0);assert.equal(posts,0)
+ }finally{await app.close()}
 })
