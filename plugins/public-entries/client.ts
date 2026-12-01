@@ -12,3 +12,4 @@ export { parseGitHubResourceUrl, parseGitHubRepositoryUrl, resourcePath, reposit
 export { default as RepoAccessNotice, RepoAccessRequestProvider } from '../github-access/src/RepoAccessNotice'
 export { repoAccessReason, officialActionUrl, inspectRepoAccess, loginHref, readSessionStatus, readAppSession, parseAppSession, appSessionMessage, type AppSession } from '../github-access/src/access'
 export { repositoryCreate, createRepositoryCreatePlugin } from '../repository-create/src/index'
+export { subscribeSessionChanged } from '../shared/src/session-change'
