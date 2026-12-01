@@ -5,7 +5,7 @@ const plan={createLabels:[{name:'channel:wishlist'}],removeIssueLabels:[{number:
 export function createRepoConfigFixtureService(query:URLSearchParams,isAuthenticated=()=>true):RepoConfigApi{
  const mode=query.get('configCase')||'changes',branch=query.get('fixtureBranch')||'main'
  let content:string|null=mode==='missing'?null:mode==='invalid'?'version: [':CONFIG
- let synced=mode==='no-changes',issueNumber=12
+ let labelReady=mode==='no-changes',associationsCleared=mode==='no-changes',issueNumber=12
  const authorized=()=>isAuthenticated()&&mode!=='denied'&&mode!=='unconfirmed'
  const capability=()=>({state:isAuthenticated()?'ready':'unauthenticated',user:isAuthenticated()?{id:42,login:'fixture-operator'}:undefined,
   protectedBranch:mode==='pr',canSaveConfig:authorized(),canInitialize:authorized(),canPublish:authorized(),canCreateLabels:authorized(),canRemoveLabels:authorized()})
@@ -20,7 +20,8 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
     const common={repositoryAccess:mode==='unconfirmed'?'unconfirmed' as const:'installed' as const,branch,headSha:'a'.repeat(40),fileSha:content===null?null:'b'.repeat(40),configText:content,capability:capability()}
     if(content===null)return {...common,state:'config_missing',...(view==='import'&&authorized()?{importPreview:{data:{team:[],namespaces:{channel:['wishlist']}},importId:'c'.repeat(64),source:'main'}}:{})}
     if(mode==='invalid')return {...common,state:'invalid_config'}
-    return {...common,state:synced?'ready':'sync_pending',config:{state:'ready',namespaces:{channel:['channel:wishlist']}},snapshotId:'c'.repeat(64),plan:synced?{createLabels:[],removeIssueLabels:[],impact:{definitions:0,issues:0,removals:0},hasChanges:false,requiresConfirmation:false}:plan}
+    const currentPlan={createLabels:labelReady?[]:plan.createLabels,removeIssueLabels:associationsCleared?[]:plan.removeIssueLabels,impact:{definitions:labelReady?0:1,issues:associationsCleared?0:1,removals:associationsCleared?0:1},hasChanges:!labelReady||!associationsCleared,requiresConfirmation:!associationsCleared}
+    return {...common,state:currentPlan.hasChanges?'sync_pending':'ready',config:{state:'ready',namespaces:{channel:['channel:wishlist']}},snapshotId:'c'.repeat(64),plan:currentPlan}
   },
   async save(owner,repo,next,_head,_file,signal):Promise<ConfigActionResult>{
     write(signal)
@@ -28,9 +29,17 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
     content=next;return {state:'sync_pending',commitSha:'d'.repeat(40),fileSha:'e'.repeat(40)}
   },
   async sync(_owner,_repo,_previewId,confirmed,signal,_context,createOnlyChannel){
-    write(signal);if(createOnlyChannel){if(createOnlyChannel!=='channel:wishlist')throw configError('标签不匹配',409,'stale_preview');return {state:'ready',createdLabels:[createOnlyChannel],removedAssociations:[]}};if(!confirmed)throw configError('请先确认清理清单',400,'confirmation_required')
-    if(mode==='partial')return {state:'partial_failure',createdLabels:['channel:wishlist'],removedAssociations:[],outcomeUnknown:true,error:'受控限流'}
-    synced=true;return {state:'ready',createdLabels:['channel:wishlist'],removedAssociations:[{number:12,label:'channel:obsolete'}]}
+    write(signal)
+    if(createOnlyChannel){
+      if(createOnlyChannel!=='channel:wishlist')throw configError('标签不匹配',409,'stale_preview')
+      const createdLabels=labelReady?[]:[createOnlyChannel];labelReady=true
+      return {state:'ready',createdLabels,removedAssociations:[]}
+    }
+    if(!associationsCleared&&!confirmed)throw configError('请先确认清理清单',400,'confirmation_required')
+    const createdLabels=labelReady?[]:['channel:wishlist'];labelReady=true
+    if(mode==='partial')return {state:'partial_failure',createdLabels,removedAssociations:[],outcomeUnknown:true,error:'受控限流'}
+    const removedAssociations=associationsCleared?[]:[{number:12,label:'channel:obsolete'}];associationsCleared=true
+    return {state:'ready',createdLabels,removedAssociations}
   },
   async checkInitialization(owner,repo,operation,_importId,signal){
     write(signal);return query.get('initCase')==='not-found'?{state:'operation_not_found',operation,outcomeUnknown:true}:{state:'operation_found',operation,issueNumber,issueUrl:'https://github.com/'+owner+'/'+repo+'/issues/'+issueNumber,outcomeUnknown:true}

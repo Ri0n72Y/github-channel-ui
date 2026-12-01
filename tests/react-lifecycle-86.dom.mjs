@@ -17,7 +17,7 @@ const authorizedIssueApi={getSession:async()=>true,verify:async(o,r)=>verifiedRe
 const fixtureProjectApi={getHome:async(owner,repo)=>({repositoryAccess:'installed',repository:{full_name:owner+'/'+repo,name:repo},branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'empty',members:[]}})}
 const fixtureChannelsApi={getChannels:async()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),channels:['ideas','other'].map(name=>({label:'channel:'+name,name,labelReady:true,issue:null}))})}
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {url:'https://local.test'})
-for (const name of ['window','document','HTMLElement','Node','Event','MouseEvent','localStorage','HTMLInputElement','HTMLTextAreaElement'])
+for (const name of ['window','document','HTMLElement','Node','Event','MouseEvent','localStorage','HTMLInputElement','HTMLTextAreaElement','FormData'])
   globalThis[name] = dom.window[name]
 const {createRoot} = await import('react-dom/client')
 const {MemoryRouter, Routes, Route, useParams, useNavigate, useLocation} = await import('react-router')
@@ -61,7 +61,7 @@ async function mount(path, route, Component, prop) {
    Component===Config?['repo-config','createRepoConfigPlugin',prop.api,{helpHref:prop.helpHref}]:
    Component===CreateIssue?['repo-home','createRepoHomePlugin',undefined,{issueApi:prop.api,projectApi:prop.projectApi??fixtureProjectApi,channelsApi:prop.channelsApi??fixtureChannelsApi}]:
    [Home,Member,Members].includes(Component)&&!Object.hasOwn(prop,'coverUrl')?
-     ['repo-home','createRepoHomePlugin',prop.api,{issueApi:prop.issueApi??authorizedIssueApi,configApi:fixtureConfig,projectApi:prop.projectApi??fixtureProjectApi}]:
+     ['repo-home','createRepoHomePlugin',prop.api,{issueApi:prop.issueApi??authorizedIssueApi,configApi:fixtureConfig,creationApi:prop.creationApi,projectApi:prop.projectApi??fixtureProjectApi}]:
    route==='/topic/:owner/:repo'?['topic-page','createTopicPagePlugin',prop.api]:null
  let entry
  try{
@@ -3025,7 +3025,7 @@ test('Venture publication binds pending original Issue across changed feed and a
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(posts.length,1);assert.equal(posts[0].issueNumber,12)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
-  assert.match(app.host.querySelector('[aria-label="保留的运营草稿"]').textContent,/private draft/)
+  assert.equal(app.host.querySelector('form'),null)
   await app.close();number=27;app=await open();await flush()
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'))
@@ -3036,11 +3036,10 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(posts.length,1)
  }finally{await app.close()}
 })
-test('confirmed Venture publication keeps source when ledger persistence and feed reload fail',async()=>{
- const Updates=(await server.ssrLoadModule('/plugins/repo-home/src/VentureUpdates.tsx')).default
+test('registered home keeps confirmed publication source through failed persistence, feed reload and creation receipt revalidation',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
- const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
- let actor=123,posts=0
+ const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=123,posts=0,creationWait=null
  const source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
@@ -3049,14 +3048,16 @@ test('confirmed Venture publication keeps source when ledger persistence and fee
   assert.equal(u.pathname,'/api/repo-feed');posts++;const payload=JSON.parse(init.body)
   return Response.json({state:'published',comment:{id:77,body:payload.content,author:'operator',createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z',url:commentUrl}})
  })
- function Page(){
-  const [error,setError]=React.useState('')
-  return h(Updates,{owner:'sample',repo:'repo',api,fixture:false,admin:true,feed:error?null:{state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source},accessBlocked:false,loading:false,error,onReload:()=>setError('controlled readback failure')})
- }
- const app=await mount('/sample/repo','/:owner/:repo',Page,{})
+ const branchKey='labourchain:display-branch:sample/repo',previousBranch=localStorage.getItem(branchKey),branches=[]
+ localStorage.removeItem(branchKey)
+ putWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'repository-create'},{state:'confirmed',source:'https://github.com/sample/repo',defaultBranch:'develop'})
+ const creationApi={getSession:async()=>{if(creationWait)await creationWait.promise;return {id:actor,login:'operator',avatarUrl:null}}}
+ const homeApi={getHome:async(o,r,branch)=>{branches.push(branch);return fixtureProjectApi.getHome(o,r)},getFeed:async()=>{if(posts)throw Error('controlled readback failure');return {state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}},getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const issueApi={getSession:async()=>true,verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api,creationApi})
  const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
  try{
-  await flush();await act(async()=>input(app.host.querySelector('textarea'),'confirmed text'))
+  await flush();assert.equal(branches.at(-1),'develop');await act(async()=>input(app.host.querySelector('textarea'),'confirmed text'))
   let writes=0
   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
   try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
@@ -3065,10 +3066,17 @@ test('confirmed Venture publication keeps source when ledger persistence and fee
   assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'))
   assert.deepEqual(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}),{state:'pending',issueNumber:12,source})
   assert.equal(app.host.querySelector('form'),null)
+  creationWait=deferred()
+  await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()
+  assert.equal(branches.at(-1),'')
+  await act(async()=>creationWait.resolve());creationWait=null;await flush()
+  assert.equal(branches.at(-1),'develop')
+  assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'),'confirmed comment remains available to the verified actor')
+  assert.equal(app.host.querySelector('form'),null)
   actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null)
   assert.equal(posts,1)
- }finally{proto.setItem=original;await app.close()}
+ }finally{creationWait?.resolve();proto.setItem=original;await app.close();if(previousBranch===null)localStorage.removeItem(branchKey);else localStorage.setItem(branchKey,previousBranch)}
 })
 
 test('registered publication hides actor drafts throughout delayed project revalidation',async()=>{
@@ -3134,7 +3142,7 @@ test('registered publication locks malformed and contradictory responses and acc
  }
 })
 
-test('registered home hides the operational draft during project and actor revalidation and restores only its owner',async()=>{
+test('registered home aborts operational writes on session change and preserves the original check',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  let actor=123,homeWait=null,roleWait=null,posts=[],feedReads=0
@@ -3154,11 +3162,10 @@ test('registered home hides the operational draft during project and actor reval
  const hidden=()=>{assert.equal(editor(),null);assert.doesNotMatch(app.host.textContent,/owned operational draft/)}
  try{
   await flush();await act(async()=>input(editor(),'owned operational draft'))
-  const before=feedReads;homeWait=deferred();roleWait=deferred();await change();hidden();assert.equal(feedReads,before)
-  homeWait.resolve(await fixtureProjectApi.getHome('sample','repo'));homeWait=null;await flush();hidden()
-  roleWait.resolve();roleWait=null;await flush();assert.equal(editor().value,'owned operational draft')
   await act(async()=>formSubmit(app.host));await flush();assert.equal(posts.length,1)
-  actor=124;await change();assert.equal(posts[0].signal.aborted,true);assert.equal(editor().value,'')
+  const before=feedReads;homeWait=deferred();roleWait=deferred();actor=124;await change();hidden();assert.equal(feedReads,before);assert.equal(posts[0].signal.aborted,true)
+  homeWait.resolve(await fixtureProjectApi.getHome('sample','repo'));homeWait=null;await flush();hidden()
+  roleWait.resolve();roleWait=null;await flush();assert.equal(editor().value,'')
   pending.resolve(Response.json({state:'published',comment:{id:77,body:'owned operational draft',author:'operator',createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z',url:commentUrl}}));await flush()
   assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null);assert.equal(posts.length,1)
   assert.equal(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}).state,'pending')
@@ -3180,4 +3187,24 @@ test('registered config shows exact-label conflict and locks a contradictory tar
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.equal(buttonWith(j.app.host,'仅创建 channel:review 标签').disabled,true);assert.equal(j.posts().length,1)
  }finally{await j.app.close()}
+})
+
+test('registered fixture targeted label creation updates readback without removing associations',async()=>{
+ const api=configFixture(new URLSearchParams({configCase:'changes'}))
+ const signal=new AbortController().signal
+ const calls=[]
+ const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api:{...api,sync:async(...args)=>{calls.push(args[6]);return api.sync(...args)}}})
+ try{
+  const create=buttonWith(app.host,'仅创建 channel:wishlist 标签')
+  assert.ok(create&&!create.disabled)
+  await act(async()=>create.click());await flush()
+  assert.deepEqual(calls,['channel:wishlist'])
+  assert.equal(buttonWith(app.host,'仅创建 channel:wishlist 标签'),undefined)
+  const after=await api.get('sample','repo',signal,'venture')
+  assert.equal(after.state,'sync_pending')
+  assert.deepEqual(after.plan.createLabels,[])
+  assert.deepEqual(after.plan.removeIssueLabels,[{number:12,labels:['channel:obsolete']}])
+  assert.deepEqual(after.plan.impact,{definitions:0,issues:1,removals:1})
+  assert.equal(after.plan.requiresConfirmation,true)
+ }finally{await app.close()}
 })

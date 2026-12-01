@@ -14,7 +14,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'https://local.test/playground',
 })
 for (const key of ['window','document','HTMLElement','Node','Event','MouseEvent',
-  'localStorage','HTMLInputElement','HTMLTextAreaElement'])
+  'localStorage','HTMLInputElement','HTMLTextAreaElement','FormData'])
   globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.IntersectionObserver = class { observe() {} disconnect() {} }

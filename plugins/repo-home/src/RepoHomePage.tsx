@@ -51,28 +51,28 @@ export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeT
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
   const {state}=useLocation()
   const receipt=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
-  const branch=readDisplayBranch(owner,repo,receipt?.defaultBranch??'')
-  return <RepoHomeContent key={owner+'/'+repo+'/'+branch} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true}/>
+  return <RepoHomeContent key={owner+'/'+repo} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true}/>
 }
 function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch??'')
-  const [loaded, setLoaded] = useState<{generation:number;data:RepoHomeData}|null>(null)
+  const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
   const [homeLoading, setHomeLoading] = useState(true)
-  const [loadedFeed,setFeed]=useState<{generation:number;revision:number;value:RepoFeedPage}|null>(null)
+  const [loadedFeed,setFeed]=useState<{scope:string;revision:number;value:RepoFeedPage}|null>(null)
   const [feedError, setFeedError] = useState('')
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const [feedRevision,setFeedRevision]=useState(0)
-  const data=loaded?.generation===generation?loaded.data:null
-  const feed=loadedFeed?.generation===generation&&loadedFeed.revision===feedRevision?loadedFeed.value:null
+  const scope=JSON.stringify([owner,repo,branch,generation])
+  const data=loaded?.scope===scope?loaded.data:null
+  const feed=loadedFeed?.scope===scope&&loadedFeed.revision===feedRevision?loadedFeed.value:null
   const projectReady=data?.venture?.state==='ready'
-  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
+  const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(scope)
   const readInstalled=!accessReason&&values.home==='installed'&&!readOnly
   const readUncertain=Object.values(values).includes('unknown')
-  const participation=useRepositoryParticipation(issueApi,owner,repo,owner+'/'+repo+'/'+branch+'/'+generation,Boolean(data)&&readInstalled)
+  const participation=useRepositoryParticipation(issueApi,owner,repo,scope,Boolean(data)&&readInstalled)
   const admin=Boolean(data)&&readInstalled&&participation.admin
   const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
@@ -95,22 +95,22 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       void api.getHome(owner, repo, branch, controller.signal).then(result => {
         if (controller.signal.aborted) return
         observe('home',result.repositoryAccess)
-        setLoaded({generation,data:result})
+        setLoaded({scope,data:result})
       }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e))setHomeError(errorText(e)) } })
         .finally(() => { if (!controller.signal.aborted) setHomeLoading(false) })
     } else { setHomeLoading(false); setHomeError('仓库 URL 参数无效') }
     return () => controller.abort()
-  }, [api, owner, repo, branch, generation, report, observe])
+  }, [api, owner, repo, branch, scope, report, observe])
 
   useEffect(()=>{
     const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
-      if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({generation,revision:feedRevision,value:result})}
+      if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({scope,revision:feedRevision,value:result})}
     }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));if((e as {state?:string})?.state==='project_unavailable')setGeneration(n=>n+1)}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
-  },[api,owner,repo,generation,feedRevision,projectReady,data?.venture?.headSha,observe])
+  },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,observe])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null

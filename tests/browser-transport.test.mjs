@@ -280,7 +280,7 @@ test('discussion create decoder trusts only definitive rejection and scoped 201'
  assert.deepEqual(await invoke(receipt,201),{number:8,html_url:url,channelState:'associated'})
  const active={state:'channel_already_active',error:'Already active',path:'/collective/ledger/issues/8',outcomeUnknown:false}
  await assert.rejects(invoke(active,409),e=>e.outcomeUnknown===false&&e.activeIssue===8)
- for(const [value,status] of [[{},422],[{...active,outcomeUnknown:true},409],[{...active,path:'/other/ledger/issues/8'},409],[{...receipt,outcomeUnknown:true},201],[{...receipt,error:'contradiction'},201],[{...receipt,issue:{...receipt.issue,title:'Other'}},201],[{...receipt,channel:{label:'channel:other',state:'associated'}},201]])await assert.rejects(invoke(value,status),e=>e.outcomeUnknown===true)
+ for(const [value,status] of [[{},422],[{...active,outcomeUnknown:true},409],[{...active,path:'/other/ledger/issues/8'},409],[{...receipt,outcomeUnknown:true},201],[{...receipt,error:'contradiction'},201],[{...receipt,issue:{...receipt.issue,title:'Other'}},201],[{...receipt,channel:{label:'channel:other',state:'associated'}},201],[{...receipt,channel:{...receipt.channel,state:['associated']}},201],[{...receipt,channel:{...receipt.channel,state:null}},201]])await assert.rejects(invoke(value,status),e=>e.outcomeUnknown===true)
 })
 test('create-only sync refuses other labels and any removed associations',async()=>{
  const signal=new AbortController().signal

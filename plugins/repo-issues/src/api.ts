@@ -150,7 +150,7 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
       (data.outcomeUnknown!==undefined&&data.outcomeUnknown!==false)||!issue||issue.title!==title.trim()||
       typeof issue.number!=='number'||typeof issue.html_url!=='string'||!trustedCreatedIssueUrl(issue.html_url,issue.number,repo)||
       Object.keys(issue).some(k=>!['number','title','html_url'].includes(k))||
-      (channel?(!result||result.label!==channel||!['associated','not_associated','unconfirmed'].includes(String(result.state))||Object.keys(result).some(k=>!['label','state'].includes(k))):data.channel!==undefined))
+      (channel?(!result||result.label!==channel||(typeof result.state!=='string'||!['associated','not_associated','unconfirmed'].includes(result.state))||Object.keys(result).some(k=>!['label','state'].includes(k))):data.channel!==undefined))
       throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502,{outcomeUnknown:true})
     return {number:issue.number,html_url:issue.html_url,...(channel?{channelState:result!.state as CreatedChannelState}:{})}
   }
