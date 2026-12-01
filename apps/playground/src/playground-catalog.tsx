@@ -29,7 +29,7 @@ export function PlaygroundLanding({sessionRequest}: {sessionRequest?:RequestFn} 
       <button type="submit">打开资源</button>
     </form>
     {error&&<p role="alert">{error}</p>}
-    {creationSession.user&&<p><Link to="/repository-create">创建公开仓库</Link></p>}
+    {creationSession.user?.installation==='installed'&&<p><Link to="/repository-create">创建公开仓库</Link></p>}
     <div><ThemeToggle/><SessionMenu request={sessionRequest}/></div>
     <p>真实资源使用 GitHub API；示例使用独立 Fixture。</p>
     <a className={styles.primary} href="/playground">进入插件目录</a>

@@ -47,7 +47,7 @@ export interface TopicPageApi {
 import { safeTopicCoverUrl } from './domain.mjs'
 import { createTopicReadCache } from './topic-read-cache.mjs'
 import { browserRequest, record, requestFailure, responseObject,
-  type RequestFn } from '../../shared/src/browser-http'
+  personalInstallationDenied,type RequestFn } from '../../shared/src/browser-http'
 
 function topicError(message:string,status:number,stage='source',
   outcomeUnknown=false):TopicPageError{
@@ -220,6 +220,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       502,'report',true)}
     const result=record(body)
     if(!response.ok){
+      if(personalInstallationDenied(result,response.status))throw Object.assign(topicError(String(result?.error),response.status,'report',false),{state:result?.state})
       throw topicError(typeof result?.error==='string'?result.error:
         '创建 Issue 失败，HTTP '+response.status,response.status,'report',
         result?.outcomeUnknown===true)
@@ -256,6 +257,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     catch{throw topicError('Topic 配置响应无法核验，请先检查 GitHub',502,'config-write',true)}
     const data=record(body)
     if(!response.ok){
+      if(personalInstallationDenied(data,response.status))throw Object.assign(topicError(String(data?.error),response.status,'config-write',false),{state:data?.state})
       throw topicError(typeof data?.error==='string'?data.error:
         'Topic 配置提交失败，HTTP '+response.status,response.status,'config-write',
         data?.outcomeUnknown===true)

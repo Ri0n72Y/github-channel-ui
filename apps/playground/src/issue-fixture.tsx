@@ -83,6 +83,7 @@ export function createIssueFixtureService(loggedIn: boolean|(()=>boolean)): Issu
       const items = data(owner, repo, number).slice((page - 1) * 100, page * 100)
       return { repositoryAccess:owner==='sample-unconfirmed'?'unconfirmed' as const:'installed' as const, items, hasMore: page * 100 < data(owner, repo, number).length }
     },
+    async getAppSession(signal) {await wait(signal);const authenticated=typeof loggedIn==='function'?loggedIn():loggedIn;return {authenticated,actor:authenticated?1:null,installation:authenticated?'installed':'unknown'}},
     async getSession(signal) { await wait(signal); return typeof loggedIn==='function'?loggedIn():loggedIn },
     async verify(owner, repo, signal) {
       await wait(signal)
