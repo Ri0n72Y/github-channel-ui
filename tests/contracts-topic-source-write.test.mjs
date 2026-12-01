@@ -38,7 +38,7 @@ test('public search excludes private, malformed, mismatched and source candidate
 
 function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
   userPush=true,sha=null,actual='topic: labourchain\nwhitelist: true\n',
-  mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main'}={}){
+  mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main',personalStatus=200,actorId=42,login='sample'}={}){
   const calls=[]
   const base=ROOT
   const savedByBranch=new Map()
@@ -61,7 +61,8 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
       id:17,account:{login:'sample'},permissions:{
         contents:appWrite?'write':'read',pull_requests:appPrWrite?'write':'read'},
       suspended_at:null})
-    if(path==='/user')return reply(200,{id:42,login:'sample'})
+    if(path==='/users/'+login+'/installation'){assert.equal(method,'GET');http.assertApp(req.auth);return reply(personalStatus,{id:71,account:{id:actorId,login,type:'User'},suspended_at:null})}
+    if(path==='/user')return reply(200,{id:actorId,login,type:'User'})
     if(path===base&&method==='GET')return reply(200,{
       id:50,private:false,full_name:'sample/repo',default_branch:defaultBranch,owner:{login:'sample',type:'User'},
       permissions:{push:userPush}})
@@ -120,7 +121,7 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
   return {fetcher,calls,savedByBranch}
 }
 const configUrl='https://labour.test/api/topic-config'
-const post=(body={},options={})=>http.post('/api/topic-config',{owner:'sample',repo:'repo',confirmed:true,
+const post=(body={},options={})=>http.post('/api/topic-config',{owner:'sample',repo:'repo',confirmed:true,actorId:42,
     expectedHeadSha:'b'.repeat(40),expectedFileSha:null,
     content:'topic: labourchain\nwhitelist: false\n',...body},options)
 
@@ -319,7 +320,7 @@ test('explicit Topic config capability is read-only, exact target and actual def
   const mock=configMock(args),invalidated=[]
   const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher,invalidate:(...args)=>invalidated.push(args)})
   const headers=new Headers({cookie:http.post('/api/topic-config',{}).headers.get('cookie')})
-  const response=await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers}))
+  const response=await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}))
   assert.equal(response.status,status,JSON.stringify(args))
   assert.equal(response.headers.get('cache-control'),'no-store')
   if(status===200)assert.deepEqual(await response.json(),{state:'ready',target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:null,mode,canSave:true})
@@ -328,13 +329,13 @@ test('explicit Topic config capability is read-only, exact target and actual def
  }
  const alternate=configMock({defaultBranch:'development',protectedBranch:true})
  const alternateEndpoint=createTopicConfigEndpoint({fetcher:alternate.fetcher})
- const scoped=await alternateEndpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1',{headers:{cookie:http.post('/api/topic-config',{}).headers.get('cookie')}}))
+ const scoped=await alternateEndpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:http.post('/api/topic-config',{}).headers.get('cookie')}}))
  assert.equal(scoped.status,200);assert.equal((await scoped.json()).branch,'development')
  assert.ok(alternate.calls.some(c=>c.path===ROOT+'/rules/branches/development'))
  assert.ok(alternate.calls.every(c=>c.method==='GET'))
  const mock=configMock()
  const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher})
- assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1'))).status,401)
+ assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42'))).status,401)
  assert.deepEqual(mock.calls,[])
 })
 
@@ -348,4 +349,25 @@ test('maintenance ref permission revocation remains a known HTTP 200 partial fai
  assert.equal(body.outcomeUnknown,false)
  assert.match(body.branchUrl,/^https:\/\/github\.com\/sample\/repo\/tree\/labourchain\/topic-/)
  assert.deepEqual(mock.calls.filter(c=>c.method!=='GET').map(c=>[c.method,c.path]),[['POST',ROOT+'/git/refs']])
+})
+
+test('Topic configuration personal installation gate denies independent capability and mutation',async()=>{
+ for(const personalStatus of [404,429,503]){
+  const mock=configMock({personalStatus}),handler=createTopicConfigEndpoint({fetcher:mock.fetcher});const expected=personalStatus===404?'account_installation_required':'account_installation_unknown'
+  const cap=await handler.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:post().headers.get('cookie')}}));assert.equal((await cap.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/sample/installation'])
+  mock.calls.length=0;const response=await handler.fetch(post()),body=await response.json();assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/sample/installation']])
+ }
+})
+
+
+test('stale Topic configuration actor cannot obtain current capability or perform a write',async()=>{
+ const mock=configMock({actorId:43,login:'other-operator'}),handler=createTopicConfigEndpoint({fetcher:mock.fetcher})
+ const headers={cookie:post().headers.get('cookie')}
+ const cap=await handler.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}));assert.equal(cap.status,403);assert.equal((await cap.json()).state,'actor_changed')
+ assert.deepEqual(mock.calls.map(c=>c.path),['/user']);mock.calls.length=0
+ const stale=await handler.fetch(post());assert.equal(stale.status,403);const body=await stale.json();assert.equal(body.state,'actor_changed');assert.equal(body.outcomeUnknown,false)
+ assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/other-operator/installation'])
+ assert.ok(mock.calls.every(c=>c.method==='GET'))
+ const current=await handler.fetch(post({actorId:43}));assert.equal(current.status,200,await current.clone().text());assert.equal((await current.json()).state,'committed')
+ assert.equal(mock.calls.filter(c=>c.method==='PUT').length,1)
 })

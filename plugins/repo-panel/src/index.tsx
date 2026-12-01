@@ -31,7 +31,8 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     s.repos.some(item=>item.full_name.toLowerCase()===workspaceTarget.full_name.toLowerCase()&&
       item.full_name===s.selected))
   const accessReason=repoAccessReason(Object.assign(new Error(s.error),{state:s.availability}))
-  const [session, setSession] = useState<'checking' | 'connected' | 'anonymous' | 'error'>('checking')
+  const [session, setSession] = useState<'checking' | 'connected' | 'anonymous' | 'blocked' | 'error'>('checking')
+  const sessionActor=useRef<number|null>(null)
   const [verification, setVerification] = useState<Verification>({ status: 'idle' })
   const verifyRevision = useRef(0)
   const verifyAbort = useRef<AbortController|null>(null)
@@ -39,7 +40,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   const [repositoryUrl,setRepositoryUrl]=useState('')
   const [inputError,setInputError]=useState('')
   useEffect(()=>subscribeSessionChanged(()=>{
-    setSession('checking');setSessionRevision(n=>n+1);setVerification({status:'idle'})
+    sessionActor.current=null;verifyRevision.current++;verifyAbort.current?.abort();setSession('checking');setSessionRevision(n=>n+1);setVerification({status:'idle'})
     void store.refresh()
   }),[store])
 
@@ -70,6 +71,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     try {
       const data=await store.api.verify(repo.owner,repo.name,controller.signal)
       if (revision !== verifyRevision.current || controller.signal.aborted) return
+      if(data.user.id!==sessionActor.current)throw Error('当前 GitHub 账号已变化，请重新核验')
       setVerification({status:'success',data})
     } catch (error) {
       if (revision !== verifyRevision.current || controller.signal.aborted) return
@@ -88,8 +90,8 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   useEffect(()=>{
     const controller=new AbortController()
     setSession('checking')
-    void store.api.getSession(controller.signal).then(connected=>{
-      if(!controller.signal.aborted)setSession(connected?'connected':'anonymous')
+    void store.api.getAppSession(controller.signal).then(value=>{
+      if(!controller.signal.aborted){sessionActor.current=value.actor;setSession(!value.authenticated?'anonymous':value.installation==='installed'&&value.actor!==null?'connected':'blocked')}
     }).catch(()=>{
       if(!controller.signal.aborted)setSession('error')
     })
@@ -110,6 +112,8 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
         ? <span className={styles.sessionStatus}>已登录</span>
         : session === 'checking'
           ? <span className={styles.sessionStatus}>检查登录状态…</span>
+          : session === 'blocked'
+            ? <span className={styles.sessionStatus}>个人 APP 安装尚未确认</span>
           : session === 'error'
             ? <button type="button" onClick={()=>setSessionRevision(n=>n+1)}>登录状态检查失败，重试</button>
             : <a href={loginHref(location.pathname)}>使用 GitHub 登录</a>}
@@ -157,7 +161,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
         repo={workspaceTarget}
         available={workspaceAvailable}
         issues={workspaceAvailable?s.issues:[]}
-        loggedIn={session === 'connected'} interactionBlocked={s.availability!=='connected'||s.loading||session!=='connected'||verification.status!=='success'||!verification.data||!verifiedParticipation(verification.data,workspaceTarget.owner,workspaceTarget.name)} />}
+        loggedIn={session === 'connected'||session==='blocked'} interactionBlocked={s.availability!=='connected'||s.loading||session!=='connected'||verification.status!=='success'||!verification.data||!verifiedParticipation(verification.data,workspaceTarget.owner,workspaceTarget.name)} />}
     <footer>可阅读公开项目；发布和回复需要项目授权、登录并通过权限检查。</footer>
   </div>
 }

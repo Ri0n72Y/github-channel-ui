@@ -12,6 +12,7 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
  function check(signal:AbortSignal){if(signal.aborted)throw new DOMException('Aborted','AbortError')}
  function write(signal:AbortSignal){check(signal);if(!authorized())throw configError('受控权限拒绝',403,'permission_denied')}
  return {
+  async getAppSession(signal){check(signal);const authenticated=isAuthenticated();return {authenticated,actor:authenticated?42:null,installation:authenticated?'installed':'unknown'}},
   async getSessionActor(signal){check(signal);return isAuthenticated()?42:null},
   async getSummary(_owner,_repo,signal){write(signal);return {repositoryAccess:mode==='unconfirmed'?'unconfirmed':'installed',branch,
     modules:{venture:{implemented:true,state:content===null?'config_missing':mode==='invalid'?'invalid_config':'ready'},labourchain:{implemented:false,state:'ready'},topic:{implemented:true,state:'config_missing'}}}},

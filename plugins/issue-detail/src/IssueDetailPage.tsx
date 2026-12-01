@@ -3,7 +3,7 @@ import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, WRITE_
 import { mergeRepositoryAccess } from '../../github-access/src/repository-access'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { readPublicationReceipt, publicationChannelMessage } from '../../repo-issues/src/publication-receipt'
-import { loginHref } from '../../github-access/src/access'
+import { appSessionMessage, loginHref } from '../../github-access/src/access'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -14,8 +14,8 @@ import { loadIssueContent } from './load-issue.mjs'
 import { issueRequestError, issueRequestStatus, type GithubComment, type GithubIssue,
   type IssueDetailApi } from './service'
 import IssueDetailView from './IssueDetailView'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
+import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
+import { uncertainWriteResult, writePermissionDenied, requestStatus,requestState } from '../../shared/src/browser-http'
 import type { FormNotice, IssueDetailViewActions, IssueDetailViewModel,
   LabourDraft, LabourField, PermissionView, QuoteReply } from './view-model'
 
@@ -29,7 +29,7 @@ type Load = {
 const empty: Load = { key: '', loading: true, refreshing: false, issue: null, comments: [], page: 0, hasMore: false,
   fetchingMore: false, lastRead: '', error: null, pageError: '' }
 type Auth = {
-  key: string; status: 'checking' | 'anonymous' | 'authorized' | 'denied' | 'error'; message: string
+  key: string; status: 'checking' | 'anonymous' | 'authorized' | 'denied' | 'error'; message: string;installationBlocked?:boolean
   userId?: number; epoch?: number; readEpoch?:number
 }
 
@@ -207,13 +207,18 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     if (!projectReady || !valid || !owner || !repo || !readInstalled) return () => abort.abort()
     void (async () => {
       try {
-        if (!await service.getSession(abort.signal)) {
+        const app=await service.getAppSession(abort.signal)
+        if(abort.signal.aborted)return
+        if (!app.authenticated) {
           if (!abort.signal.aborted) setAuth({ key: routeKey, status: 'anonymous', message: '',epoch:authRevision,readEpoch:reload })
           return
         }
+        if(app.installation!=='installed'||app.actor===null){
+          setAuth({key:routeKey,status:'denied',installationBlocked:true,userId:app.actor??undefined,message:appSessionMessage(app),epoch:authRevision,readEpoch:reload});return
+        }
         const verified = await service.verify(owner, repo, abort.signal)
         if (!abort.signal.aborted) setAuth(verified.repository.accessible &&
-          Number.isSafeInteger(verified.user?.id) && verified.user.id>0 &&
+          Number.isSafeInteger(verified.user?.id) && verified.user.id===app.actor &&
           verified.repository.full_name?.toLowerCase()===target.toLowerCase()
           ? { key: routeKey, status: 'authorized',userId:verified.user.id,epoch:authRevision,readEpoch:reload,
             message: '当前账号身份与项目访问权限已确认。' }
@@ -235,7 +240,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     state.key === routeKey ? state.comments : [], completePages),
   [state.key, state.comments, routeKey, completePages])
   const authStatus = auth.key === routeKey && auth.epoch===authRevision && auth.readEpoch===reload ? auth.status : 'checking'
-  const identity = projectReady && authStatus==='authorized' && auth.userId && valid && owner && repo && resourcePath(owner,repo,'issue',numberValue)
+  const identity = projectReady && (authStatus==='authorized'||authStatus==='denied'&&auth.installationBlocked) && auth.userId && valid && owner && repo && resourcePath(owner,repo,'issue',numberValue)
     ? {owner,repo,number:numberValue,userId:auth.userId} : null
   if(identity)lastUserId.current=identity.userId
   const scope=routeKey.toLowerCase()+':'+(identity?.userId??lastUserId.current??'pending')
@@ -255,7 +260,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     setRestoredScope('');setStorageError('')
     const saved=transactions.current.get(scope)
     const detached=detachedDraft.current
-    if(identity&&detached?.scope===scope){setDraft(detached.draft);setQuote(detached.quote);setLabour(detached.labour)}
+    if(identity&&authStatus==='authorized'&&detached?.scope===scope){setDraft(detached.draft);setQuote(detached.quote);setLabour(detached.labour)}
     if(identity)detachedDraft.current=null
     const unknown=new Set<FormKind>(saved?.unknown??[])
     const next:Record<FormKind,FormNotice|null>={comment:saved?.notices.comment??null,labour:saved?.notices.labour??null}
@@ -284,7 +289,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       : authStatus === 'error' ? '无法确认写入权限：' + auth.message + '。'
       : state.refreshing ? '正在刷新讨论，暂不能提交。'
       : storageError|| (canWrite ? '' : '讨论尚未成功加载，暂不能提交。'),
-    loginHref: issue?.operationsSource!==true&&readInstalled&&(authStatus === 'anonymous' || authStatus === 'denied' ||
+    loginHref: !auth.installationBlocked&&issue?.operationsSource!==true&&readInstalled&&(authStatus === 'anonymous' || authStatus === 'denied' ||
       authStatus === 'error') ? loginUrl : null,
     loginText: authStatus === 'anonymous' ? 'GitHub 登录' : '重新授权',
   }
@@ -350,7 +355,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     const active=()=>writeInFlight.current===flight&&!abort.signal.aborted&&
       current===revision.current&&activeScope.current===scope
     try {
-      const response=await service.postComment(owner,repo,numberValue,body,abort.signal)
+      const response=await service.postComment(owner,repo,numberValue,body,abort.signal,ledger.actor)
       if(!active())return
       const permalink=commentPermalink(response.html_url,owner,repo,numberValue,response.id)
       if(!Number.isSafeInteger(response.id)||response.id<=0||!permalink)
@@ -378,7 +383,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       if(unknown)rememberTransaction(scope,kind,notice,true)
       else try{clearWriteCheck(ledger)}catch{setStorageError(WRITE_CHECK_ERROR)}
       setNotices(previous=>({...previous,[kind]:notice}))
-      if(writePermissionDenied(error)){
+      if(!unknown&&(requestState(error).startsWith('account_installation_')||requestState(error)==='actor_changed'))emitSessionChanged()
+      else if(writePermissionDenied(error)){
         setAuth({key:routeKey,status:requestStatus(error)===401?'anonymous':'denied',message:asIssueError(error).message,epoch:authRevision,readEpoch:reload})
         report(error)
       }

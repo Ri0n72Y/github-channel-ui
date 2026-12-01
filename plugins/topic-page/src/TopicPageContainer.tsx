@@ -1,12 +1,12 @@
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stableActor, validateWriteCheck, WRITE_CHECK_ERROR, type WriteCheck, type WriteCheckScope } from '../../shared/src/write-check'
-import { uncertainWriteResult } from '../../shared/src/browser-http'
+import { uncertainWriteResult,requestState } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { validTopicRepository, loadInstalledTopicBatch, parseTopicYaml } from './domain.mjs'
 import { reconcileTopicDraft, sameTopicConfigBase, type TopicConfigBase } from './topic-config-draft'
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
 
 type Cursor = { readonly page: number; readonly offset: number }
 type ReadState = {
@@ -44,6 +44,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     error: null, moreError: null, cursor: null, windowExhausted: false,
   })
   const [authenticated, setAuthenticated] = useState(false)
+  const [canUseApp,setCanUseApp]=useState(false)
+  const [appMessage,setAppMessage]=useState('')
   const [sessionRevision, setSessionRevision] = useState(0)
   const actor=useRef<number|null>(null)
   const [actorId,setActorId]=useState<number|null>(null)
@@ -66,7 +68,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setReportChecked('');setConfigChecked('');setLedgerError({report:'',config:''})
     setConfigResult(null);setConfigReceipt('');setConfigError('');setConfigUncertain(false);pendingConfigBase.current=null
     activeCapabilityScope.current=''
-    sessionCurrent.current=false
+    sessionCurrent.current=false;setCanUseApp(false);setAppMessage('')
     sessionAbort.current?.abort()
     setAuthenticated(false)
     capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
@@ -103,7 +105,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const configKey=configScope?JSON.stringify([reportKey,configScope.branch]):''
   const reportReady=!!reportKey&&reportChecked===reportKey&&!ledgerError.report
   const configReady=!!configKey&&configChecked===configKey&&!ledgerError.config
-  const canManage=authenticated&&configReady&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
+  const canManage=canUseApp&&configReady&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
   useEffect(()=>{
     setReportChecked('');setLedgerError(prev=>({...prev,report:''}))
     if(!reportScope)return
@@ -143,16 +145,16 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   useEffect(()=>{if(state.snapshot&&!state.loading)checkPendingConfigBase(state.snapshot)},[configKey,configReady,state.snapshot,state.loading])
   async function checkConfigCapability(){
     const snapshot=state.snapshot
-    if(!sessionCurrent.current||!authenticated||!configReady||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
+    if(!sessionCurrent.current||!authenticated||!configReady||!configScope||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
     capabilityAbort.current?.abort()
     const abort=new AbortController();capabilityAbort.current=abort
     setCapability(null);setCheckingCapability(true);setConfigError('')
     try{
-      const value=await api.getConfigCapability(route,abort.signal)
+      const value=await api.getConfigCapability(route,abort.signal,configScope.actor)
       if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
       if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
       setCapability({scope:capabilityScope,value})
-    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope)setConfigError(asError(error,'permission').message)}
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){setConfigError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}
     finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
   }
   useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>capabilityAbort.current?.abort()},[capabilityScope])
@@ -248,22 +250,24 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   useEffect(() => {
     const abort = new AbortController()
     sessionAbort.current=abort
-    const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null}))
+    const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null,installation:'unknown' as const}))
     void session.then(value => {
       if(abort.signal.aborted)return
       const verified=stableActor(value.actor)?value.actor:null
-      sessionCurrent.current=value.authenticated&&verified!==null
+      sessionCurrent.current=value.authenticated&&verified!==null&&value.installation==='installed'
+      setCanUseApp(sessionCurrent.current)
+      setAppMessage(value.installation==='not_installed'?'个人 GitHub 账号尚未安装 APP。':value.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。')
       setAuthenticated(value.authenticated)
       actor.current=verified;setActorId(verified)
       const saved=actorDraft.current
-      if(value.authenticated&&verified!==null&&saved?.actor===verified){
+      if(sessionCurrent.current&&verified!==null&&saved?.actor===verified){
         setReport(prev=>({...prev,initialized:saved.initialized,title:saved.title,body:saved.body}))
         if(saved.dirty){draftDirty.current=true;setDraft(saved.config)}
         else setDraft(sourceText.current)
       }else if(value.authenticated&&sessionRevision>0)setDraft(sourceText.current)
-      if(value.authenticated)actorDraft.current=null
+      if(value.authenticated&&(sessionCurrent.current||saved?.actor!==verified))actorDraft.current=null
     }).catch(() => {
-      if (!abort.signal.aborted){sessionCurrent.current=false;actor.current=null;setActorId(null);setAuthenticated(false)}
+      if (!abort.signal.aborted){sessionCurrent.current=false;setCanUseApp(false);setAppMessage('');actor.current=null;setActorId(null);setAuthenticated(false)}
     })
     return () => abort.abort()
   }, [api, owner, repo, sessionRevision])
@@ -289,7 +293,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setSavingConfig(true);setConfigError('');setConfigResult(null)
     try {
       const outcome=await api.saveConfig({owner,repo},draft,snapshot.headSha,
-        snapshot.configSha,abort.signal)
+        snapshot.configSha,abort.signal,configScope.actor)
       if(abort.signal.aborted)return
       // The pending record was written before dispatch. Never display an untrusted
       // first response or replace that record with an unverified receipt.
@@ -329,7 +333,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         setConfigError(failure.message)
         if(uncertainWriteResult(failure))setConfigUncertain(true)
         else try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setConfigUncertain(true)}
-        if([401,403,404,409].includes(failure.status??0))setCapability(null)
+        if(!uncertainWriteResult(failure)&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))emitSessionChanged()
+        else if([401,403,404,409].includes(failure.status??0))setCapability(null)
       }
     } finally {
       if(configAbort.current===abort)configAbort.current=null
@@ -344,7 +349,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   },[report.proof,report.proofDeadline])
 
   async function checkReportTarget() {
-    if(!sessionCurrent.current||!authenticated||!reportReady||writeAbort.current)return
+    if(!sessionCurrent.current||!authenticated||!reportReady||!reportScope||writeAbort.current)return
     proofAbort.current?.abort()
     const controller = new AbortController()
     proofAbort.current = controller
@@ -352,7 +357,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setReport(prev => ({ ...prev, checking: true, proof: '',proofDeadline:0,
       message: prev.uncertain ? prev.message : '' }))
     try {
-      const proof = await api.getReportTarget(route, controller.signal)
+      const proof = await api.getReportTarget(route, controller.signal,reportScope.actor)
       if (!controller.signal.aborted&&proofAbort.current===controller) setReport(prev => ({
         ...prev, checking: false, proof:Date.now()<deadline?proof:'',proofDeadline:deadline,
         ...(Date.now()>=deadline?{message:'报告权限凭证已过期，请重新核验。'}:{})
@@ -363,14 +368,15 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         message: asError(error, 'permission').message +
           '。当前报告草稿已保留；可在 GitHub 手动创建 Issue。',
       }))
+      if(!controller.signal.aborted&&requestState(error)==='actor_changed')emitSessionChanged()
     }
   }
   function openReport() {
-    if (!sessionCurrent.current || !authenticated || !reportReady || (!state.error&&!report.uncertain)) return
+    if (!authenticated || !reportReady || !reportScope || actor.current!==reportScope.actor || (!sessionCurrent.current&&!report.uncertain) || (!state.error&&!report.uncertain)) return
     const issueError = state.error??Object.assign(Error('请核查上次报告提交结果。'),{stage:'report'}) as TopicPageError
     const stage = issueError.stage || 'source'
     setReport(prev => ({
-      open: true, initialized:true, pending: false, checking: true,
+      open: true, initialized:true, pending: false, checking: sessionCurrent.current,
       uncertain: prev.uncertain, proof: '', proofDeadline:0, url: prev.url,
       message: prev.uncertain ?
         '上次提交结果未知。请先在 GitHub 检查是否已创建，再确认允许重试。' : '',
@@ -382,7 +388,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         '\n说明：' + issueError.message.slice(0, 600) +
         '\n时间：' + new Date().toISOString(),
     }))
-    void checkReportTarget()
+    if(sessionCurrent.current)void checkReportTarget()
   }
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -396,7 +402,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setReport(prev => ({ ...prev, pending: true, message: '' }))
     try {
       const url = await api.submitReport(route,
-        { title: report.title, body: report.body }, report.proof, controller.signal)
+        { title: report.title, body: report.body }, report.proof, controller.signal,reportScope.actor)
       if (!controller.signal.aborted){
         try{putWriteCheck(reportScope,{state:'confirmed',source:url})}
         catch{setLedgerError(prev=>({...prev,report:WRITE_CHECK_ERROR}))}
@@ -415,6 +421,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
             '。请在 GitHub 核查后，明确点击“已核查，允许再次提交”。' :
             '。草稿已保留，请修改或稍后重试。'),
         }))
+        if(!unknown&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))emitSessionChanged()
       }
     } finally {
       if (writeAbort.current === controller) writeAbort.current = null
@@ -422,7 +429,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   }
   function acknowledgeUnknown() {
     // Explicit user click only. This rechecks authority; it NEVER replays the POST.
-    if(!reportScope||!reportReady||actor.current!==reportScope.actor||writeAbort.current)return
+    if(!sessionCurrent.current||!reportScope||!reportReady||actor.current!==reportScope.actor||writeAbort.current)return
     try{clearWriteCheck(reportScope)}catch{setLedgerError(prev=>({...prev,report:WRITE_CHECK_ERROR}));return}
     setReport(prev => ({ ...prev, uncertain: false, proof: '', message: '' }))
     void checkReportTarget()
@@ -436,7 +443,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     draft={draft} onDraftChange={next => {
       draftDirty.current=true
       setDraft(next)
-    }} authenticated={authenticated}
+    }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
     configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
     configPending={savingConfig} configError={ledgerError.config||configError} configResult={configResult}
     configReceipt={configReceipt} writeCheckError={ledgerError.report|| (authenticated&&!actorId?'当前会话缺少已验证的稳定 GitHub 身份，暂不能提交。':'')}
@@ -449,8 +456,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));return}
       pendingConfigBase.current=null;setConfigUncertain(false);setConfigError('');setConfigResult(null);setCapability(null)
     }}
-    report={report} canReport={authenticated && reportReady && Boolean(state.error||report.uncertain)}
-    writeEnabled={authenticated&&reportReady&&api.reportAvailable && !!report.proof &&
+    report={report} canReport={reportReady && (report.uncertain || canUseApp && Boolean(state.error))}
+    writeEnabled={canUseApp&&reportReady&&api.reportAvailable && !!report.proof &&
       !report.uncertain && !report.checking && Date.now()<report.proofDeadline}
     onRetry={() => setRevision(n => n + 1)}
     onOpenReport={openReport}

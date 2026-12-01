@@ -1,5 +1,6 @@
 import {writeRequestBody,github,json} from './_issue-interaction.mjs'
 import {readSession} from './_oauth.mjs'
+import {requirePersonalInstallation,personalInstallationRejection} from './_installation-probe.mjs'
 import {creationPath,validCreationActor,validDescription,parseCreationReceipt} from '../../repository-create/src/domain.mjs'
 function rejected(error,status,state='rejected'){return json({error,state,outcomeUnknown:false},status)}
 function unknown(){return json({error:'仓库创建结果尚未确认，请先在 GitHub 核查目标仓库。',state:'unknown',outcomeUnknown:true},502)}
@@ -34,6 +35,8 @@ export async function createPersonalRepository(request){
   if(!validCreationActor(user)||user.type!=='User'||user.id!==body.actorId||
     user.login.toLowerCase()!==body.expectedLogin.toLowerCase())
     return rejected('当前 GitHub 账号已变化或无法确认，请重新核验',403,'actor_changed')
+  try{await requirePersonalInstallation({token:session.token,actor:user})}
+  catch(error){return personalInstallationRejection(error)}
   try{
     const response=await github('/user/repos',session.token,{method:'POST',redirect:'manual',
       headers:{'Content-Type':'application/json'},

@@ -17,7 +17,7 @@ const MemberRegisterPage = lazy(() => import('./MemberRegisterPage'))
 const RepoIssueCreatePage = lazy(() => import('./RepoIssueCreatePage'))
 /** @summary Register the independently testable Repo homepage, team listing and registration routes. */
 export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
-  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean;configApi?:RepoConfigApi;channelsApi?:ChannelApi;projectApi?:Pick<RepoHomeApi,'getHome'> } = {}) {
+  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'getAppSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean;configApi?:RepoConfigApi;channelsApi?:ChannelApi;projectApi?:Pick<RepoHomeApi,'getHome'> } = {}) {
   return { name: 'repo-home', inject: ['reactUI'], apply(ctx: Context) {
     const register = (id: string, path: string, Component: ComponentType<{ api: RepoHomeApi }>) => {
       function Entry() {

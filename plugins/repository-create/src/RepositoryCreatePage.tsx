@@ -58,6 +58,8 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   useEffect(()=>()=>{flight.current?.abort();checkFlight.current?.abort()},[])
   const dirty=Boolean(name||description)
   const user=session.user,target=user&&creationPath(user.login,name)
+  const canUseApp=user?.installation==='installed'
+  const Panel=canUseApp?'form':'div'
   const matching=records.find(item=>item.scope.repo.toLowerCase()===name.toLowerCase())
   const targetLabel=user?user.login+'/'+name:''
   const confirmedHere=unsavedReceipt&&user?.id===unsavedReceipt.owner.id&&user.login.toLowerCase()===unsavedReceipt.owner.login.toLowerCase()?unsavedReceipt:null
@@ -67,14 +69,14 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     if(dirty&&!window.confirm('尚未提交的草稿将丢失。确认返回？'))return
     navigate('/')
   }
-  async function submit(event:FormEvent<HTMLFormElement>){
+  async function submit(event:FormEvent){
     event.preventDefault()
-    if(!user||session.current.current!==user||flight.current||storageError||locked||permissionBlocked)return
+    if(!user||!canUseApp||session.current.current!==user||flight.current||storageError||locked||permissionBlocked)return
     setError('');setNameError('')
     if(!validCreationName(name)||!target){setNameError('请输入有效的 1–100 位仓库名称（字母、数字、点、下划线、连字符）。');nameRef.current?.focus();return}
     if(!validDescription(description)){setError('简介格式无效或超过 350 字符。');return}
     if(!window.confirm('确认在当前 GitHub 个人账号创建公开仓库 '+targetLabel+'？仓库将公开，初始化 README 并启用 Issues。'))return
-    if(session.current.current!==user||flight.current||checkFlight.current)return
+    if(!canUseApp||session.current.current!==user||flight.current||checkFlight.current)return
     const scope=scopeFor(user,name)
     try{
       if(readWriteCheck(scope)){loadRecords(user);return}
@@ -105,7 +107,8 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       const message=failure instanceof Error?failure.message:'创建结果尚未确认'
       if(state==='name_conflict'){setNameError(message);nameRef.current?.focus()}
       else{
-        if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
+        if(definitive&&state.startsWith('account_installation_'))session.refresh()
+        else if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
         setError(definitive?message:'创建结果尚未确认，请先在 GitHub 核查目标仓库。')
       }
     }finally{
@@ -148,7 +151,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
             <><p>登录 GitHub 后，在你的个人账号下创建项目。</p><a className={styles.textAction} href={loginHref('/repository-create')}>登录 GitHub</a></>}
         </div>
       </div>:
-      <form className={styles.panel} onSubmit={event=>void submit(event)} noValidate>
+      <Panel className={styles.panel} {...(canUseApp?{onSubmit:(event:FormEvent)=>void submit(event),noValidate:true}:{})}>
         <div className={styles.account}>
           <div className={styles.identity}>
             {user.avatarUrl&&!avatarFailed?<img className={styles.avatar} src={user.avatarUrl} alt="" onError={()=>setAvatarFailed(true)}/>:
@@ -176,6 +179,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有仓库（创建来源未确认）</Link>}</p>}
         </section>)}
         {matching?.record.state==='confirmed'&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>此目标已创建。</strong><div className={styles.row}><Link to={'/'+matching.scope.owner+'/'+matching.scope.repo} state={{creationHandoff:true}}>打开已创建仓库</Link><a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div></section>}
+        {!canUseApp?<p role="status">{user.installation==='not_installed'?'个人 GitHub 账号尚未安装 APP。':user.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。'} <button type="button" onClick={session.refresh}>重新核验账号</button></p>:<>
         <div className={styles.divider}/>
         <div className={styles.fieldGrid}>
           <div className={styles.field}><label htmlFor="repository-name">项目名称 <small>（必填）</small></label>
@@ -200,7 +204,8 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
             <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)}>{pending?'正在创建…':<><span aria-hidden="true">＋</span> 创建项目</>}</button>
           </div>
         </div>
-      </form>}
+        </>}
+      </Panel>}
     </section>
   </main>
 }

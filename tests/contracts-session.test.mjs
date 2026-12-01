@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {generateKeyPairSync,verify} from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createGithubSessionHandler, publicGitHubProfile } from '../api/github-session.mjs'
 import { createGithubLogoutHandler } from '../api/_github-logout.mjs'
@@ -22,7 +23,7 @@ test('#76 GitHub session never returns OAuth token and validates real public ide
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { authenticated: true,
     user: { login: 'Ri0n72Y', id:1234,
-      avatarUrl: 'https://avatars.githubusercontent.com/u/16500109?v=4' } })
+      avatarUrl: 'https://avatars.githubusercontent.com/u/16500109?v=4' },accountInstallation:{state:'unknown',reason:'identity_unverified'} })
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.equal(response.headers.get('set-cookie'), null)
   const anonymous = await createGithubSessionHandler({ read: () => null }).fetch(
@@ -93,4 +94,54 @@ test('session adds only a positive safe integer GitHub ID, retaining legacy prof
   assert.deepEqual(publicGitHubProfile({login:'octocat',id}),{login:'octocat',avatarUrl:null})
  }
  assert.deepEqual(publicGitHubProfile({login:'renamed',id:42,token:'secret'}),{login:'renamed',avatarUrl:null,id:42})
+})
+
+test('session proves only the current personal installation and exposes no credentials',async()=>{
+ const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048})
+ const env={GITHUB_APP_ID:'123',GITHUB_APP_PRIVATE_KEY:privateKey.export({type:'pkcs8',format:'pem'}),GITHUB_APP_SLUG:'test-app'}
+ const actor={id:42,login:'sample',type:'User',avatar_url:'https://avatars.githubusercontent.com/u/42'}
+ const installation={id:5,account:{id:42,login:'sample',type:'User'},target_id:42,target_type:'User',app_id:123,suspended_at:null}
+ for(const [response,state,extra] of [
+  [()=>Response.json(installation),'installed',{}],
+  [()=>Response.json({...installation,repository_selection:'selected'}),'installed',{}],
+  [()=>Response.json({...installation,suspended_at:'2026-11-30T10:00:00Z'}),'suspended',{}],
+  [()=>new Response(null,{status:404}),'not_installed',{actionUrl:'https://github.com/apps/test-app/installations/new'}],
+  [()=>Response.json({...installation,account:{...installation.account,id:99}}),'unknown',{}],
+  [()=>Response.json({...installation,account:{...installation.account,type:'Organization'}}),'unknown',{}],
+  [()=>Response.json({...installation,suspended_at:undefined}),'unknown',{}],
+  [()=>new Response(null,{status:403}),'unknown',{}],
+  [()=>new Response(null,{status:401}),'unknown',{}],
+  [()=>new Response(null,{status:302,headers:{location:'https://evil.test'}}),'unknown',{}],
+  [()=>new Response('bad JSON',{status:200}),'unknown',{}],
+  [()=>new Response(null,{status:429,headers:{'Retry-After':'30'}}),'unknown',{retryAfter:'30'}]
+ ]){
+  const calls=[]
+  const handler=createGithubSessionHandler({env,read:()=>({token:'private-token'}),
+   getUser:async(path,token,init)=>{assert.equal(path,'/user');assert.equal(init.redirect,'manual');return Response.json(actor)},
+   fetcher:async(address,init)=>{
+    calls.push(address);assert.equal(address,'https://api.github.com/users/sample/installation');assert.equal(init.redirect,'manual')
+    const [h,p,sig]=init.headers.Authorization.slice(7).split('.')
+    assert.equal(JSON.parse(Buffer.from(p,'base64url')).iss,'123')
+    assert.ok(verify('RSA-SHA256',Buffer.from(h+'.'+p),publicKey,Buffer.from(sig,'base64url')))
+    return response()
+   }})
+  const result=await handler.fetch(req('/api/github-session')),body=await result.json()
+  assert.equal(result.status,200);assert.equal(body.authenticated,true);assert.equal(body.user.id,42)
+  assert.equal(body.accountInstallation.state,state);assert.equal(calls.length,1)
+  for(const [k,v] of Object.entries(extra))assert.equal(body.accountInstallation[k],v)
+  if(state!=='not_installed')assert.equal(body.accountInstallation.actionUrl,undefined)
+  assert.doesNotMatch(JSON.stringify(body),/private-token|installationId|target_id/)
+ }
+})
+test('personal installation action lookup does not convert an unavailable URL into installed or unknown identity',async()=>{
+ const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048})
+ const env={GITHUB_APP_ID:'123',GITHUB_APP_PRIVATE_KEY:privateKey.export({type:'pkcs8',format:'pem'})}
+ for(const slug of ['valid-app','bad/path']){
+  const calls=[]
+  const handler=createGithubSessionHandler({env,read:()=>({token:'private'}),getUser:async()=>Response.json({id:42,login:'sample',type:'User'}),fetcher:async(url)=>{calls.push(new URL(url).pathname);return url.endsWith('/installation')?new Response(null,{status:404}):Response.json({id:123,slug})}})
+  const body=await (await handler.fetch(req('/api/github-session'))).json()
+  assert.equal(body.accountInstallation.state,'not_installed')
+  assert.equal(body.accountInstallation.actionUrl,slug==='valid-app'?'https://github.com/apps/valid-app/installations/new':undefined)
+  assert.deepEqual(calls,['/users/sample/installation','/app'])
+ }
 })

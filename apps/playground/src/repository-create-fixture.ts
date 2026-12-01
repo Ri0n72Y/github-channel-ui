@@ -14,6 +14,7 @@ export function createRepositoryCreationFixture(session:RequestFn,query:URLSearc
     const body=JSON.parse(String(init.body))
     if(!profile.authenticated||body.actorId!==profile.user.id||body.expectedLogin!==profile.user.login)
       return Response.json({error:'Fixture 账号未核验',state:'rejected',outcomeUnknown:false},{status:401})
+    if(profile.accountInstallation?.state!=='installed')return Response.json({error:'Fixture 个人 APP 未安装',state:'rejected',outcomeUnknown:false},{status:403})
     if(query.get('createCase')==='unknown')return Response.json({error:'受控未知结果',state:'unknown',outcomeUnknown:true},{status:502})
     if(query.get('createCase')==='denied')return Response.json({error:'受控权限拒绝',state:'rejected',outcomeUnknown:false},{status:403})
     if(query.get('createCase')==='conflict'||created.has(body.name.toLowerCase()))

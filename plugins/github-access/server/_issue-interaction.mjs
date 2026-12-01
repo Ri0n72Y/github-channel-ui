@@ -1,5 +1,5 @@
 import { oauthConfig, readSession, oauthHeaders } from './_oauth.mjs'
-import { resolveInstalledRepository, ProbeError } from './_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, requirePersonalInstallation, personalInstallationRejection } from './_installation-probe.mjs'
 
 export function json(body, status = 200) {
   return Response.json(body, { status, headers: oauthHeaders() })
@@ -74,7 +74,7 @@ export async function writeRequestBody(request) {
   return { body }
 }
 
-export async function writeContext(request, { dynamicInstallation = false } = {}) {
+export async function writeContext(request, { dynamicInstallation = false, allowInitializationCheck = false, bindActor = false } = {}) {
   const parsed = await writeRequestBody(request)
   if (parsed.error) return parsed
   const { body } = parsed
@@ -83,6 +83,17 @@ export async function writeContext(request, { dynamicInstallation = false } = {}
 
   const session = readSession(request)
   if (!session) return { error: json({ error: '请先登录 GitHub', relogin: true }, 401) }
+  // Only the explicitly dispatched read-only initialization reconciliation is exempt.
+  const readOnlyCheck=allowInitializationCheck&&body.action==='check_initialize'
+  let personalActor
+  if(!readOnlyCheck){
+    try{personalActor=await requirePersonalInstallation({token:session.token})}
+    catch(error){return {error:personalInstallationRejection(error)}}
+  }
+  if(bindActor){
+    if(!Number.isSafeInteger(body.actorId)||body.actorId<=0)return {error:json({state:'invalid_actor',error:'请重新核验当前 GitHub 账号',outcomeUnknown:false},400)}
+    if(personalActor?.id!==body.actorId)return {error:json({state:'actor_changed',error:'当前 GitHub 账号已变化，请重新核验',outcomeUnknown:false},403)}
+  }
   let installation = process.env.GITHUB_INSTALLATION_ID, repositoryId
   if (dynamicInstallation) {
     try {
@@ -108,7 +119,7 @@ export async function writeContext(request, { dynamicInstallation = false } = {}
       const data = await response.json()
       if (!Array.isArray(data.repositories)) return { error: json({ error: 'GitHub 安装仓库响应异常' }, 502) }
       const repository=data.repositories.find(item => item.full_name?.toLowerCase() === expected && item.private===false && (!dynamicInstallation||item.id===repositoryId))
-      if (repository) return { body, token: session.token, repository }
+      if (repository) return { body, token: session.token, repository, personalActor }
       if (data.repositories.length < 100) break
       if (page === 5) return { error: json({ error: '仓库列表超出验证上限' }, 409) }
     }

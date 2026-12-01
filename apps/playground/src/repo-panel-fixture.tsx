@@ -56,6 +56,10 @@ return Object.freeze<RepoIssuesApi>({
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     return withRepositoryAccess([...(issues[name] || [])],unconfirmed?'unconfirmed':'installed')
   },
+  async getAppSession(signal: AbortSignal) {
+    if(signal.aborted)throw new DOMException('Aborted','AbortError')
+    const authenticated=isAuthenticated();return {authenticated,actor:authenticated?1:null,installation:authenticated?'installed' as const:'unknown' as const}
+  },
   async getSession(signal: AbortSignal) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     return isAuthenticated()

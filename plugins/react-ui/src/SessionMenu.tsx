@@ -1,4 +1,4 @@
-import { loginHref, readSessionPayload } from '../../github-access/src/access'
+import { loginHref, readSessionPayload,parseAppSession,retainSessionSnapshot,appSessionMessage,type AppSession } from '../../github-access/src/access'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
@@ -8,7 +8,7 @@ import styles from './SessionMenu.module.css'
 
 interface PublicUser { readonly login: string; readonly avatarUrl: string | null }
 type SessionState = { readonly state: 'loading' | 'anonymous' | 'authenticated' | 'error';
-  readonly user: PublicUser | null }
+  readonly user: PublicUser | null;readonly app?:AppSession }
 const INITIAL:SessionState={state:'loading',user:null}
 
 function validPublicUser(value:unknown):PublicUser|null {
@@ -23,8 +23,15 @@ function validPublicUser(value:unknown):PublicUser|null {
   }
   return {login:user.login,avatarUrl:user.avatarUrl}
 }
+function decodeSession(body:unknown):SessionState{
+  const value=record(body),app=parseAppSession(body)
+  if(!app.authenticated)return {state:'anonymous',user:null}
+  const user=validPublicUser(value?.user)
+  if(!user)throw Error('GitHub 用户资料无效')
+  return {state:'authenticated',user,app}
+}
 /** @summary Keep the one mounted Header Session control independent of route state. */
-export default function SessionMenu({request=browserRequest}:{request?:RequestFn}) {
+export default function SessionMenu({request=browserRequest,navigateToInstallation=(url:string)=>window.location.assign(url)}:{request?:RequestFn;navigateToInstallation?:(url:string)=>void}) {
   const { pathname,search } = useLocation()
   const [session,setSession]=useState<SessionState>(INITIAL)
   const [revision,setRevision]=useState(0)
@@ -34,22 +41,21 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
   const [actionError,setActionError]=useState('')
   const wrapper=useRef<HTMLDivElement>(null)
   const trigger=useRef<HTMLButtonElement>(null)
-  const ownLogout=useRef(false)
+  const ownLogout=useRef(false),ownRetry=useRef(false)
+  const activeRead=useRef<AbortController|null>(null),retryRead=useRef<AbortController|null>(null)
+  const installTrigger=useRef<HTMLButtonElement>(null),restoreFocus=useRef(false)
+  const [retrying,setRetrying]=useState(false)
+  useEffect(()=>retainSessionSnapshot(request),[request])
   useEffect(()=>subscribeSessionChanged(()=>{
-    if(ownLogout.current)return
-    setSession(INITIAL);setOpen(false);setRevision(n=>n+1)
+    if(ownLogout.current||ownRetry.current)return
+    retryRead.current?.abort();retryRead.current=null;activeRead.current?.abort()
+    setRetrying(false);setActionError('');setSession(INITIAL);setOpen(false);setRevision(n=>n+1)
   }),[])
+  useEffect(()=>()=>retryRead.current?.abort(),[request])
   useEffect(()=>{
-    const abort=new AbortController()
+    const abort=new AbortController();activeRead.current=abort
     setSession(INITIAL)
-    void readSessionPayload(abort.signal,request).then(body=>{
-      const value=record(body)
-      if(value?.authenticated===false)return {state:'anonymous',user:null} as SessionState
-      if(value?.authenticated!==true)throw new Error('GitHub 登录响应格式无效')
-      const user=validPublicUser(value.user)
-      if(!user)throw new Error('GitHub 用户资料无效')
-      return {state:'authenticated',user} as SessionState
-    }).then(next=>{
+    void readSessionPayload(abort.signal,request).then(decodeSession).then(next=>{
       if(!abort.signal.aborted){setSession(next);setAvatarFailed(false)}
     }).catch(()=>{
       if(!abort.signal.aborted)setSession({state:'error',user:null})
@@ -76,9 +82,32 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
       document.removeEventListener('keydown',keydown)
     }
   },[open])
+  useEffect(()=>{if(session.app?.installation==='installed'&&restoreFocus.current){restoreFocus.current=false;trigger.current?.focus()}},[session])
+  async function retryInstallation(){
+    if(session.state!=='authenticated'||!session.app||!session.user||retryRead.current||pending)return
+    const previous=session.app,login=session.user.login
+    const abort=new AbortController();retryRead.current=abort;activeRead.current?.abort()
+    setRetrying(true);setActionError('')
+    ownRetry.current=true
+    try{emitSessionChanged()}finally{ownRetry.current=false}
+    try{
+      const next=decodeSession(await readSessionPayload(abort.signal,request))
+      if(abort.signal.aborted||retryRead.current!==abort)return
+      restoreFocus.current=next.app?.installation==='installed'&&document.activeElement===installTrigger.current
+      setSession(next);setAvatarFailed(false)
+      if(next.state!=='authenticated'||!next.app||!next.user)return
+      const sameActor=previous.actor!==null&&previous.actor===next.app.actor&&login.toLowerCase()===next.user.login.toLowerCase()
+      if(previous.installation==='not_installed'&&sameActor&&next.app.installation==='not_installed'){
+        if(next.app.actionUrl)navigateToInstallation(next.app.actionUrl)
+        else setActionError('暂时无法打开安装页面，请重试。')
+      }else if(next.app.installation==='unknown'||next.app.installation==='suspended')setActionError(appSessionMessage(next.app))
+    }catch{if(!abort.signal.aborted){setSession({state:'error',user:null});setActionError('暂时无法确认当前账号，请重试。')}}
+    finally{if(retryRead.current===abort){retryRead.current=null;setRetrying(false)}}
+  }
   const login=loginHref(validLoginReturnPath(pathname+search)==='/'?pathname:pathname+search)
   async function logout(){
     if(pending)return
+    retryRead.current?.abort();retryRead.current=null;setRetrying(false)
     setPending(true);setActionError('')
     try{
       const response=await request('/api/github-logout',{
@@ -107,12 +136,18 @@ export default function SessionMenu({request=browserRequest}:{request?:RequestFn
     {session.state==='error'&&<span className={styles.status} role="alert">
       <span className={styles.statusText} title="登录状态加载失败">登录状态加载失败</span>
       <button type="button" className={styles.retry} aria-label="重试登录状态检查"
-        onClick={()=>setRevision(n=>n+1)}>重试</button>
+        onClick={emitSessionChanged}>重试</button>
     </span>}
     {session.state==='anonymous'&&<a className={styles.login} href={login}>
       使用 GitHub 登录
     </a>}
     {session.state==='authenticated'&&session.user&&<>
+      {session.app?.installation!=='installed'&&<button ref={installTrigger} type="button" className={styles.installationStatus}
+        aria-label={(retrying?'检查中':session.app?.installation==='not_installed'?'未安装APP':session.app?.installation==='suspended'?'安装已暂停':'状态待确认')+'，重试安装状态检查'}
+        aria-busy={retrying} aria-disabled={retrying||pending} onClick={()=>void retryInstallation()}>
+        <span className={styles.installationLabel}>{retrying?'检查中…':session.app?.installation==='not_installed'?'未安装APP':session.app?.installation==='suspended'?'安装已暂停':'状态待确认'}</span>
+        {!retrying&&<span className={styles.installationRetry}>重试</span>}
+      </button>}
       <button type="button" ref={trigger} className={styles.trigger}
         aria-label={session.user.login} aria-expanded={open} aria-controls="lc-account-menu"
         onClick={()=>setOpen(previous=>!previous)}>

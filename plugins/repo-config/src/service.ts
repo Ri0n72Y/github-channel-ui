@@ -1,5 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
-import {readSessionPayload} from '../../github-access/src/access'
+import {readSessionPayload,readAppSession,type AppSession} from '../../github-access/src/access'
 import {stableActor} from '../../shared/src/write-check'
 import type {VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 export type ConfigLabelPlan = {
@@ -78,10 +78,12 @@ export interface RepoConfigApi {
   readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind)=>Promise<ConfigSnapshot>
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
+  readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
 }
 export async function readVentureActor(signal:AbortSignal,request:RequestFn=browserRequest):Promise<number|null>{
@@ -389,8 +391,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
     }
     return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
   }
-  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|undefined,fields:Record<string,unknown>,signal:AbortSignal){
-    if(!context||!stableActor(context.actorId)||!SHA.test(context.expectedHeadSha)||typeof context.branch!=='string')
+  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|Pick<VentureWriteContext,'actorId'|'branch'>|undefined,fields:Record<string,unknown>,signal:AbortSignal){
+    if(!context||!stableActor(context.actorId)||typeof context.branch!=='string'||(!(action==='check_initialize'&&fields.reconcileOnly===true)&&(!('expectedHeadSha' in context)||!SHA.test(context.expectedHeadSha))))
       throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
     let response:Response,data:Record<string,unknown>|null
     try{
@@ -402,7 +404,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
     }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
     if(!response.ok){
       const initAction=['initialize','resume_initialize','check_initialize'].includes(action)
-      const rejection:Record<string,readonly number[]>={rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],unauthenticated:[401],permission_denied:[403],user_permission_missing:[403],repo_access_required:[403],actor_changed:[403],invalid_target:[400,409],stale_preview:[409],permission_check_failed:[409,502],protection_unknown:[409,502],
+      const rejection:Record<string,readonly number[]>={account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],unauthenticated:[401],permission_denied:[403],user_permission_missing:[403],repo_access_required:[403],actor_changed:[403],invalid_target:[400,409],stale_preview:[409],permission_check_failed:[409,502],protection_unknown:[409,502],
         ...(action!=='sync_labels'?{source_invalid:[409]}:{}),
         ...(initAction?{invalid_import:[422],snapshot_incomplete:[409]}:{}),
         ...(action==='save_config'||initAction?{invalid_config:[422]}:{}),
@@ -415,7 +417,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
     try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined)}
     catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
-  return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
+  return Object.freeze({get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
     save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
       mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
     sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>
@@ -424,6 +426,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
       mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
     checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'check_initialize',context,{operation,importId},signal),
+    checkOriginalInitialization:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>
+      mutate(owner,repo,'check_initialize',{actorId,branch},{operation,reconcileOnly:true},signal),
     publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
   })

@@ -31,7 +31,7 @@ const issue = (labels = ['channel:old']) => ({
 
 function actorEntries(options = {}) {
   return {
-    '/user': () => respond(200, { id: 7, login: 'fixture-operator' }),
+    '/user': () => respond(200, { id: 7, login: 'fixture-operator', type:'User' }),
     '/user/installations/17/repositories': () => respond(200, {
       repositories: [{
         id:10,full_name: OWNER + '/' + REPO, private: false,
@@ -89,6 +89,7 @@ function mockFetcher(options = {}) {
         path.startsWith(BASE + '/branches/labourchain/venture-')) {
       return respond(503, { message: 'failed to verify maintenance branch commit' })
     }
+    if(path==='/users/fixture-operator/installation'){assert.equal(method,'GET');http.assertApp(authorization);return respond(options.personalStatus??200,{id:71,account:{id:7,login:'fixture-operator',type:'User'},suspended_at:null})}
     if (path === '/user' || path.startsWith('/user/installations/') ||
         path === '/app/installations/17' ||
         path === BASE + '/rules/branches/develop') {
@@ -538,6 +539,16 @@ test('initialization read-only original-operation check returns no match or orig
  assert.equal(writes(mock.calls).length,before);assert.equal(mock.getCreatedOps(),1)
 })
 
+test('stored initialization reconciliation without personal installation is read-only and actor/branch bound',async()=>{
+ const mock=mockFetcher({content:null,protected:false,personalStatus:404})
+ const payload={owner:OWNER,repo:REPO,action:'check_initialize',actorId:7,branch:'develop',confirmed:true,operation,reconcileOnly:true}
+ const result=await submit(mock,payload);assert.equal(result.status,200,await result.clone().text());assert.deepEqual(await result.json(),{state:'operation_not_found',operation,outcomeUnknown:true})
+ assert.deepEqual(writes(mock.calls),[]);assert.ok(!mock.calls.some(c=>c.path==='/users/fixture-operator/installation'))
+ for(const change of [{actorId:8},{branch:'main'},{action:'resume_initialize',issueNumber:22},{action:'initialize'},{issueNumber:22}]){
+  const rejected=await submit(mock,{...payload,...change});assert.ok(rejected.status>=400,JSON.stringify(change));assert.deepEqual(writes(mock.calls),[])
+ }
+})
+
 test('duplicate original operation markers deny recovery check without additional mutations',async()=>{
  const mock=mockFetcher({content:null,protected:false,createUnknown:true,duplicateOperation:true})
  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
@@ -594,4 +605,19 @@ test('missing actual default branch preserves explicit management state and deni
  const denied=await submit(mock,savePayload);assert.equal(denied.status,409);assert.equal((await denied.json()).outcomeUnknown,false)
  assert.deepEqual(writes(mock.calls),[])
  assert.ok(!mock.calls.some(c=>c.path.startsWith(BASE+'/contents/')||c.path.startsWith(BASE+'/rules/')||c.path.startsWith(BASE+'/issues')||c.path.startsWith(BASE+'/commits')))
+})
+
+test('personal installation gate rejects all Venture mutations and management capability before target access',async()=>{
+ for(const personalStatus of [404,429,503]){
+  const expected=personalStatus===404?'account_installation_required':'account_installation_unknown'
+  for(const action of ['save_config','sync_labels','initialize','resume_initialize']){
+   const mock=mockFetcher({personalStatus}),response=await submit(mock,{...savePayload,action}),body=await response.json()
+   assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
+   assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
+  }
+  const feed=mockFetcher({personalStatus}),publication=createVentureConfigHandler({fetcher:feed.fetcher,publication:true})
+  const denied=await publication.fetch(http.post('/api/repo-feed',{...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}));const failure=await denied.json();assert.equal(failure.state,expected);assert.equal(failure.outcomeUnknown,false);assert.deepEqual(feed.calls.map(c=>c.path),['/user','/users/fixture-operator/installation']);assert.deepEqual(writes(feed.calls),[])
+  const mock=mockFetcher({personalStatus}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
+  const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=capability',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}));assert.equal((await response.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
+ }
 })

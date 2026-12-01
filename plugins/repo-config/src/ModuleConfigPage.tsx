@@ -1,8 +1,8 @@
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
-import {requestState,requestStatus} from '../../shared/src/browser-http'
-import {loginHref} from '../../github-access/src/access'
+import {requestState,requestStatus,requestFailure} from '../../shared/src/browser-http'
+import {loginHref,appSessionMessage} from '../../github-access/src/access'
 import {useEffect,useState} from 'react'
-import {subscribeSessionChanged} from '../../shared/src/session-change'
+import {subscribeSessionChanged,emitSessionChanged} from '../../shared/src/session-change'
 import {Link} from 'react-router'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import type {ModuleSummary,RepoConfigApi} from './service'
@@ -15,7 +15,7 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
  const base='/'+owner+'/'+repo
  const [summary,setSummary]=useState<ModuleSummary|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[recovery,setRecovery]=useState('')
  useEffect(()=>subscribeSessionChanged(()=>{setSummary(null);setRevision(n=>n+1)}),[])
- useEffect(()=>{const abort=new AbortController();setSummary(null);setError('');setRecovery('');void api.getSummary(owner,repo,abort.signal).then(s=>{if(!abort.signal.aborted){if(s.repositoryAccess!=='installed')throw Error('未确认管理权限');setSummary(s)}}).catch(e=>{if(!abort.signal.aborted){setError(e instanceof Error?e.message:'读取失败');setRecovery(requestStatus(e)===401?'login':requestState(e)==='repo_access_required'?'access':requestStatus(e)===403?'external':'read')}});return()=>abort.abort()},[api,owner,repo,revision])
+ useEffect(()=>{const abort=new AbortController();setSummary(null);setError('');setRecovery('');void api.getAppSession(abort.signal).then(app=>{if(abort.signal.aborted)throw new DOMException('Aborted','AbortError');if(!app.authenticated)throw requestFailure(appSessionMessage(app),401);if(app.installation!=='installed'||app.actor===null)throw requestFailure(appSessionMessage(app),403,{state:'account_installation_required'});return api.getSummary(owner,repo,abort.signal)}).then(s=>{if(!abort.signal.aborted){if(s.repositoryAccess!=='installed')throw Error('未确认管理权限');setSummary(s)}}).catch(e=>{if(!abort.signal.aborted){setError(e instanceof Error?e.message:'读取失败');setRecovery(requestStatus(e)===401?'login':requestState(e)==='repo_access_required'?'access':requestState(e).startsWith('account_installation_')?'read':requestStatus(e)===403?'external':'read')}});return()=>abort.abort()},[api,owner,repo,revision])
  return <main className={styles.page}>
   <nav className={styles.breadcrumb} aria-label="面包屑">
     <RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span>
@@ -23,7 +23,7 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
   </nav>
   <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}{summary?' · 默认分支 '+summary.branch:''}</p><h1>{labourchain?'劳动协作设置':'项目设置'}</h1></header>
   <section className={styles.panel} aria-labelledby="module-status-heading">
-    <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'功能模块'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={()=>setRevision(n=>n+1)}><span aria-hidden="true">↻</span></button></div>
+    <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'功能模块'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={emitSessionChanged}><span aria-hidden="true">↻</span></button></div>
     {error&&<><p role="alert">{error}</p>{recovery!=='read'&&<p>仓库授权不等于项目管理资格。</p>}{recovery==='login'?<a href={loginHref(base+'/config'+(labourchain?'/labourchain':''))}>登录 GitHub 后重新核验</a>:recovery==='access'?<RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>setRevision(n=>n+1)}/>:recovery==='external'?<a href={'https://github.com/'+owner+'/'+repo} target="_blank" rel="noreferrer">在 GitHub 检查仓库授权</a>:null}</>}{!summary&&!error&&<p role="status">正在读取模块状态…</p>}
     {summary&&summary.repositoryAccess!=='installed'&&<p role="status">尚未确认仓库访问授权，模块状态仅供参考。</p>}
     {summary?.modules.venture.state==='sync_branch_missing'&&<p role="alert">实际默认分支 {summary.branch} 不存在。请 <a href={'https://github.com/'+owner+'/'+repo+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。</p>}

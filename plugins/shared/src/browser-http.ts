@@ -19,10 +19,19 @@ export function requestState(value: unknown): string {
   return value instanceof Error && 'state' in value &&
     typeof value.state === 'string' ? value.state : 'error'
 }
+/** Exact account-installation preflight response: no business write was attempted. */
+export function personalInstallationDenied(value:unknown,status:number):boolean{
+  const data=record(value),state=data?.state
+  return !!data&&data.outcomeUnknown===false&&typeof data.error==='string'&&!!data.error.trim()&&
+    ((state==='account_installation_required'||state==='account_installation_suspended')&&status===403||
+     state==='account_installation_unknown'&&[401,403,429,502,503].includes(status))&&
+    Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key))
+}
 /** @summary Fail closed after a write when transport, response, or partial completion is uncertain. */
 export function uncertainWriteResult(error: unknown): boolean {
   if (!error || typeof error !== 'object') return true
   if ('outcomeUnknown' in error && error.outcomeUnknown === true) return true
+  if(error instanceof Error&&personalInstallationDenied({state:requestState(error),error:error.message,outcomeUnknown:'outcomeUnknown' in error?error.outcomeUnknown:undefined},requestStatus(error)))return false
   if ('state' in error && error.state === 'partial_failure') return true
   if ('status' in error && typeof error.status === 'number') {
     return error.status >= 500 || error.status === 408 || error.status === 429
@@ -61,7 +70,7 @@ export async function readResponse(request: RequestFn, url: string,
     throw requestFailure(message, response.status, {
       state: typeof data?.state === 'string' ? data.state : undefined,
       relogin: data?.relogin === true,
-      outcomeUnknown: isWrite && (data?.outcomeUnknown === true ||
+      outcomeUnknown: isWrite && !personalInstallationDenied(data,response.status) && (data?.outcomeUnknown === true ||
         data?.state === 'partial_failure' || response.status >= 500 ||
         response.status === 408 || response.status === 429),
     })

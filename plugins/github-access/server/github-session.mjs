@@ -1,5 +1,6 @@
 import { oauthHeaders, readSession } from './_oauth.mjs'
 import { github } from './_issue-interaction.mjs'
+import {inspectPersonalInstallation,isGitHubRateLimited,rateLimitHeaders} from './_installation-probe.mjs'
 import { createGithubLogoutHandler } from './_github-logout.mjs'
 const LOGIN = /^[a-z\d-]{1,39}$/i
 
@@ -20,7 +21,7 @@ export function publicGitHubProfile(value) {
 }
 
 /** @summary Report server-verified GitHub session identity without exposing a token. */
-export function createGithubSessionHandler({ read = readSession, getUser = github } = {}) {
+export function createGithubSessionHandler({ read = readSession, getUser = github, fetcher = (...args)=>fetch(...args), env = process.env } = {}) {
   return Object.freeze({
     async fetch(request) {
       const headers = oauthHeaders()
@@ -30,14 +31,17 @@ export function createGithubSessionHandler({ read = readSession, getUser = githu
       catch { return Response.json({ error: 'Session check unavailable' }, { status: 503, headers }) }
       if (!session) return Response.json({ authenticated: false }, { headers })
       try {
-        const response = await getUser('/user', session.token)
+        const response = await getUser('/user', session.token,{redirect:'manual'})
         if (response.status === 401) return Response.json({ authenticated: false }, { headers })
-        if (!response.ok) return Response.json({ error: 'GitHub Session service unavailable' },
-          { status: response.status === 429 ? 429 : 503, headers })
-        const user = publicGitHubProfile(await response.json())
+        if(await isGitHubRateLimited(response))return Response.json({error:'GitHub Session service unavailable'},{status:429,headers:{...Object.fromEntries(new Headers(headers)),...rateLimitHeaders(response)}})
+        if (response.status!==200) return Response.json({ error: 'GitHub Session service unavailable' },
+          { status: 503, headers })
+        const actor=await response.json()
+        const user = publicGitHubProfile(actor)
         if (!user) return Response.json({ error: 'Invalid GitHub user profile' },
           { status: 502, headers })
-        return Response.json({ authenticated: true, user }, { headers })
+        const {status:_status,...accountInstallation}=await inspectPersonalInstallation({actor,fetcher,env,includeAction:true})
+        return Response.json({ authenticated: true, user,accountInstallation }, { headers })
       } catch {
         return Response.json({ error: 'GitHub Session service unavailable' },
           { status: 503, headers })

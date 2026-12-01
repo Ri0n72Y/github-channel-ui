@@ -87,7 +87,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   const liveFields=useRef(fields);liveFields.current=fields
   const savedFields=useRef<{actor:number;fields:Fields}|null>(null)
   const capAbort=useRef<AbortController|null>(null)
-  const writes=useVentureWrites(configApi.getSessionActor,owner,repo,memberKinds,fixture,actor=>{
+  const writes=useVentureWrites(configApi.getAppSession,owner,repo,memberKinds,fixture,actor=>{
     if(actor)savedFields.current={actor,fields:liveFields.current}
     capAbort.current?.abort();setFields(initial());setResult(null);setCapability(null);setError('')
   })
@@ -96,19 +96,19 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   const branch=capability?.branch??''
   useEffect(()=>{
     if(writes.checking)return
-    if(savedFields.current?.actor===writes.actor)setFields(savedFields.current.fields)
+    if(writes.canUseApp&&savedFields.current?.actor===writes.actor)setFields(savedFields.current.fields)
     savedFields.current=null
     const controller=new AbortController();capAbort.current=controller
     setCapability(null);setAuthStatus(null)
     if(!projectReady)return()=>controller.abort()
-    if(!writes.actor){setAuthStatus(401);return()=>controller.abort()}
+    if(!writes.canUseApp){setAuthStatus(writes.authenticated?403:401);if(writes.authenticated)setError(writes.sessionMessage);return()=>controller.abort()}
     void api.getCapability(owner,repo,'',controller.signal).then(value=>{
       if(controller.signal.aborted)return
       if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验，已拒绝提交');return}
       setCapability(value)
     }).catch(e=>{if(!controller.signal.aborted){setAuthStatus(repoHomeStatus(e));if(!report(e))setError(e instanceof Error?e.message:'权限验证失败')}})
     return()=>controller.abort()
-  },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.revision,projectReady])
+  },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,projectReady])
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!projectReady || !capability || !writes.ready || capability.user.id!==writes.actor || pending || result?.status === 'pending_pr' || writeOutcomeUnknown) return
@@ -199,7 +199,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
       <p role="alert">请修正标记的字段后重新提交。</p>}
     {authStatus === 401 && <a href={login}>登录 GitHub 后返回此表单</a>}
     {authStatus !== null && authStatus !== 401 && !accessReason && <button type="button"
-      onClick={() => setRevision(n => n + 1)}>重新检查权限</button>}
+      onClick={()=>writes.refresh()}>重新检查权限</button>}
     {!capability&&Object.entries(fields).some(([key,value])=>key==='links'?fields.links.some(link=>link.label||link.url):Boolean(value))&&<section aria-label="保留的成员草稿"><p>当前不能提交，成员草稿已保留。</p><pre>{JSON.stringify(fields,null,2)}</pre></section>}
     {capability && <><p className={styles.registerOperator}>GitHub 操作者：<strong>@{capability.user.login}</strong>。由 LabourChain Bot
       {capability.mode === 'pr' ? ' 创建维护 PR，待审核合并后生效。' : ' 提交 Commit。'}</p>

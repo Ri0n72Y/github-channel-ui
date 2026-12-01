@@ -17,7 +17,7 @@ export function createSessionFixture(query:URLSearchParams):Readonly<{
         avatarUrl:mode==='avatar-fail'?
           'https://avatars.githubusercontent.com/not-found-fixture.png':
           'https://avatars.githubusercontent.com/u/42?v=4',
-      }})
+      },accountInstallation:{state:'installed'}})
     }
     if(url==='/api/github-logout'&&method==='POST'){
       if(init.headers==null||new Headers(init.headers).get('X-LabourChain-Write')!=='1')

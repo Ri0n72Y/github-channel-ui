@@ -1,4 +1,4 @@
-import { readSessionStatus, readSessionPayload } from '../../github-access/src/access'
+import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
 export type TopicRoute = { owner: string; repo: string }
 export type TopicSlugRoute = { topic: string }
 export type TopicReadRoute = TopicRoute | TopicSlugRoute
@@ -36,18 +36,18 @@ export interface TopicPageApi {
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean): Promise<TopicSnapshot>
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
   getSession(signal: AbortSignal): Promise<boolean>
-  getSessionActor?(signal:AbortSignal):Promise<{authenticated:boolean;actor:number|null}>
-  getConfigCapability?(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>
-  getReportTarget(route: TopicRoute, signal: AbortSignal): Promise<string>
-  submitReport(route: TopicRoute, report: ReportIssue, proof: string, signal: AbortSignal): Promise<string>
+  getSessionActor?(signal:AbortSignal):Promise<AppSession>
+  getConfigCapability?(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>
+  getReportTarget(route: TopicRoute, signal: AbortSignal, actorId:number): Promise<string>
+  submitReport(route: TopicRoute, report: ReportIssue, proof: string, signal: AbortSignal, actorId:number): Promise<string>
   saveConfig(route: TopicRoute, content: string, headSha: string,
-    configSha: string | null, signal: AbortSignal): Promise<TopicConfigResult>
+    configSha: string | null, signal: AbortSignal, actorId:number): Promise<TopicConfigResult>
 }
 
 import { safeTopicCoverUrl } from './domain.mjs'
 import { createTopicReadCache } from './topic-read-cache.mjs'
 import { browserRequest, record, requestFailure, responseObject,
-  type RequestFn } from '../../shared/src/browser-http'
+  personalInstallationDenied,type RequestFn } from '../../shared/src/browser-http'
 
 function topicError(message:string,status:number,stage='source',
   outcomeUnknown=false):TopicPageError{
@@ -67,7 +67,7 @@ async function read(request:RequestFn,url:string,signal:AbortSignal):Promise<unk
       'HTTP '+response.status,response.status,
       typeof result?.stage==='string'?result.stage:'source')
     error.retryable=result?.retryable!==false
-    throw error
+    throw Object.assign(error,{state:result?.state})
   }
   return body
 }
@@ -192,30 +192,26 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       windowExhausted:!moreLocal&&whole.windowExhausted}
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
-  async function getSessionActor(signal:AbortSignal){
-    const body=responseObject(await readSessionPayload(signal,request))
-    if(typeof body.authenticated!=='boolean')throw topicError('Session 响应无效',502)
-    const user=record(body.user),id=user?.id
-    return {authenticated:body.authenticated,actor:body.authenticated&&typeof id==='number'&&Number.isSafeInteger(id)&&id>0?id:null}
+  async function getSessionActor(signal:AbortSignal){return readAppSession(signal,request)
   }
-  async function getConfigCapability(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>{
-    const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1',signal))
+  async function getConfigCapability(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>{
+    const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1&actorId='+actorId,signal))
     if(data.state!=='ready'||data.canSave!==true||typeof data.target!=='string'||data.target.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||typeof data.branch!=='string'||!data.branch||typeof data.headSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.headSha)||data.fileSha!==null&&(typeof data.fileSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.fileSha))||data.mode!=='pr'&&data.mode!=='commit')throw topicError('Topic 管理能力响应无效',502)
     return {target:data.target,branch:data.branch,headSha:data.headSha,fileSha:data.fileSha,mode:data.mode,canSave:true}
   }
-  async function getReportTarget(route:TopicRoute,signal:AbortSignal){
-    const data=responseObject(await read(request,'/api/topic-report?'+query(route),signal))
+  async function getReportTarget(route:TopicRoute,signal:AbortSignal,actorId:number){
+    const data=responseObject(await read(request,'/api/topic-report?'+query(route)+'&actorId='+actorId,signal))
     if(data.state!=='ready'||typeof data.proof!=='string'||!data.proof)
       throw topicError('报告仓库权限核查失败，请重新登录或检查仓库权限',403,'permission')
     return data.proof
   }
-  async function submitReport(route:TopicRoute,report:ReportIssue,proof:string,signal:AbortSignal){
+  async function submitReport(route:TopicRoute,report:ReportIssue,proof:string,signal:AbortSignal,actorId:number){
     // Never automatically retry uncertain writes.
     let response:Response
     try{response=await request('/api/topic-report',{method:'POST',
       credentials:'same-origin',cache:'no-store',signal,
       headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({...route,title:report.title,body:report.body,confirmed:true,proof})})}
+      body:JSON.stringify({...route,title:report.title,body:report.body,confirmed:true,proof,actorId})})}
     catch{throw topicError('创建结果未知；请先到 GitHub 检查是否已创建 Issue，再决定是否重试',
       502,'report',true)}
     let body:unknown
@@ -224,6 +220,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       502,'report',true)}
     const result=record(body)
     if(!response.ok){
+      if(personalInstallationDenied(result,response.status)||result?.state==='actor_changed'&&response.status===403&&result.outcomeUnknown===false)throw Object.assign(topicError(String(result?.error),response.status,'report',false),{state:result?.state})
       throw topicError(typeof result?.error==='string'?result.error:
         '创建 Issue 失败，HTTP '+response.status,response.status,'report',
         result?.outcomeUnknown===true)
@@ -244,14 +241,14 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     return url as string
   }
   async function saveConfig(route:TopicRoute,content:string,headSha:string,
-    configSha:string|null,signal:AbortSignal):Promise<TopicConfigResult>{
+    configSha:string|null,signal:AbortSignal,actorId:number):Promise<TopicConfigResult>{
     // A single user-confirmed POST; uncertain outcomes must not be replayed automatically.
     let response:Response
     try{response=await request('/api/topic-config',{
       method:'POST',credentials:'same-origin',cache:'no-store',signal,
       headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
       body:JSON.stringify({...route,content,expectedHeadSha:headSha,
-        expectedFileSha:configSha,confirmed:true}),
+        expectedFileSha:configSha,confirmed:true,actorId}),
     })}catch{
       throw topicError('Topic 配置提交结果未知，请先检查 GitHub',502,'config-write',true)
     }
@@ -260,6 +257,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     catch{throw topicError('Topic 配置响应无法核验，请先检查 GitHub',502,'config-write',true)}
     const data=record(body)
     if(!response.ok){
+      if(personalInstallationDenied(data,response.status)||data?.state==='actor_changed'&&response.status===403&&data.outcomeUnknown===false)throw Object.assign(topicError(String(data?.error),response.status,'config-write',false),{state:data?.state})
       throw topicError(typeof data?.error==='string'?data.error:
         'Topic 配置提交失败，HTTP '+response.status,response.status,'config-write',
         data?.outcomeUnknown===true)

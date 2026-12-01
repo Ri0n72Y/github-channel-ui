@@ -23,13 +23,15 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false),discardOnSuccess=useRef(false),draftBase=useRef<{head?:string;file?:string|null;branch?:string}|null>(null)
   const live=useRef({draft,snapshot});live.current={draft,snapshot}
   const savedDraft=useRef<{actor:number;text:string;head?:string;file?:string|null}|null>(null)
-  const writes=useVentureWrites(api.getSessionActor,owner,repo,kinds,fixture,actor=>{
+  const writes=useVentureWrites(api.getAppSession,owner,repo,kinds,fixture,actor=>{
     if(actor&&dirty.current)savedDraft.current={actor,text:live.current.draft,head:draftBase.current?.head,file:draftBase.current?.file}
     setChannelName('');setChecked(null);dirty.current=false;discardOnSuccess.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
   })
   useEffect(()=>{
     const abort=new AbortController();readAbort.current=abort
     setRecovery(false);setChecked(null);setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
+    if(writes.checking)return()=>abort.abort()
+    if(!writes.canUseApp){setLoading(false);setError(writes.sessionMessage);return()=>abort.abort()}
     void api.get(owner,repo,abort.signal).then(value=>{
       if(abort.signal.aborted)return
       if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
@@ -42,7 +44,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       else if(draftBase.current?.head!==value.headSha||draftBase.current?.file!==value.fileSha||draftBase.current?.branch!==value.branch){setError('GitHub 配置版本已变化。请复制草稿后重新读取，不可覆盖新版本。');setSnapshot({...value,capability:undefined})}
     }).catch(e=>{if(!abort.signal.aborted){setError(message(e));setRecovery(requestState(e)==='repo_access_required')}}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
     return ()=>abort.abort()
-  },[api,owner,repo,writes.actor,writes.checking,writes.revision,revision])
+  },[api,owner,repo,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,revision])
   useEffect(()=>()=>importAbort.current?.abort(),[])
   const context=snapshot&&writes.actor?ventureContext(snapshot,writes.actor):null
   const cap=context&&snapshot?.repositoryAccess==='installed'?snapshot.capability:undefined
@@ -57,6 +59,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const canSync=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
   function reload(discard=false){
     if(writes.pending||loading)return
+    if(!writes.canUseApp){writes.refresh();return}
     if(discard&&dirty.current&&!window.confirm('重新读取将放弃当前草稿，继续？'))return
     if(discard)discardOnSuccess.current=true
     setError('');setRevision(n=>n+1)
@@ -88,6 +91,20 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       else throw Error('原操作核查结果无效')
       setResult(next)
     }catch(e){if(writes.isCurrent(job)){setError(message(e));setSnapshot(s=>s?{...s,capability:undefined}:s)}}
+    finally{writes.finish(job)}
+  }
+  async function checkStoredInitialization(){
+    if(writes.canUseApp||writes.checking||writes.pending||writes.error||!writes.authenticated||!writes.actor||!api.checkOriginalInitialization||init?.state!=='pending'||!init.operation||!init.defaultBranch||init.issueNumber)return
+    const job=writes.beginInitializationCheck(init);if(!job)return
+    setResult(null);setError('')
+    try{
+      const next=await api.checkOriginalInitialization(owner,repo,init.operation,init.defaultBranch,job.scope.actor,job.controller.signal)
+      if(!writes.isCurrent(job))return
+      if(next.state==='operation_found'&&next.issueNumber&&next.issueUrl)writes.persist(job,{...init,issueNumber:next.issueNumber,source:next.issueUrl})
+      else if(next.state!=='operation_not_found')throw Error('原操作核查结果无效')
+      // An absent result remains pending; only the installed flow may explicitly unlock.
+      setResult(next)
+    }catch(e){if(writes.isCurrent(job)){setError(message(e));if(requestState(e)==='actor_changed')writes.refresh()}}
     finally{writes.finish(job)}
   }
   function releaseMissing(){
@@ -143,12 +160,13 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">{snapshot?.state==='config_missing'?'开通项目互动':'当前设置'}</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><span aria-hidden="true">↻</span></button></div>
     {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
-    {writes.actor===null&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
+    {!writes.authenticated&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
     {recovery&&<><p>仓库授权不等于项目管理资格。</p><RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>reload()}/></>}
     {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}{snapshot.capability.retryAfter&&' 请至少等待 '+snapshot.capability.retryAfter+' 秒后重试。'}</p>}
     {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
     {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'写入结果未知，等待核查':record.state==='pending_pr'?'等待 GitHub 审核与合并':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
     {record.operation&&<p>初始化操作标识：<code>{record.operation}</code>{record.issueNumber&&<> · <a href={github+'/issues/'+record.issueNumber} target="_blank" rel="noreferrer">原运营 Issue #{record.issueNumber}</a></>}</p>}
+    {kind==='venture-init'&&record.state==='pending'&&!writes.canUseApp&&<p>原默认分支：{record.defaultBranch} · <a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a>{!record.issueNumber&&api.checkOriginalInitialization&&<button type="button" disabled={writes.checking||writes.pending||!!writes.error} onClick={()=>void checkStoredInitialization()}>核查原初始化</button>}。核查不会创建 Issue 或解除原操作锁；恢复初始化仍需安装 APP。</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
     {result&&<p role="status">{result.state==='operation_found'?'已找到原运营 Issue，请确认继续原初始化':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?'设置尚未确认生效':result.state==='sync_pending'?'设置已提交，请核对频道同步':result.state}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看 PR</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看运营 Issue</a>}</p>}
     {snapshot?.state==='sync_branch_missing'&&<p role="alert">实际默认分支 {snapshot.branch} 不存在。请 <a href={github+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。分支修正前不能开通项目互动。</p>}

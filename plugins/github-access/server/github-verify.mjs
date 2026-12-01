@@ -1,5 +1,5 @@
 import { readSession, oauthHeaders } from './_oauth.mjs'
-import { resolveInstalledRepository, ProbeError, validRepository } from './_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, validRepository, requirePersonalInstallation, personalInstallationRejection } from './_installation-probe.mjs'
 import { github, githubError, repoPath } from './_issue-interaction.mjs'
 
 function json(body, status = 200) {
@@ -19,13 +19,11 @@ export default {
     if (!session) return json({ error: '请先完成 GitHub OAuth 登录', relogin: true }, 401)
 
     try {
+      let actor
+      try{actor=await requirePersonalInstallation({token:session.token})}
+      catch(error){return personalInstallationRejection(error)}
+      const {id,login}=actor
       const resolved = await resolveInstalledRepository({ owner, repo })
-      const userResponse = await github('/user', session.token)
-      if (!userResponse.ok) return githubError(userResponse)
-      const { id, login } = await userResponse.json()
-      if (!Number.isSafeInteger(id) || id<=0 || typeof login !== 'string' || !login) {
-        return json({ error: 'GitHub user response invalid' }, 502)
-      }
       const fullName = (owner + '/' + repo).toLowerCase()
       let found
       for (let page = 1; page <= 5; page++) {

@@ -22,6 +22,8 @@ window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventL
 window.confirm = () => true
 let vite, App, ThemeToggle, catalog, start, createRoot
 const h = React.createElement
+const appSession=(authenticated,actor=1)=>({authenticated,actor:authenticated?actor:null,installation:authenticated?'installed':'unknown'})
+const sessionWire=(authenticated,id=1,login='operator')=>authenticated?{authenticated:true,user:{id,login,avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 before(async () => {
@@ -202,7 +204,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     assert.equal(repo,'beta')
     return Response.json(snapshot(22,'Beta discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
   const Controls=navigationControls('/sample/beta/channels')
   let view
   try{
@@ -230,7 +232,7 @@ test('Config registered route isolates draft and late write result between repos
   const reads=[],unexpected=[]
   const api=createRepoConfigApi(async(address,init={})=>{
     const url=new URL(address,'https://local.test')
-    if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'}})
+    if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'},accountInstallation:{state:'installed'}})
     if(url.pathname==='/api/repo-config'&&(init.method||'GET')==='GET'){
       const owner=url.searchParams.get('owner'),repo=url.searchParams.get('repo')
       reads.push([owner,repo])
@@ -281,7 +283,7 @@ test('Topic registered source route clears old draft and aborts previous metadat
     defaultBranch:'main',allowedRepositories:[]})
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
-  const api={reportAvailable:false,getSession:async()=>true,getSessionActor:async()=>({authenticated:true,actor:1}),
+  const api={reportAvailable:false,getSession:async()=>true,getAppSession:async()=>appSession(true),getSessionActor:async()=>appSession(true),
     getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),mode:'commit',canSave:true}),
     getSnapshot(route,signal,refresh){
       assert.equal(route.owner,'sample')
@@ -498,7 +500,7 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     return Response.json({state:'ready',branch:'main',channels:[{name:'discussion',label:'channel:discussion',
       issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/channels']},h(App,{ui:runtime.ui})))
@@ -521,7 +523,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
  let actor=42,login='sample',mode='conflict',posts=0,reads=0,sessionWait=null
  const api=createRepositoryCreateApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
-  if(url.pathname==='/api/github-session'){if(sessionWait)await sessionWait;return Response.json(actor?{authenticated:true,user:{id:actor,login,avatarUrl:null}}:{authenticated:false})}
+  if(url.pathname==='/api/github-session'){if(sessionWait)await sessionWait;return Response.json(actor?{authenticated:true,user:{id:actor,login,avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false})}
   assert.equal(url.pathname,'/api/repos')
   if(init.method!=='POST'){reads++;return Response.json({state:'repository_unavailable'})}
   posts++;const body=JSON.parse(init.body)
@@ -537,7 +539,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
  const {createRepoHomePlugin}=await vite.ssrLoadModule('/plugins/repo-home/src/index.tsx')
  const branches=[];let homeAvailable=false
  const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);if(homeAvailable)return {...projectData(owner,repo),repositoryAccess:'unconfirmed',venture:{state:'config_missing'},readme:{state:'ready',path:'README.md',content:'Created project README'}};throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
- const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,configApi:{getSessionActor:async()=>actor||null},issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})])
+ const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,configApi:{getSessionActor:async()=>actor||null,getAppSession:async()=>appSession(!!actor,actor)},issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('unexpected verify')}}})])
  const open=(path='/repository-create')=>mounted(h(MemoryRouter,{initialEntries:[path]},h(App,{ui:runtime.ui})))
  let view
  const fill=async(id,value)=>act(async()=>{
