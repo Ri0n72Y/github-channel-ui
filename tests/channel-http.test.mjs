@@ -6,7 +6,7 @@ import { githubHttpFixture } from './helpers/github-http.mjs'
 const http=githubHttpFixture('https://labour.test','not-used-for-public-read')
 const base='/repos/collective/ledger'
 const head='a'.repeat(40)
-const config='namespaces:\n  channel: [review, planning]\n'
+const config='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [review, planning]\n'
 const request=(suffix='',method='GET')=>new Request('https://labour.test/api/repo-channels?owner=collective&repo=ledger'+suffix,{method})
 const githubIssue=(number,channel,created_at)=>({id:number+100,number,title:'Discussion '+number,
   state:'open',labels:[{name:'channel:'+channel}],html_url:'https://github.com/collective/ledger/issues/'+number,
@@ -29,15 +29,15 @@ function github({document=config,main=true,pages=[],failPage=0,limit=10}={}){
       return Response.json({id:17,account:{login:'collective'},suspended_at:null,
         permissions:{issues:'read',contents:'read'}})
     if(method==='GET'&&url.pathname===base)
-      return Response.json({id:42,private:false,full_name:'collective/ledger',owner:{login:'collective',type:'User'}})
+      return Response.json({id:42,private:false,full_name:'collective/ledger',default_branch:'develop',owner:{login:'collective',type:'User'}})
     if(method==='POST'&&url.pathname==='/app/installations/17/access_tokens')
       return Response.json({token:'channel-read-token'},{status:201})
     if(method!=='GET')return reject()
-    if(url.pathname===base+'/branches/main')
-      return main?Response.json({name:'main',commit:{sha:head}}):Response.json({message:'missing'},{status:404})
-    if(url.pathname===base+'/contents/labourchain.config.yaml')
+    if(url.pathname===base+'/branches/develop')
+      return main?Response.json({name:'develop',commit:{sha:head}}):Response.json({message:'missing'},{status:404})
+    if(url.pathname===base+'/contents/venture.config.yaml')
       return document===null?Response.json({},{status:404}):Response.json({
-        type:'file',encoding:'base64',size:Buffer.byteLength(document),sha:'b'.repeat(40),
+        type:'file',path:'venture.config.yaml',encoding:'base64',size:Buffer.byteLength(document),sha:'b'.repeat(40),
         content:Buffer.from(document).toString('base64')})
     if(url.pathname===base+'/issues'){
       const page=Number(url.searchParams.get('page'))
@@ -67,31 +67,31 @@ function checkBoundary(fixture,expectedReads){
   assert.deepEqual(reads.map(({path,query})=>({path,query})),expectedReads)
   assert.ok(reads.every(row=>row.method==='GET'&&row.auth==='Bearer channel-read-token'))
 }
-const branchRead={path:base+'/branches/main',query:{}}
-const configRead={path:base+'/contents/labourchain.config.yaml',query:{ref:'main'}}
+const branchRead={path:base+'/branches/develop',query:{}}
+const configRead={path:base+'/contents/venture.config.yaml',query:{ref:head}}
 const issueRead=page=>({path:base+'/issues',query:{state:'open',sort:'created',direction:'desc',per_page:'100',page:String(page)}})
 
-test('Channel reads the exact installed repository main Config and every Issue page before publishing the result',async()=>{
+test('Channel reads the exact installed repository actual default branch Venture and every Issue page before publishing the result',async()=>{
   const fixture=github({pages:[
     [githubIssue(7,'review','2026-09-01T00:00:00Z')],
     [githubIssue(8,'review','2026-09-02T00:00:00Z')],
   ]})
   const response=await fixture.handler.fetch(request())
   assert.equal(response.status,200)
-  assert.deepEqual(await response.json(),{state:'ready',branch:'main',headSha:head,
+  assert.deepEqual(await response.json(),{state:'ready',branch:'develop',headSha:head,
     channels:[{label:'channel:review',name:'review',issue:{number:8,title:'Discussion 8',
       createdAt:'2026-09-02T00:00:00Z',comments:3,author:'mira'}},
       {label:'channel:planning',name:'planning',issue:null}],scannedIssues:2,pages:2})
   checkBoundary(fixture,[branchRead,configRead,issueRead(1),issueRead(2)])
 })
 
-test('missing main or an inactive Channel declaration stops reading before any Issue search',async()=>{
+test('missing default branch or an inactive Channel declaration stops reading before any Issue search',async()=>{
   for(const [options,state,reads] of [
     [{main:false},'sync_branch_missing',[branchRead]],
     [{document:null},'config_missing',[branchRead,configRead]],
     [{document:'namespaces:\n  channel:[]'},'invalid_config',[branchRead,configRead]],
-    [{document:'namespaces:\n  status: [todo]'},'no_channels',[branchRead,configRead]],
-    [{document:'namespaces:\n  channel: []'},'no_channels',[branchRead,configRead]],
+    [{document:'version: 1\nupdates: 12\nteam: []\n'},'no_channels',[branchRead,configRead]],
+    [{document:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: []'},'no_channels',[branchRead,configRead]],
   ]){
     const fixture=github(options)
     const response=await fixture.handler.fetch(request())

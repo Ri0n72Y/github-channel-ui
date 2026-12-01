@@ -8,7 +8,7 @@ import type { TopicPageError, TopicRepository, TopicSnapshot, TopicConfigResult 
 import styles from './topic-page.module.css'
 
 export type TopicPageViewProps = {
-  owner: string; repo: string; snapshot: TopicSnapshot | null;
+  configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
   projects: TopicRepository[]; loading: boolean;
   error: TopicPageError | null; windowExhausted: boolean;
   canLoadMore?: boolean; loadingMore?: boolean; moreError?: TopicPageError | null;
@@ -35,7 +35,18 @@ export default function TopicPageView(props: TopicPageViewProps) {
     encodeURIComponent(props.repo) + '/issues'
   const base = githubIssuesUrl + '/new'
   const login = '/api/github-login?return_to=' + encodeURIComponent(
-    '/topic/' + props.owner + '/' + props.repo)
+    props.configOnly?'/'+props.owner+'/'+props.repo+'/config/topic':'/topic/' + props.owner + '/' + props.repo)
+  const editor=props.snapshot && <TopicConfigEditor
+        snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
+        authenticated={props.authenticated === true} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
+        pending={props.configPending === true} uncertain={props.configUncertain === true}
+        awaitingMerge={props.configAwaitingMerge === true}
+        onRecheck={props.onConfigRecheck ?? (()=>{})}
+        error={props.configError ?? ''} result={props.configResult ?? null} receipt={props.configReceipt}
+        loginUrl={login} onChange={props.onDraftChange ?? (() => {})}
+        onSave={props.onConfigSave ?? (() => {})}
+        onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>
+  if(props.configOnly)return <div className={styles.page}><a href={'/'+props.owner+'/'+props.repo+'/config'}>返回项目设置</a><h1>活动设置</h1>{props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}{editor}<button onClick={props.onRetry}>重新读取</button></div>
   return <div className={styles.page}>
     {props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">
@@ -75,16 +86,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
     {props.snapshot && <details className={styles.configDisclosure}>
       <summary>{props.authenticated?'活动管理 · 项目配置':'活动配置预览'}</summary>
-      {props.snapshot && <TopicConfigEditor
-        snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
-        authenticated={props.authenticated === true} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
-        pending={props.configPending === true} uncertain={props.configUncertain === true}
-        awaitingMerge={props.configAwaitingMerge === true}
-        onRecheck={props.onConfigRecheck ?? (()=>{})}
-        error={props.configError ?? ''} result={props.configResult ?? null} receipt={props.configReceipt}
-        loginUrl={login} onChange={props.onDraftChange ?? (() => {})}
-        onSave={props.onConfigSave ?? (() => {})}
-        onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>}
+      {editor}
     </details>}
     {props.report.open && <TopicReportDialog
       returnFocusRef={reportButtonRef}

@@ -46,6 +46,8 @@ function exchange(replies){
 const json=(value,status=200,headers={})=>()=>Response.json(value,{status,headers})
 const target={owner:'collective',repo:'ledger'}
 const head='a'.repeat(40),file='b'.repeat(40)
+const context={actorId:19,branch:'develop',expectedHeadSha:head,expectedFileSha:file}
+const confirmedContext={...context,confirmed:true}
 const yaml='namespaces:\n  status: [todo]\n'
 const githubIssue={number:8,title:'Review ledger',body:'Records',state:'open',
   html_url:'https://github.com/collective/ledger/issues/8',labels:[{name:'status:todo'}],comments:1,
@@ -55,25 +57,24 @@ const comment={id:21,body:'Confirmed',html_url:'https://github.com/collective/le
 
 test('repository reads keep the display branch and filters separate from the exact member write target',async()=>{
   const snapshot={repository:{full_name:'collective/ledger',name:'ledger',description:null,
-    html_url:'https://github.com/collective/ledger',default_branch:'main'},branch:'feature/docs',
-    readme:{state:'ready',content:'# Ledger',path:'README.md'},team:{state:'missing',members:[]}}
-  const feed={page:2,items:[{id:81,number:8,state:'open',title:'Review ledger',body:'Records',
-    html_url:githubIssue.html_url,updated_at:'2026-09-18T10:00:00Z',user:{login:'mira'}}],hasMore:true}
-  const capability={user:{id:19,login:'mira'},branch:'main',protected:true,mode:'pr'}
+    html_url:'https://github.com/collective/ledger',default_branch:'develop'},branch:'feature/docs',
+    venture:{state:'config_missing',branch:'develop'},readme:{state:'ready',content:'# Ledger',path:'README.md'},team:{state:'missing',members:[]}}
+  const feed={state:'ready',branch:'develop',headSha:head,fileSha:file,page:1,hasMore:false,issue:{number:8,locked:true,state:'open'},url:githubIssue.html_url,items:[{id:21,body:'Confirmed',createdAt:comment.created_at,updatedAt:comment.created_at,author:'ren',url:comment.html_url}]}
+  const capability={user:{id:19,login:'mira'},branch:'develop',protected:true,mode:'pr'}
   const committed={status:'pending_pr',url:'https://github.com/collective/ledger/pull/17',sha:head,requestedBy:'mira'}
-  const network=exchange([json(snapshot),json(feed),json(capability),json(committed)])
+  const network=exchange([json(snapshot),json(feed),json(capability),json(committed,202)])
   const {getHome,getFeed,getCapability,register}=repo(network.request)
   const signal=new AbortController().signal
   assert.deepEqual(await getHome(target.owner,target.repo,'feature/docs',signal),snapshot)
-  assert.deepEqual(await getFeed(target.owner,target.repo,2,signal,['status:todo','channel:review']),feed)
-  assert.deepEqual(await getCapability(target.owner,target.repo,'main',signal),capability)
+  assert.deepEqual(await getFeed(target.owner,target.repo,1,signal),feed)
+  assert.deepEqual(await getCapability(target.owner,target.repo,'develop',signal),capability)
   const member={name:'Ren',links:[{label:'Profile',url:'https://example.org/ren'}]}
-  assert.deepEqual(await register(target.owner,target.repo,'main',member,signal),committed)
+  assert.deepEqual(await register(target.owner,target.repo,'develop',member,signal,19,'mira'),committed)
   network.check([
     {path:'/api/repo-home',query:{...target,branch:'feature/docs'}},
-    {path:'/api/repo-feed',query:{...target,page:'2',labels:'status:todo,channel:review'}},
-    {path:'/api/repo-member-permission',query:{...target,branch:'main'}},
-    {path:'/api/repo-member-register',method:'POST',write:'1',body:{...target,branch:'main',
+    {path:'/api/repo-feed',query:{...target,page:'1'}},
+    {path:'/api/repo-member-permission',query:{...target,branch:'develop'}},
+    {path:'/api/repo-member-register',method:'POST',write:'1',body:{...target,branch:'develop',actorId:19,
       member:{name:'Ren',links:[{label:'Profile',url:'https://example.org/ren'}]}}},
   ],signal)
 })
@@ -82,17 +83,15 @@ test('Config Save and Label Sync use different confirmation and revision fields 
   const snapshot={state:'config_missing',branch:'main',headSha:head,fileSha:null,configText:null,
     config:{state:'config_missing',defaultPreview:yaml},capability:{state:'unauthenticated',canSaveConfig:false}}
   const saved={state:'sync_pending',commitSha:'d'.repeat(40),fileSha:'e'.repeat(40)}
-  const synced={state:'ready',createdLabels:['status:todo'],removedAssociations:0}
+  const synced={state:'ready',createdLabels:['channel:todo'],removedAssociations:0}
   const network=exchange([json(snapshot),json(saved),json(synced)])
   const api=config(network.request),signal=new AbortController().signal
   assert.deepEqual(await api.get(target.owner,target.repo,signal),snapshot)
-  assert.deepEqual(await api.save(target.owner,target.repo,yaml,head,null,signal),saved)
-  assert.deepEqual(await api.sync(target.owner,target.repo,'c'.repeat(64),true,signal),synced)
-  network.check([{path:'/api/repo-config',query:target},
-    {path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'save_config',branch:'main',
-      content:yaml,expectedHeadSha:head,expectedFileSha:null}},
-    {path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'sync_labels',branch:'main',
-      previewId:'c'.repeat(64),confirmRemovals:true}}],signal)
+  assert.deepEqual(await api.save(target.owner,target.repo,yaml,head,null,signal,{...context,expectedFileSha:null}),saved)
+  assert.deepEqual(await api.sync(target.owner,target.repo,'c'.repeat(64),true,signal,context),synced)
+  network.check([{path:'/api/repo-config',query:{...target,view:'venture'}},
+    {path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'save_config',...confirmedContext,content:yaml,expectedFileSha:null}},
+    {path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'sync_labels',...confirmedContext,previewId:'c'.repeat(64),confirmRemovals:true}}],signal)
 })
 
 test('Issue reads decode only documented fields, preserve a real next-page link and post the exact comment',async()=>{
@@ -125,7 +124,7 @@ test('Channel response retains the selected Issue and main provenance, never tre
   const network=exchange([json(snapshot)])
   assert.deepEqual(await channel(network.request).getChannels(target.owner,target.repo,signal),snapshot)
   network.check([{path:'/api/repo-channels',query:target}],signal)
-  for(const invalid of [{data:[]},{...snapshot,branch:'feature'},{...snapshot,channels:[{label:'channel:review',issue:{number:8}}]}]){
+  for(const invalid of [{data:[]},{...snapshot,branch:'../feature'},{...snapshot,channels:[{label:'channel:review',issue:{number:8}}]}]){
     const rejected=exchange([json(invalid)])
     await assert.rejects(channel(rejected.request).getChannels(target.owner,target.repo,signal),{status:502})
     rejected.check([{path:'/api/repo-channels',query:target}],signal)
@@ -152,18 +151,18 @@ test('invalid repository or Config snapshots do not become successful empty resu
   home.check([{path:'/api/repo-home',query:{...target,branch:'main'}}],signal)
   const cfg=exchange([json({state:12})])
   await assert.rejects(config(cfg.request).get(target.owner,target.repo,signal),{status:502})
-  cfg.check([{path:'/api/repo-config',query:target}],signal)
+  cfg.check([{path:'/api/repo-config',query:{...target,view:'venture'}}],signal)
 })
 
 test('partial Label results preserve independently specified completed and pending operations',async()=>{
-  const partial={state:'partial_failure',error:'Readback failed',createdLabels:['status:done'],
-    removedAssociations:[{number:8,label:'status:old'}],
-    failed:[{kind:'remove_issue_label',error:'rate limited',number:9,label:'status:old',retryAfter:'60'}],
-    pending:[{number:9,labels:['status:old']}],requiresRefresh:true}
+  const partial={state:'partial_failure',error:'Readback failed',createdLabels:['channel:done'],
+    removedAssociations:[{number:8,label:'channel:old'}],
+    failed:[{kind:'remove_issue_label',error:'rate limited',number:9,label:'channel:old',retryAfter:'60'}],
+    pending:[{number:9,labels:['channel:old']}],requiresRefresh:true}
   const network=exchange([json({...partial,ignored:true,failed:[{...partial.failed[0],ignored:true}]})])
   const signal=new AbortController().signal
-  assert.deepEqual(await config(network.request).sync(target.owner,target.repo,'preview',true,signal),partial)
-  network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'sync_labels',branch:'main',
+  assert.deepEqual(await config(network.request).sync(target.owner,target.repo,'preview',true,signal,context),partial)
+  network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'sync_labels',...confirmedContext,
     previewId:'preview',confirmRemovals:true}}],signal)
 })
 
@@ -177,18 +176,18 @@ test('a malformed successful write is uncertain, never a completed operation or 
     {createdLabels:['x',{}]},{requiresRefresh:'yes'},{retryAfter:{seconds:5}}]
   for(const change of malformed){
     const network=exchange([json({...validPartial,...change})])
-    await assert.rejects(config(network.request).sync(target.owner,target.repo,'preview',true,signal),
+    await assert.rejects(config(network.request).sync(target.owner,target.repo,'preview',true,signal,context),
       {status:502,outcomeUnknown:true})
-    network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'sync_labels',branch:'main',
+    network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'sync_labels',...confirmedContext,
       previewId:'preview',confirmRemovals:true}}],signal)
   }
   for(const body of [{state:'awaiting_pr_merge'},{state:'awaiting_pr_merge',prUrl:'https://example.org/pull/8'},
     {state:'awaiting_pr_merge',prUrl:'https://github.com/collective/ledger/issues/8'},
     {state:'unknown'},{state:'sync_pending'},{state:'ready'},{state:'partial_failure'}]){
     const network=exchange([json(body)])
-    await assert.rejects(config(network.request).save(target.owner,target.repo,yaml,head,file,signal),
+    await assert.rejects(config(network.request).save(target.owner,target.repo,yaml,head,file,signal,context),
       {status:502,outcomeUnknown:true})
-    network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'save_config',branch:'main',
+    network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,action:'save_config',...confirmedContext,
       content:yaml,expectedHeadSha:head,expectedFileSha:file}}],signal)
   }
   for(const reply of [()=>new Response('not json'),json({state:'invalid'})]){
@@ -226,4 +225,49 @@ test('transport distinguishes explicit rejection from possible remote completion
     assert.deepEqual((await transport.readResponse(transport.browserRequest,'/api/example',signal)).body,{ok:true})
     assert.equal(receiver,globalThis)
   }finally{globalThis.fetch=original}
+})
+
+test('member write unlocks only for an explicit definite rejection',async()=>{
+ const signal=new AbortController().signal
+ const accessRequired={error:'Denied',state:'repo_access_required',outcomeUnknown:false}
+ for(const [status,body,unknown,state] of [[403,{},true,'unknown'],[403,{error:'Denied',state:'rejected'},true,'unknown'],
+  [403,{error:'Denied',state:'partial_failure',outcomeUnknown:false},true,'unknown'],
+  [403,{error:'Denied',state:'rejected',outcomeUnknown:false},false,'rejected'],
+  [422,{error:'Denied',state:'rejected',outcomeUnknown:false},false,'rejected'],
+  [403,accessRequired,false,'repo_access_required'],[422,accessRequired,true,'unknown'],[409,accessRequired,true,'unknown']]){
+  const network=exchange([json(body,status)])
+  await assert.rejects(repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19,'mira'),
+   {status,outcomeUnknown:unknown,state})
+  network.check([{path:'/api/repo-member-register',method:'POST',write:'1',body:{...target,branch:'main',member:{name:'Ren'},actorId:19}}],signal)
+ }
+})
+
+test('Venture rejects contradictory error states instead of unlocking an unknown write',async()=>{
+ const signal=new AbortController().signal
+ for(const [status,body,unknown] of [[403,{state:'published',error:'contradiction',outcomeUnknown:false},true],[502,{state:'partial_failure',error:'unknown',outcomeUnknown:false},true],[403,{},true],[409,{state:'stale_preview',error:'stale',outcomeUnknown:false},false],[503,{state:'preflight_failed',error:'unavailable',outcomeUnknown:false},false]]){
+  const network=exchange([json(body,status)])
+  await assert.rejects(config(network.request).save(target.owner,target.repo,yaml,head,file,signal,context),{status,outcomeUnknown:unknown})
+ }
+})
+test('member successful receipt requires actual status, same repository and exact commit SHA',async()=>{
+ const signal=new AbortController().signal,base='https://github.com/'+target.owner+'/'+target.repo
+ const receipt={status:'committed',url:base+'/commit/'+head,sha:head,requestedBy:'mira'}
+ for(const [status,body] of [[200,receipt],[202,receipt],[201,{...receipt,sha:file}],[201,{...receipt,outcomeUnknown:true}],[201,{...receipt,url:'https://github.com/other/repo/commit/'+head}],[201,{...receipt,requestedBy:''}],[201,{...receipt,requestedBy:'other'}]]){
+  const network=exchange([json(body,status)])
+  await assert.rejects(repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19,'mira'),{status:502,outcomeUnknown:true})
+ }
+ const network=exchange([json(receipt,201)])
+ assert.deepEqual(await repo(network.request).register(target.owner,target.repo,'main',{name:'Ren'},signal,19,'mira'),receipt)
+})
+
+test('original initialization check accepts only exact operation and repository Issue evidence',async()=>{
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a',signal=new AbortController().signal,importId='c'.repeat(64)
+ const valid={state:'operation_found',operation,outcomeUnknown:true,issueNumber:22,issueUrl:'https://github.com/collective/ledger/issues/22'}
+ for(const body of [{...valid,issueUrl:'https://github.com/other/repo/issues/22'},{...valid,operation:'other'},{state:'operation_not_found',operation,outcomeUnknown:true,issueNumber:22}]){
+  const network=exchange([json(body)])
+  await assert.rejects(config(network.request).checkInitialization(target.owner,target.repo,operation,importId,signal,{...context,expectedFileSha:null}),{status:502,outcomeUnknown:true})
+ }
+ const network=exchange([json(valid)])
+ assert.deepEqual(await config(network.request).checkInitialization(target.owner,target.repo,operation,importId,signal,{...context,expectedFileSha:null}),valid)
+ network.check([{path:'/api/repo-config',method:'POST',write:'1',body:{...target,...confirmedContext,expectedFileSha:null,action:'check_initialize',operation,importId}}],signal)
 })

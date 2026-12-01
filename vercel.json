@@ -101,7 +101,8 @@
       "feat/unconfirmed-public-read-20261130": false,
       "feat/l01-session-visibility-20261130": false,
       "fix/bfcache-runtime-20261130": false,
-      "feat/repository-create-20261130": false
+      "feat/repository-create-20261130": false,
+      "feat/venture-module-20261201": false
     }
   }
 }

@@ -1,6 +1,6 @@
 import { json, github, githubError, repoPath, writeContext } from './_issue-interaction.mjs'
-import { decodeConfigFile } from '../../repo-config/server/_repo-config-preview.mjs'
-import { parseConfigNamespaces } from '../../repo-config/src/domain.mjs'
+import {readVentureSource} from '../../repo-home/server/_venture-source.mjs'
+import {repoFetch} from './_repository-access.mjs'
 
 /** Create an Issue as the signed-in user, never as the App installation bot. */
 export default {
@@ -16,23 +16,25 @@ export default {
     const channel=body.channel
     if(channel!==undefined){
       if(typeof channel!=='string'||!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(channel))
-        return json({error:'频道标签无效，尚未创建动态'},400)
+        return json({error:'频道标签无效，尚未创建讨论'},400)
       // GitHub drops labels silently without push access. Do not attempt a channel write
       // unless the existing user installation membership explicitly proves that permission.
       if(repository?.private!==false||repository.permissions?.push!==true)
-        return json({error:'当前账号未确认具有频道标签设置权限，尚未创建动态；请联系项目管理者'},403)
+        return json({error:'当前账号未确认具有频道标签设置权限，尚未创建讨论；请联系项目管理者'},403)
       try{
-        const source=await github(base+'/contents/labourchain.config.yaml?ref=main',token,{redirect:'manual'})
-        if(!source.ok)return json({error:'无法确认 main 的频道配置，尚未创建动态'},source.status===401?401:source.status===403?403:409)
-        const config=parseConfigNamespaces(decodeConfigFile(await source.json()))
+        const read=(_access,path,missing=false)=>repoFetch(fetch,token,path,{},missing)
+        const config=await readVentureSource({},body.owner,body.repo,{read})
         if(config.state!=='ready'||!config.namespaces.channel?.includes(channel))
-          return json({error:'频道未在 main 有效配置中，尚未创建动态'},422)
+          return json({error:'频道未在默认分支 Venture 有效配置中，尚未创建讨论'},422)
         const label=await github(base+'/labels/'+encodeURIComponent(channel),token,{redirect:'manual'})
-        if(!label.ok)return json({error:'无法确认频道标签已存在，尚未创建动态'},label.status===401?401:label.status===403?403:409)
+        if(!label.ok)return json({error:'无法确认频道标签已存在，尚未创建讨论'},label.status===401?401:label.status===403?403:409)
         const definition=await label.json()
         if(typeof definition?.name!=='string'||definition.name.toLowerCase()!==channel)
-          return json({error:'频道标签不匹配，尚未创建动态'},422)
-      }catch{return json({error:'频道配置或标签核验失败，尚未创建动态，请重试'},409)}
+          return json({error:'频道标签不匹配，尚未创建讨论'},422)
+        const latest=await readVentureSource({},body.owner,body.repo,{read})
+        if(latest.state!=='ready'||latest.branch!==config.branch||latest.headSha!==config.headSha||latest.fileSha!==config.fileSha)
+          return json({error:'频道配置已经变化，尚未创建讨论'},409)
+      }catch(error){return json({error:'频道配置或标签核验失败，尚未创建讨论，请重试'},[401,403,429].includes(error?.status)?error.status:409)}
     }
     try {
       const response = await github(base + '/issues', token, {

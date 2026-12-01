@@ -9,7 +9,7 @@ test('OAuth return targets are explicitly allowlisted', () => {
   assert.equal(validLoginReturnPath('/repository-create/repo'),'/repository-create/repo')
   for(const path of ['/repository-create/','/repository-create?next=evil','/repository-create#x','/repository%2dcreate','/REPOSITORY-CREATE'])assert.equal(validLoginReturnPath(path),'/')
   for (const path of ['/sample/repo','/sample/repo/members','/sample/repo/members/register',
-    '/sample/repo/config','/sample/repo/channels','/sample/repo/issues/28']) {
+    '/sample/repo/config','/sample/repo/config/venture','/sample/repo/config/labourchain','/sample/repo/config/topic','/sample/repo/channels','/sample/repo/issues/28']) {
     assert.equal(validLoginReturnPath(path), path)
   }
   assert.equal(validLoginReturnPath('/topic/sample/repo'), '/topic/sample/repo')
@@ -57,6 +57,9 @@ test('#115 OAuth canonicalizes only static route segments and preserves reposito
     ['/OwNeR/RePo/MeMbErS','/OwNeR/RePo/members'],
     ['/OwNeR/RePo/MEMBERS/REGISTER','/OwNeR/RePo/members/register'],
     ['/OwNeR/RePo/CONFIG','/OwNeR/RePo/config'],
+    ['/OwNeR/RePo/CONFIG/VENTURE','/OwNeR/RePo/config/venture'],
+    ['/OwNeR/RePo/CONFIG/LABOURCHAIN','/OwNeR/RePo/config/labourchain'],
+    ['/OwNeR/RePo/CONFIG/TOPIC','/OwNeR/RePo/config/topic'],
     ['/OwNeR/RePo/CHANNELS','/OwNeR/RePo/channels'],
     ['/OwNeR/RePo/ISSUES/','/OwNeR/RePo/issues/'],
     ['/Topic/OwNeR/RePo','/topic/OwNeR/RePo'],

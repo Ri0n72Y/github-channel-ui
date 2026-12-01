@@ -11,7 +11,7 @@ const appKey = privateKey.export({ type: 'pkcs8', format: 'pem' })
 const mockResponse = (status, data) => Response.json(data, { status })
 const target = (owner = 'sample', name = 'repo') => ({
   id: owner === 'sample' ? 50 : 51, full_name: owner + '/' + name,
-  private: false, owner: { login: owner, type: 'User' },
+  private: false, default_branch:'develop', owner: { login: owner, type: 'User' },
 })
 const install = owner => ({ id: 77, account: { login: owner }, suspended_at: null })
 
@@ -39,11 +39,12 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
         { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
       return mockResponse(200, { repositories: member === 'ok' ? [{...target(),permissions:{push}}] : [] })
     }
-    if(path==='/repos/sample/repo/contents/labourchain.config.yaml'&&method==='GET'){
-      assert.equal(u.searchParams.get('ref'),'main')
+    if(path==='/repos/sample/repo/branches/develop'&&method==='GET')return mockResponse(200,{name:'develop',commit:{sha:'b'.repeat(40)}})
+    if(path==='/repos/sample/repo/contents/venture.config.yaml'&&method==='GET'){
+      assert.equal(u.searchParams.get('ref'),'b'.repeat(40))
       assert.equal(opts.headers.Authorization,'Bearer user-oauth-token')
-      const content='namespaces:\n  channel: ['+(config==='valid'?'ideas':'other')+']\n'
-      return mockResponse(200,{type:'file',encoding:'base64',size:Buffer.byteLength(content),sha:'a'.repeat(40),content:Buffer.from(content).toString('base64')})
+      const content='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: ['+(config==='valid'?'ideas':'other')+']\n'
+      return mockResponse(200,{type:'file',path:'venture.config.yaml',encoding:'base64',size:Buffer.byteLength(content),sha:'a'.repeat(40),content:Buffer.from(content).toString('base64')})
     }
     if(path==='/repos/sample/repo/labels/channel%3Aideas'&&method==='GET'){
       assert.equal(opts.headers.Authorization,'Bearer user-oauth-token')
@@ -138,7 +139,7 @@ test('#101 revoked, suspended, private, cross-repo and throttled targets never c
     }
   }))
 
-test('channel creation validates existing user permission, main configuration and label before one POST',async()=>
+test('channel creation validates existing user permission, actual default branch Venture and label before one POST',async()=>
  withSession(async({request,mock})=>{
   for(const [options,channel,status] of [
    [{},'channel:other:bad',400],[{push:false},'channel:ideas',403],

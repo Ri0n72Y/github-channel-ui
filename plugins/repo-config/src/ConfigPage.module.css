@@ -198,3 +198,18 @@
 .page {width:min(calc(100% - 32px),1080px)}
 .header > a {display:inline-flex;min-height:44px;margin-top:4px}
 @media(max-width:600px){.page{width:calc(100% - 24px)}.actions{gap:10px}}
+
+/* Venture D2: module rows and responsive editor/sync panels use actual container width. */
+.settingsHeading{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.settingsHeading .header{flex:1;min-width:0;margin:0}
+.page .iconAction{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;width:44px;flex:none;padding:6px;border:1px solid var(--lc-stroke);border-radius:8px;background:var(--lc-surface);color:var(--lc-link);text-decoration:none;font-size:20px}
+.moduleRow{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:4px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--lc-stroke);min-width:0}
+.moduleRow:first-child{border-top:0}
+.moduleText small,.moduleState{color:var(--lc-text-secondary);overflow-wrap:anywhere}
+.moduleState{grid-column:1;margin:0!important;font-size:13px}
+.moduleRow>.iconAction{grid-column:2;grid-row:1/3}
+.configGrid{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px}
+.configGrid>.panel{min-width:0;margin:0}
+.page{container-type:inline-size}
+@container (min-width:560px){.moduleRow{grid-template-columns:minmax(0,1fr) minmax(120px,auto) 44px}.moduleState{grid-column:2}.moduleRow>.iconAction{grid-column:3;grid-row:1}}
+@container (min-width:760px){.configGrid{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}}

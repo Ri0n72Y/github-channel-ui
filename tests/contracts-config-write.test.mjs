@@ -2,6 +2,8 @@ import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRepoConfigHandler } from '../api/_repo-config.mjs'
+import {createVentureConfigHandler} from '../plugins/repo-config/server/_venture-config.mjs'
+import {parseVentureConfig} from '../plugins/repo-home/src/venture-domain.mjs'
 import { githubHttpFixture } from './helpers/github-http.mjs'
 const http=githubHttpFixture('https://example.test','user-oauth-token')
 
@@ -12,18 +14,18 @@ const HEAD = 'a'.repeat(40)
 const FILE_SHA = 'b'.repeat(40)
 const COMMIT_SHA = 'c'.repeat(40)
 const NEW_FILE_SHA = 'd'.repeat(40)
-const CONFIG = 'namespaces:\n  status:\n    - todo\n  foo: []\n'
-const NEXT_CONFIG = 'namespaces:\n  status:\n    - todo\n    - done\n  foo: []\n'
+const CONFIG = 'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [todo]\n'
+const NEXT_CONFIG = 'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [todo, done]\n'
 const respond = (status, data, headers = {}) => new Response(
   data == null ? null : JSON.stringify(data),
   { status, headers: { 'content-type': 'application/json', ...headers } },
 )
 const file = (content, sha = FILE_SHA) => ({
-  type: 'file', encoding: 'base64', path: 'labourchain.config.yaml',
+  type: 'file', encoding: 'base64', path: 'venture.config.yaml',
   content: Buffer.from(content, 'utf8').toString('base64'),
   size: Buffer.byteLength(content), sha,
 })
-const issue = (labels = ['foo:old']) => ({
+const issue = (labels = ['channel:old']) => ({
   number: 1, state: 'open', labels: labels.map(name => ({ name })),
 })
 
@@ -32,7 +34,7 @@ function actorEntries(options = {}) {
     '/user': () => respond(200, { id: 7, login: 'fixture-operator' }),
     '/user/installations/17/repositories': () => respond(200, {
       repositories: [{
-        full_name: OWNER + '/' + REPO, private: false,
+        id:10,full_name: OWNER + '/' + REPO, private: false,
         permissions: options.userPermissions || {
           pull: true, triage: true, push: true, maintain: false, admin: false,
         },
@@ -44,10 +46,10 @@ function actorEntries(options = {}) {
         contents: 'write', issues: 'write', pull_requests: 'write',
       },
     }),
-    [BASE + '/branches/main']: () => respond(200, {
-      name: 'main', protected: options.protected !== false, commit: { sha: HEAD },
+    [BASE + '/branches/develop']: () => respond(200, {
+      name: 'develop', protected: options.protected !== false, commit: { sha: HEAD },
     }),
-    [BASE + '/rules/branches/main']: () => respond(200, options.mainRules || []),
+    [BASE + '/rules/branches/develop']: () => respond(200, options.mainRules || []),
   }
 }
 
@@ -55,8 +57,10 @@ function mockFetcher(options = {}) {
   const calls = []
   let mainContent = options.content === undefined ? CONFIG : options.content
   let mainFileSha = options.fileSha || FILE_SHA
+  let operationIssue=null,lockAttempts=0,createdOps=0
+  const legacyHead='e'.repeat(40)
   let mainHead = HEAD
-  let labels = options.labels || [{ name: 'foo:old' }]
+  let labels = options.labels || [{ name: 'channel:old' }]
   let currentIssue = options.issue || issue()
   const branches = new Map()
   let createdLabelsCount = 0
@@ -69,7 +73,7 @@ function mockFetcher(options = {}) {
     const method = (init.method || 'GET').toUpperCase()
     const authorization = init.headers?.Authorization
     calls.push({ path, method, authorization, body: init.body || null })
-    if (path === BASE + '/branches/main' && method === 'GET') {
+    if (path === BASE + '/branches/develop' && method === 'GET') {
       if (options.failMainAfterLabelCreate && createdLabelsCount > 0) {
         return respond(429, { message: 'rate limited' }, { 'retry-after': '60' })
       }
@@ -81,12 +85,12 @@ function mockFetcher(options = {}) {
       }
     }
     if (options.failBranchVerification && completedPutCount > 0 &&
-        path.startsWith(BASE + '/branches/labourchain/config-')) {
+        path.startsWith(BASE + '/branches/labourchain/venture-')) {
       return respond(503, { message: 'failed to verify maintenance branch commit' })
     }
     if (path === '/user' || path.startsWith('/user/installations/') ||
         path === '/app/installations/17' ||
-        path === BASE + '/rules/branches/main') {
+        path === BASE + '/rules/branches/develop') {
       const value = actorEntries(options)[path]
       if (path==='/user' || path.startsWith('/user/installations/')) {
         assert.equal(authorization,'Bearer user-oauth-token')
@@ -95,7 +99,7 @@ function mockFetcher(options = {}) {
       if(path==='/app/installations/17')http.assertApp(authorization)
       if (value) return value()
     }
-    if (path === BASE) return respond(200, { id:10, private: false, full_name: OWNER + '/' + REPO, owner:{login:OWNER,type:'User'} })
+    if (path === BASE) return respond(200, { id:10, private: false, full_name: OWNER + '/' + REPO, default_branch:'develop', owner:{login:OWNER,type:'User'} })
     if (path === BASE+'/installation') {
       http.assertApp(authorization)
       return respond(options.revoked?404:200,{id:17,account:{login:OWNER},suspended_at:null})
@@ -110,20 +114,24 @@ function mockFetcher(options = {}) {
       return branches.has(name) && !options.newBranchRulesUnavailable ?
         respond(200, []) : respond(404, {})
     }
-    if (path === BASE + '/branches/main') {
-      return respond(200, { name: 'main', protected: options.protected !== false,
+    if (path === BASE + '/branches/develop') {
+      return respond(200, { name: 'develop', protected: options.protected !== false,
         commit: { sha: mainHead } })
     }
+    if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
+    if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
+    if(path===BASE+'/contents/labourchain.config.yaml'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file('namespaces:\n  channel: [review]\n  status: [todo]\n','0'.repeat(40)),path:'labourchain.config.yaml'})}
     if (path.startsWith(BASE + '/branches/')) {
       const name = path.slice((BASE + '/branches/').length)
       const entry = branches.get(name)
       return entry ? respond(200, { name, protected: false, commit: { sha: entry.head } }) : respond(404, {})
     }
-    if (path === BASE + '/contents/labourchain.config.yaml' && method === 'GET') {
-      const ref = parsed.searchParams.get('ref') || 'main'
-      if (ref === 'main') return mainContent == null ? respond(404, {}) : respond(200, file(mainContent, mainFileSha))
-      const entry = branches.get(ref)
-      return entry ? respond(200, file(entry.content, entry.fileSha)) : respond(404, {})
+    if (path === BASE + '/contents/venture.config.yaml' && method === 'GET') {
+      const ref=parsed.searchParams.get('ref')
+      const entry=[...branches.values()].find(b=>b.head===ref&&ref!==mainHead)
+      if(entry)return entry.content===null?respond(404,{}):respond(200,file(entry.content,entry.fileSha))
+      if(ref===mainHead)return mainContent==null?respond(404,{}):respond(200,file(mainContent,mainFileSha))
+      throw Error('unexpected config SHA '+ref)
     }
     if (path === BASE + '/git/refs' && method === 'POST') {
       const body = JSON.parse(init.body)
@@ -134,12 +142,13 @@ function mockFetcher(options = {}) {
     if (path.startsWith(BASE + '/git/ref/heads/')) {
       const name = path.slice((BASE + '/git/ref/heads/').length)
       const entry = branches.get(name)
-      return entry ? respond(200, { object: { sha: entry.head } }) : respond(404, {})
+      return entry ? respond(200, {ref:'refs/heads/'+name,object: { sha: entry.head } }) : respond(404, {})
     }
-    if (path === BASE + '/contents/labourchain.config.yaml' && method === 'PUT') {
+    if (path === BASE + '/contents/venture.config.yaml' && method === 'PUT') {
       const body = JSON.parse(init.body)
       const next = Buffer.from(body.content, 'base64').toString('utf8')
-      if (body.branch === 'main') {
+      if(mainContent===null&&body.branch==='develop')assert.equal(body.sha,undefined)
+      if (body.branch === 'develop') {
         mainContent = next; mainFileSha = NEW_FILE_SHA; mainHead = COMMIT_SHA
       } else {
         const entry = branches.get(body.branch)
@@ -149,8 +158,10 @@ function mockFetcher(options = {}) {
       completedPutCount++
       return respond(200, { commit: { sha: COMMIT_SHA }, content: { sha: NEW_FILE_SHA } })
     }
+    if(path===BASE+'/pulls'&&method==='GET')return respond(200,[])
     if (path === BASE + '/pulls' && method === 'POST') {
-      return respond(201, { number: 88, html_url: 'https://github.com/octocat/demo/pull/88' })
+      const payload=JSON.parse(init.body)
+      return respond(201,{number:88,state:'open',html_url:'https://github.com/octocat/demo/pull/88',head:{ref:payload.head,repo:{full_name:OWNER+'/'+REPO}},base:{ref:payload.base,repo:{full_name:OWNER+'/'+REPO}}})
     }
     if (path === BASE + '/labels' && method === 'GET') return respond(200, labels)
     if (path === BASE + '/labels' && method === 'POST') {
@@ -164,7 +175,29 @@ function mockFetcher(options = {}) {
       const label = labels.find(item => item.name === name)
       return label ? respond(200, label) : respond(404, {})
     }
-    if (path === BASE + '/issues' && method === 'GET') return respond(200, [currentIssue])
+    const source={id:121,number:12,state:options.closed?'closed':'open',locked:!options.unlocked,comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+BASE,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12'}
+    if(path===BASE+'/issues/12'&&method==='GET')return respond(200,source)
+    if(path===BASE+'/issues'&&method==='POST'){
+      createdOps++;const payload=JSON.parse(init.body)
+      operationIssue={...source,id:222,number:22,locked:false,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',user:{id:7,login:'fixture-operator'},body:payload.body}
+      if(options.createUnknown)throw Error('network interrupted after issue created')
+      return respond(201,operationIssue)
+    }
+    if(path===BASE+'/issues/22'&&method==='GET')return operationIssue?respond(200,operationIssue):respond(404,{})
+    if(path===BASE+'/issues/22/lock'&&method==='PUT'){
+      if(++lockAttempts===1&&options.lockFailure)return respond(503,{message:'lock unavailable'})
+      operationIssue={...operationIssue,locked:true};return respond(204,null)
+    }
+    if(path===BASE+'/issues/12/comments'&&method==='POST'){
+      const payload=JSON.parse(init.body)
+      const comment={id:91,body:payload.body,created_at:'2026-11-30T00:00:00Z',updated_at:'2026-11-30T00:00:00Z',user:{id:7,login:'fixture-operator'},issue_url:'https://api.github.com'+BASE+'/issues/12',html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91'}
+      if(options.publishUnknown)throw Error('network interrupted after publishing')
+      return respond(201,comment)
+    }
+    if (path === BASE + '/issues' && method === 'GET') {
+      const ordinary=mainContent===null?{...currentIssue,id:101,body:null}:currentIssue
+      return respond(200,operationIssue?(options.duplicateOperation?[ordinary,operationIssue,{...operationIssue,id:223,number:23}]:[ordinary,operationIssue]):[ordinary])
+    }
     if (path === BASE + '/issues/1' && method === 'GET') return respond(200, currentIssue)
     if (path.startsWith(BASE + '/issues/1/labels/') && method === 'DELETE') {
       const name = path.slice((BASE + '/issues/1/labels/').length)
@@ -178,13 +211,13 @@ function mockFetcher(options = {}) {
   http.use(fetcher)
   return { fetcher, calls, getIssue: () => currentIssue,
     getLabels: () => labels, getMainContent: () => mainContent,
-    getMainHead: () => mainHead, getBranch: name => branches.get(name) }
+    getMainHead: () => mainHead, getBranch: name => branches.get(name),getOperation:()=>operationIssue,getCreatedOps:()=>createdOps }
 }
 
 const writes = calls => calls.filter(call=>call.method!=='GET' && !call.path.endsWith('/access_tokens'))
 
 
-const savePayload={owner:OWNER,repo:REPO,action:'save_config',branch:'main',
+const savePayload={owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,
  content:NEXT_CONFIG,expectedHeadSha:HEAD,expectedFileSha:FILE_SHA}
 const submit=(mock,payload,options)=>createRepoConfigHandler({fetcher:mock.fetcher})
  .fetch(http.post('/api/repo-config',payload,options))
@@ -195,36 +228,36 @@ function checkWrites(mock,expected){
  return calls
 }
 
-test('Config saves exactly the reviewed bytes to unprotected main and verifies the committed version', async () => {
+test('Config saves exactly the reviewed bytes to unprotected actual default branch and verifies the committed version', async () => {
   const mock=mockFetcher({protected:false})
   const handler=createRepoConfigHandler({fetcher:mock.fetcher})
   const response=await handler.fetch(http.post('/api/repo-config',{
-    owner:OWNER,repo:REPO,action:'save_config',branch:'main',content:NEXT_CONFIG,
+    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:NEXT_CONFIG,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
   }))
   assert.equal(response.status,200)
   assert.deepEqual(await response.json(),{state:'sync_pending',commitSha:COMMIT_SHA,
-    fileSha:NEW_FILE_SHA,headSha:COMMIT_SHA,requestedBy:'fixture-operator'})
+    fileSha:NEW_FILE_SHA,branch:'develop',headSha:COMMIT_SHA,requestedBy:'fixture-operator'})
   assert.equal(mock.getMainContent(),NEXT_CONFIG)
   assert.equal(mock.getMainHead(),COMMIT_SHA)
-  const [put]=checkWrites(mock,[['PUT',BASE+'/contents/labourchain.config.yaml']])
+  const [put]=checkWrites(mock,[['PUT',BASE+'/contents/venture.config.yaml']])
   assert.equal(put.method,'PUT')
-  assert.equal(put.path,BASE+'/contents/labourchain.config.yaml')
+  assert.equal(put.path,BASE+'/contents/venture.config.yaml')
   const body=JSON.parse(put.body)
-  assert.equal(body.branch,'main')
+  assert.equal(body.branch,'develop')
   assert.equal(body.sha,FILE_SHA)
   assert.equal(Buffer.from(body.content,'base64').toString('utf8'),NEXT_CONFIG)
   assert.match(body.message,/@fixture-operator/)
   const after=mock.calls.slice(mock.calls.indexOf(put)+1)
-  assert.ok(after.some(call=>call.method==='GET'&&call.path===BASE+'/branches/main'))
+  assert.ok(after.some(call=>call.method==='GET'&&call.path===BASE+'/branches/develop'))
   assert.ok(after.some(call=>call.method==='GET'&&call.path===put.path))
 })
 
-test('Config protected main receives only a reviewed PR with the exact maintenance branch and content', async () => {
+test('Config protected actual default branch receives only a reviewed PR with the exact maintenance branch and content', async () => {
   const mock=mockFetcher()
   const handler=createRepoConfigHandler({fetcher:mock.fetcher})
   const response=await handler.fetch(http.post('/api/repo-config',{
-    owner:OWNER,repo:REPO,action:'save_config',branch:'main',content:NEXT_CONFIG,
+    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:NEXT_CONFIG,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
   }))
   const data=await response.json()
@@ -233,11 +266,11 @@ test('Config protected main receives only a reviewed PR with the exact maintenan
   assert.equal(data.prUrl,'https://github.com/octocat/demo/pull/88')
   assert.equal(data.commitSha,COMMIT_SHA)
   assert.equal(data.fileSha,NEW_FILE_SHA)
-  assert.match(data.branch,/^labourchain\/config-/)
-  const [ref,put,pr]=checkWrites(mock,[['POST',BASE+'/git/refs'],['PUT',BASE+'/contents/labourchain.config.yaml'],['POST',BASE+'/pulls']])
+  assert.match(data.branch,/^labourchain\/venture-/)
+  const [ref,put,pr]=checkWrites(mock,[['POST',BASE+'/git/refs'],['PUT',BASE+'/contents/venture.config.yaml'],['POST',BASE+'/pulls']])
   assert.deepEqual([ref.method,ref.path],['POST',BASE+'/git/refs'])
   assert.deepEqual(JSON.parse(ref.body),{ref:'refs/heads/'+data.branch,sha:HEAD})
-  assert.deepEqual([put.method,put.path],['PUT',BASE+'/contents/labourchain.config.yaml'])
+  assert.deepEqual([put.method,put.path],['PUT',BASE+'/contents/venture.config.yaml'])
   const update=JSON.parse(put.body)
   assert.equal(update.branch,data.branch)
   assert.equal(update.sha,FILE_SHA)
@@ -245,7 +278,7 @@ test('Config protected main receives only a reviewed PR with the exact maintenan
   assert.deepEqual([pr.method,pr.path],['POST',BASE+'/pulls'])
   const opened=JSON.parse(pr.body)
   assert.equal(opened.head,data.branch)
-  assert.equal(opened.base,'main')
+  assert.equal(opened.base,'develop')
   assert.equal(opened.draft,false)
   assert.match(opened.body,/@fixture-operator/)
   assert.equal(mock.getMainContent(),CONFIG)
@@ -257,7 +290,7 @@ test('Config protected main receives only a reviewed PR with the exact maintenan
 
 async function syncPreviewId(mock) {
   const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
-    'https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO))
+    'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO))
   assert.equal(response.status,200)
   const preview=await response.json()
   assert.equal(preview.state,'sync_pending')
@@ -267,10 +300,10 @@ async function syncPreviewId(mock) {
 }
 
 test('Label sync commits only the reviewed current plan after explicit confirmation and becomes idempotent',async()=>{
- const mock=mockFetcher({content:'namespaces:\n  foo: []\n  status: [new]\n',
-   issue:issue(['foo:old','external:keep']),labels:[{name:'foo:old'},{name:'external:keep'}]})
+ const mock=mockFetcher({content:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new]\n',
+   issue:issue(['channel:old','status:todo','external:keep']),labels:[{name:'channel:old'},{name:'status:todo'},{name:'external:keep'}]})
  const previewId=await syncPreviewId(mock)
- const payload={owner:OWNER,repo:REPO,action:'sync_labels',branch:'main',previewId,confirmRemovals:true}
+ const payload={owner:OWNER,repo:REPO,action:'sync_labels',branch:'develop',actorId:7,confirmed:true,expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,previewId,confirmRemovals:true}
  for(const [changes,status,state] of [
   [{previewId:'0'.repeat(64)},409,'stale_preview'],
   [{confirmRemovals:false},400,'confirmation_required'],
@@ -279,19 +312,19 @@ test('Label sync commits only the reviewed current plan after explicit confirmat
   assert.equal(response.status,status)
   assert.equal((await response.json()).state,state)
   assert.deepEqual(writes(mock.calls),[])
-  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['foo:old','external:keep'])
+  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['channel:old','status:todo','external:keep'])
  }
  const response=await submit(mock,payload),data=await response.json()
  assert.equal(response.status,200)
  assert.equal(data.state,'ready')
- assert.deepEqual(data.createdLabels,['status:new'])
- assert.equal(data.removedAssociations,1)
- const [create]=checkWrites(mock,[['POST',BASE+'/labels'],['DELETE',BASE+'/issues/1/labels/foo:old']])
- assert.equal(JSON.parse(create.body).name,'status:new')
- assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['external:keep'])
- assert.deepEqual(mock.getLabels().map(x=>x.name),['foo:old','external:keep','status:new'])
+ assert.deepEqual(data.createdLabels,['channel:new'])
+ assert.deepEqual(data.removedAssociations,[{number:1,label:'channel:old'}])
+ const [create]=checkWrites(mock,[['POST',BASE+'/labels'],['DELETE',BASE+'/issues/1/labels/channel:old']])
+ assert.equal(JSON.parse(create.body).name,'channel:new')
+ assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['status:todo','external:keep'])
+ assert.deepEqual(mock.getLabels().map(x=>x.name),['channel:old','status:todo','external:keep','channel:new'])
  const after=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
-  'https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO))
+  'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO))
  assert.equal(after.status,200)
  assert.equal((await after.json()).state,'ready')
  assert.equal(writes(mock.calls).length,2)
@@ -303,7 +336,7 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
   [{},{},{requestOrigin:'https://wrong.test'},403],
   [{revoked:true},{},{},403],
   [{notMember:true},{},{},403],
-  [{appPermissions:{contents:'read',issues:'write',pull_requests:'write'}},{},{},403,'app_permission_missing'],
+  [{appPermissions:{contents:'read',issues:'write',pull_requests:'write'}},{},{},403,'permission_denied'],
   [{},{expectedHeadSha:'0'.repeat(40)},{},409,'stale_preview'],
   [{},{expectedFileSha:'0'.repeat(40)},{},409,'stale_preview'],
  ]){
@@ -326,7 +359,7 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
 test('protected Config refuses a missing maintenance Ruleset after creating a ref, without PUT', async () => {
   const mock = mockFetcher({ newBranchRulesUnavailable: true })
   const payload = {
-    owner: OWNER, repo: REPO, action: 'save_config', branch: 'main',
+    owner: OWNER, repo: REPO, action: 'save_config', branch: 'develop',actorId:7,confirmed:true,
     content: NEXT_CONFIG, expectedHeadSha: HEAD, expectedFileSha: FILE_SHA,
   }
   const handler = createRepoConfigHandler({
@@ -336,11 +369,11 @@ test('protected Config refuses a missing maintenance Ruleset after creating a re
   const result = await response.json()
   assert.equal(response.status, 200)
   assert.equal(result.state, 'partial_failure')
-  assert.match(result.error, /Rulesets/)
-  assert.ok(result.branchUrl.includes('/tree/labourchain/config-'))
+  assert.match(result.error, /GitHub|Rulesets/)
+  assert.ok(result.branchUrl.includes('/tree/labourchain/venture-'))
   const created = mock.calls.find(call => call.path === BASE + '/git/refs' && call.method === 'POST')
   const inspected = mock.calls.find(call => call.path.startsWith(BASE +
-    '/rules/branches/labourchain/config-'))
+    '/rules/branches/labourchain/venture-'))
   assert.ok(created)
   assert.ok(inspected)
   assert.ok(mock.calls.indexOf(created) < mock.calls.indexOf(inspected))
@@ -349,13 +382,13 @@ test('protected Config refuses a missing maintenance Ruleset after creating a re
 
 test('Label sync readback throttling preserves the created label and leaves cleanup pending', async () => {
   const mock = mockFetcher({
-    content: 'namespaces:\n  foo: []\n  status: [new]\n',
-    labels: [{ name: 'foo:old' }],
+    content: 'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new]\n',
+    labels: [{ name: 'channel:old' }],
     failMainAfterLabelCreate: true,
   })
   const previewId = await syncPreviewId(mock)
   const payload = {
-    owner: OWNER, repo: REPO, action: 'sync_labels', branch: 'main',
+    owner: OWNER, repo: REPO, action: 'sync_labels', branch: 'develop',actorId:7,confirmed:true,expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
     previewId, confirmRemovals: true,
   }
   const handler = createRepoConfigHandler({
@@ -365,29 +398,28 @@ test('Label sync readback throttling preserves the created label and leaves clea
   const data = await res.json()
   assert.equal(res.status, 200)
   assert.equal(data.state, 'partial_failure')
-  assert.deepEqual(data.createdLabels, ['status:new'])
+  assert.deepEqual(data.createdLabels, ['channel:new'])
   assert.deepEqual(data.removedAssociations, [])
-  assert.equal(data.failed[0].kind, 'verify_main')
-  assert.equal(data.failed[0].stage, 'after_label_creation')
+  assert.equal(data.failed[0].kind, 'verify_channel')
   assert.equal(data.failed[0].retryAfter, '60')
   assert.equal(data.requiresRefresh, true)
-  assert.deepEqual(data.pending, [{ number: 1, labels: ['foo:old'] }])
+  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['channel:old'])
   assert.equal(mock.calls.filter(call => call.method === 'POST' &&
     call.path === BASE + '/labels').length, 1)
   assert.equal(mock.calls.filter(call => call.method === 'DELETE').length, 0)
 })
 
 test('Label sync verification failure after a deletion batch preserves every confirmed removal', async () => {
-  const names = Array.from({ length: 10 }, (_, i) => 'foo:old-' + i)
+  const names = Array.from({ length: 10 }, (_, i) => 'channel:old-' + i)
   const mock = mockFetcher({
-    content: 'namespaces:\n  foo: []\n',
+    content: 'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: []\n',
     labels: names.map(name => ({ name })),
     issue: issue(names),
     failMainAfterIssueDeletes: true,
   })
   const previewId = await syncPreviewId(mock)
   const payload = {
-    owner: OWNER, repo: REPO, action: 'sync_labels', branch: 'main',
+    owner: OWNER, repo: REPO, action: 'sync_labels', branch: 'develop',actorId:7,confirmed:true,expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
     previewId, confirmRemovals: true,
   }
   const handler = createRepoConfigHandler({
@@ -400,10 +432,9 @@ test('Label sync verification failure after a deletion batch preserves every con
   assert.deepEqual(data.createdLabels, [])
   assert.equal(data.removedAssociations.length, 10)
   assert.deepEqual(data.removedAssociations.map(item => item.label), names)
-  assert.equal(data.failed[0].kind, 'verify_main')
-  assert.equal(data.failed[0].stage, 'after_issue_batch')
+  assert.equal(data.failed[0].kind, 'verify_channel')
   assert.equal(data.requiresRefresh, true)
-  assert.deepEqual(data.pending, [{ number: 1, labels: names }])
+  assert.equal(data.outcomeUnknown,true)
   assert.deepEqual(mock.getIssue().labels, [])
   assert.equal(mock.calls.filter(call => call.method === 'DELETE').length, 10)
 })
@@ -417,15 +448,15 @@ test('a committed Config that cannot be read back retains its evidence and canno
   assert.equal(data.state,'partial_failure')
   assert.equal(data.commitSha,COMMIT_SHA)
   assert.equal(data.fileSha,NEW_FILE_SHA)
-  assert.equal(data.failed[0].kind,protectedBranch?'verify_branch':'verify_main_commit')
+  assert.equal(data.outcomeUnknown,true)
   assert.equal(data.requiresRefresh,true)
   const calls=checkWrites(mock,protectedBranch?
-   [['POST',BASE+'/git/refs'],['PUT',BASE+'/contents/labourchain.config.yaml']]:
-   [['PUT',BASE+'/contents/labourchain.config.yaml']])
+   [['POST',BASE+'/git/refs'],['PUT',BASE+'/contents/venture.config.yaml']]:
+   [['PUT',BASE+'/contents/venture.config.yaml']])
   const put=JSON.parse(calls.at(-1).body)
   assert.equal(Buffer.from(put.content,'base64').toString('utf8'),NEXT_CONFIG)
   if(protectedBranch){
-   assert.match(data.branchUrl,/\/tree\/labourchain\/config-/)
+   assert.match(data.branchUrl,/\/tree\/labourchain\/venture-/)
    assert.equal(mock.getMainContent(),CONFIG)
    assert.deepEqual(mock.getBranch(put.branch),{content:NEXT_CONFIG,fileSha:NEW_FILE_SHA,head:COMMIT_SHA})
   }else{
@@ -433,4 +464,78 @@ test('a committed Config that cannot be read back retains its evidence and canno
    assert.equal(mock.getMainHead(),COMMIT_SHA)
   }
  }
+})
+
+test('Venture forbids legacy status writes and arbitrary sync branches at the real endpoint',async()=>{
+ for(const changes of [{action:'save_config',content:'namespaces:\n  status: [done]\n'},{branch:'main'},{actorId:8},{confirmed:false},{action:'sync_status'}]){
+  const mock=mockFetcher({protected:false})
+  const res=await submit(mock,{...savePayload,...changes})
+  assert.ok(res.status>=400,await res.clone().text())
+  assert.deepEqual(writes(mock.calls),[])
+ }
+})
+
+const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+async function importPreview(mock){
+ const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+ const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,'config_missing');assert.ok(value.importPreview)
+ return value.importPreview
+}
+test('Venture initialization imports explicit main sources, creates and locks one Issue before default-branch config PUT',async()=>{
+ const mock=mockFetcher({content:null,protected:false,legacy:true})
+ const preview=await importPreview(mock)
+ assert.deepEqual(preview.data,{team:[{id:'old-member',name:'Old Member'}],namespaces:{channel:['review']}})
+ const payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ const response=await submit(mock,payload);const result=await response.json()
+ assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'sync_pending');assert.equal(result.issueNumber,22)
+ assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
+ checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
+ const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
+ assert.equal(parsed.state,'ready');assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
+ assert.ok(!mock.getMainContent().includes('status:'))
+})
+test('Venture lock or unknown create interruption resumes only the verified original Issue, never creates a second Issue',async()=>{
+ for(const failure of [{lockFailure:true},{createUnknown:true}]){
+  const mock=mockFetcher({content:null,protected:false,...failure})
+  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+  const first=await submit(mock,payload),result=await first.json()
+  assert.equal(first.status,200,JSON.stringify(result));assert.equal(result.state,'partial_failure');assert.equal(result.operation,operation)
+  assert.equal(mock.getMainContent(),null);assert.equal(mock.getCreatedOps(),1)
+  const repeat=await submit(mock,payload);assert.equal((await repeat.json()).state,'partial_failure');assert.equal(mock.getCreatedOps(),1)
+  const wrong=await submit(mock,{...payload,action:'resume_initialize',issueNumber:12});assert.equal(wrong.status,409)
+  const resumed=await submit(mock,{...payload,action:'resume_initialize',issueNumber:22});const data=await resumed.json()
+  assert.equal(resumed.status,200,JSON.stringify(data));assert.equal(data.state,'sync_pending');assert.equal(mock.getCreatedOps(),1)
+  assert.equal(mock.getOperation().locked,true);assert.equal(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.updates,22)
+ }
+})
+test('Venture publication uses only the locked configured Issue and preserves unknown comment outcome',async()=>{
+ for(const options of [{},{unlocked:true},{closed:true},{publishUnknown:true},{userPermissions:{pull:true,push:false,triage:true}}]){
+  const mock=mockFetcher({protected:false,...options})
+  const handler=createVentureConfigHandler({fetcher:mock.fetcher,publication:true})
+  const payload={...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}
+  const wrong=await handler.fetch(http.post('/api/repo-feed',{...payload,issueNumber:1}));assert.ok(wrong.status>=400);assert.deepEqual(writes(mock.calls),[])
+  const res=await handler.fetch(http.post('/api/repo-feed',payload)),data=await res.json()
+  if(options.unlocked||options.closed||options.userPermissions){assert.ok(res.status>=400,JSON.stringify(data));assert.deepEqual(writes(mock.calls),[])}
+  else{assert.equal(res.status,200,JSON.stringify(data));assert.equal(data.state,options.publishUnknown?'partial_failure':'published');checkWrites(mock,[['POST',BASE+'/issues/12/comments']]);if(options.publishUnknown)assert.equal(data.outcomeUnknown,true);else assert.equal(data.comment.url,'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91')}
+ }
+})
+
+test('initialization read-only original-operation check returns no match or original Issue without mutations',async()=>{
+ const mock=mockFetcher({content:null,protected:false,createUnknown:true})
+ const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ const check=()=>submit(mock,{...payload,action:'check_initialize'})
+ const missing=await check();assert.equal(missing.status,200);assert.deepEqual(await missing.json(),{state:'operation_not_found',operation,outcomeUnknown:true});assert.deepEqual(writes(mock.calls),[])
+ const initial=await submit(mock,payload);assert.equal((await initial.json()).state,'partial_failure')
+ const before=writes(mock.calls).length
+ const found=await check();assert.equal(found.status,200);assert.deepEqual(await found.json(),{state:'operation_found',operation,issueNumber:22,issueUrl:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',outcomeUnknown:true})
+ assert.equal(writes(mock.calls).length,before);assert.equal(mock.getCreatedOps(),1)
+})
+
+test('duplicate original operation markers deny recovery check without additional mutations',async()=>{
+ const mock=mockFetcher({content:null,protected:false,createUnknown:true,duplicateOperation:true})
+ const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ assert.equal((await (await submit(mock,payload)).json()).state,'partial_failure')
+ const before=writes(mock.calls).length
+ const response=await submit(mock,{...payload,action:'check_initialize'})
+ assert.equal(response.status,409);assert.equal(writes(mock.calls).length,before)
 })

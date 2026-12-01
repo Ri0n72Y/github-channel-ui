@@ -18,7 +18,7 @@ type Props = {
 const stateText: Record<string, string> = {
   config_missing: '尚未配置频道。',
   invalid_config: '频道配置无效。',
-  sync_branch_missing: '频道来源分支 main 不存在。',
+  sync_branch_missing: 'Venture 默认分支不存在。',
   no_channels: '尚未配置频道。',
   snapshot_incomplete: '讨论读取不完整，暂时无法确定当前频道，请重试。',
 }
@@ -50,7 +50,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
         {snapshot.error && <p>{snapshot.error}</p>}
         {snapshot.state==='snapshot_incomplete'&&!accessBlocked&&!error&&<button type="button" onClick={onRetry}>重试读取</button>}
         {['config_missing','invalid_config','no_channels','sync_branch_missing'].includes(snapshot.state)&&!accessBlocked&&!error&&
-          <div className={styles.noticeActions}><Link to={base+'/config'}>查看仓库配置</Link>
+          <div className={styles.noticeActions}><Link to={base+'/config/venture'}>查看仓库配置</Link>
           <p>配置页会检查编辑权限；如无权限，请联系项目管理者。</p></div>}
       </section>}
     {!loading && snapshot?.state === 'ready' && <>

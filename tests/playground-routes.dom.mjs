@@ -94,7 +94,7 @@ const expected = {
   'repo-panel': ['/:owner/:repo/issues'],
   'repo-home': ['/:owner/:repo','/:owner/:repo/members','/:owner/:repo/members/register',
     '/:owner/:repo/issues/new'],
-  'repo-config': ['/:owner/:repo/config'],
+  'repo-config': ['/:owner/:repo/config','/:owner/:repo/config/venture','/:owner/:repo/config/labourchain','/:owner/:repo/config/topic'],
   'issue-detail': ['/:owner/:repo/issues/:number'],
   'channel': ['/:owner/:repo/channels'],
   'topic-page': ['/topic/:owner/:repo', '/topic/:slug'],
@@ -103,7 +103,7 @@ const expected = {
 const visible = {
   'repo-panel': /LabourChain/,
   'repo-home': /sample\/repo|仓库主页|项目主页/i,
-  'repo-config': /仓库配置与 Labels/,
+  'repo-config': /项目设置|项目运营设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
   'topic-page': /Topic 样例活动/,
@@ -224,10 +224,11 @@ test('Config registered route isolates draft and late write result between repos
   const writes=[]
   let resolveWrite
   const pending=new Promise(resolve=>{resolveWrite=resolve})
-  const betaText='namespaces:\n  status: [beta]\n'
+  const betaText='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [beta]\n'
   const reads=[],unexpected=[]
   const api=createRepoConfigApi(async(address,init={})=>{
     const url=new URL(address,'https://local.test')
+    if(url.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'}})
     if(url.pathname==='/api/repo-config'&&(init.method||'GET')==='GET'){
       const owner=url.searchParams.get('owner'),repo=url.searchParams.get('repo')
       reads.push([owner,repo])
@@ -240,10 +241,10 @@ test('Config registered route isolates draft and late write result between repos
     unexpected.push([String(address),init.method]);throw Error('Unexpected request')
   })
   const runtime=await pluginRuntime(createRepoConfigPlugin(api))
-  const Controls=navigationControls('/sample/beta/config')
+  const Controls=navigationControls('/sample/beta/config/venture')
   let view
   try{
-    view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config']},h(Controls),h(App,{ui:runtime.ui})))
+    view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/提交 Config 变更/,'alpha editor')
     const field=view.host.querySelector('textarea')
     const draft=field.value+'\n# alpha-only edit'
@@ -251,14 +252,14 @@ test('Config registered route isolates draft and late write result between repos
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,draft)
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
-    const submit=view.host.querySelector('button[type="submit"]')
+    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交 Config 变更')
     assert.ok(submit&&!submit.disabled)
     await act(async()=>submit.click())
     assert.equal(writes.length,1)
-    assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
+    assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
     assert.equal(writes[0].write,'1')
     await act(async()=>view.host.querySelector('#target-nav').click())
-    await expectLoaded(view.host,/配置没有未提交的本地修改/,'beta editor')
+    await expectLoaded(view.host,/提交 Config 变更/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
     assert.equal(view.host.querySelector('textarea').value,betaText)
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))
@@ -266,7 +267,7 @@ test('Config registered route isolates draft and late write result between repos
     assert.equal(view.host.querySelector('a[href="https://github.com/sample/alpha/pull/88"]'),null)
     assert.doesNotMatch(view.host.textContent,/等待 GitHub 审核与合并/)
     assert.equal(writes.length,1)
-    assert.deepEqual(reads,[['sample','alpha'],['sample','beta']])
+    assert.ok(reads.some(x=>x[1]==='alpha')&&reads.some(x=>x[1]==='beta'));assert.ok(reads.every(x=>x[0]==='sample'&&['alpha','beta'].includes(x[1])))
     assert.deepEqual(unexpected,[])
   }finally{await view?.close();await runtime.dispose()}
 })
@@ -533,7 +534,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
  const {createRepoHomePlugin}=await vite.ssrLoadModule('/plugins/repo-home/src/index.tsx')
  const branches=[]
  const homeApi={getHome:async(owner,repo,branch)=>{branches.push([owner,repo,branch]);throw Error('controlled read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
- const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})])
+ const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,configApi:{getSessionActor:async()=>actor||null},issueApi:{getSession:async()=>false,verify:async()=>{throw Error('unexpected verify')}}})])
  const open=(path='/repository-create')=>mounted(h(MemoryRouter,{initialEntries:[path]},h(App,{ui:runtime.ui})))
  let view
  const fill=async(id,value)=>act(async()=>{

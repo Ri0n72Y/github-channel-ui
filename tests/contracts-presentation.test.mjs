@@ -18,11 +18,13 @@ before(async () => {
 after(async () => { await server?.close() })
 
 test('member registration exposes only exact GitHub PR and Commit destinations', () => {
-  const result = {status:'pending_pr',url:'https://github.com/sample/repo/pull/17'}
-  assert.equal(trustedMemberResultUrl(result,'sample','repo'),result.url)
   const sha = 'a'.repeat(40)
-  const committed = {status:'committed',url:'https://github.com/sample/repo/commit/'+sha}
+  const result = {status:'pending_pr',url:'https://github.com/sample/repo/pull/17',sha,requestedBy:'operator'}
+  assert.equal(trustedMemberResultUrl(result,'sample','repo'),result.url)
+  const committed = {status:'committed',url:'https://github.com/sample/repo/commit/'+sha,sha,requestedBy:'operator'}
   assert.equal(trustedMemberResultUrl(committed,'sample','repo'),committed.url)
+  assert.equal(trustedMemberResultUrl({...result,sha:undefined},'sample','repo'),null)
+  assert.equal(trustedMemberResultUrl({...committed,sha:'b'.repeat(40)},'sample','repo'),null)
   for(const url of [
     'https://github.com/other/repo/pull/17','https://github.com/sample/repo/issues/17',
     'https://github.com.evil.test/sample/repo/pull/17','http://github.com/sample/repo/pull/17',

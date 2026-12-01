@@ -51,7 +51,7 @@ test('grouped Issue handlers preserve their original method guard without GitHub
 test('grouped Repo handlers retain method restrictions, including protected writes', async () => {
   for (const name of repoRoutes.filter(name => name !== 'repo-config')) {
     const method = name === 'repo-member-register' ? 'GET' :
-      name === 'topic-report' || name === 'topic-config' ? 'OPTIONS' : 'POST'
+      name === 'topic-report' || name === 'topic-config' || name==='repo-feed' ? 'OPTIONS' : 'POST'
     const response = await repoAccess.fetch(new Request(url('repo-access', name), { method }))
     assert.equal(response.status, 405, name)
   }

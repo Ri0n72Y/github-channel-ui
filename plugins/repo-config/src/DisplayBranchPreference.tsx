@@ -39,8 +39,7 @@ export default function DisplayBranchPreference({ owner, repo, base }: {
   }
   return <section className={[styles.panel, styles.localPanel].join(' ')} aria-labelledby="display-branch-heading">
     <h2 id="display-branch-heading">本机展示分支偏好</h2>
-    <p>当前浏览器：<strong>{branch}</strong>。仅影响你在项目主页和成员列表阅读的 README、成员文件；
-      成员登记始终写入 main，不修改 GitHub 仓库默认分支、全局平台配置或 Label 同步使用的 main。</p>
+    <p>当前浏览器：<strong>{branch}</strong>。仅影响项目主页 README；Venture 成员、运营动态、Channel 及写入始终使用实际默认分支。</p>
     <div className={styles.displayPreference}>
       <label htmlFor="display-branch-input">查看的 GitHub 分支</label>
       <input id="display-branch-input" value={draft} maxLength={180}

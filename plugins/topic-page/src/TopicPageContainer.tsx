@@ -34,8 +34,8 @@ function asError(value: unknown, stage = 'source'): TopicPageError {
 }
 
 /** @summary Load public Topic results and orchestrate an explicitly confirmed user OAuth Issue report. */
-export default function TopicPageContainer({ owner, repo, api }: {
-  owner: string; repo: string; api: TopicPageApi
+export default function TopicPageContainer({ owner, repo, api, configOnly=false }: {
+  owner: string; repo: string; api: TopicPageApi; configOnly?:boolean
 }) {
   const route: TopicRoute = { owner, repo }
   const [revision, setRevision] = useState(0)
@@ -179,7 +179,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
         const incomingConfigText = meta.configText
         setDraft(previous => reconcileTopicDraft(previous,incomingConfigText,draftDirty.current))
 
-        if (meta.configState === 'missing') {
+        if (configOnly || meta.configState === 'missing') {
           setState({snapshot:meta,projects:[],loading:false,loadingMore:false,
             error:null,moreError:null,cursor:null,windowExhausted:false})
           return
@@ -199,7 +199,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
       }
     })()
     return () => { abort.abort(); moreAbort.current?.abort() }
-  }, [api, owner, repo, revision])
+  }, [api, owner, repo, revision,configOnly])
 
   const loadMore = useCallback(async () => {
     const cursor = state.cursor
@@ -427,7 +427,7 @@ export default function TopicPageContainer({ owner, repo, api }: {
     setReport(prev => ({ ...prev, uncertain: false, proof: '', message: '' }))
     void checkReportTarget()
   }
-  return <TopicPageView owner={owner} repo={repo}
+  return <TopicPageView owner={owner} repo={repo} configOnly={configOnly}
     snapshot={state.snapshot} projects={state.projects} loading={state.loading}
     error={state.error} windowExhausted={state.windowExhausted}
     canLoadMore={!!state.cursor} loadingMore={state.loadingMore}

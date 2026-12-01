@@ -19,7 +19,7 @@ export function decodeConfigFile(data) {
   catch { return null }
 }
 
-async function readPages(access, base, query, read, maxPages) {
+export async function readPages(access, base, query, read, maxPages) {
   const items = []
   for (let page = 1; page <= maxPages; page++) {
     const separator = query ? '&' : '?'
@@ -33,7 +33,7 @@ async function readPages(access, base, query, read, maxPages) {
   return { items: [], complete: false }
 }
 
-function snapshotId(headSha, fileSha, labels, issues) {
+export function snapshotId(headSha, fileSha, labels, issues) {
   const relevantLabels = labels.map(item => String(item?.name || '').toLowerCase()).sort()
   const relevantIssues = issues.map(issue => ({
     number: issue.number,

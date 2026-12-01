@@ -7,7 +7,7 @@ import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
-import { memberWriteBranch, readDisplayBranch, type RepoHomeApi, type RepoHomeData } from './service'
+import { readDisplayBranch, type RepoHomeApi, type RepoHomeData } from './service'
 import { MemberManagementLink, MemberProfile, TeamStatus } from './Team'
 import styles from './RepoHome.module.css'
 import { useMemberWriteAccess } from './useMemberWriteAccess'
@@ -18,14 +18,14 @@ export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: Repo
   const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const branch = readDisplayBranch(owner, repo)
+  const branch = readDisplayBranch(owner, repo,'')
   const scope=JSON.stringify([owner,repo,branch])
   const data=loaded?.scope===scope?loaded.data:null
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const readInstalled=values.home==='installed'&&!accessReason
   const session=useSessionStatus(issueApi,scope+'/'+revision,readInstalled)
-  const memberWrite = useMemberWriteAccess(api, owner, repo, memberWriteBranch, revision, Boolean(data)&&readInstalled&&session==='authenticated')
+  const memberWrite = useMemberWriteAccess(api, owner, repo, data?.venture?.branch??'', revision, data?.venture?.state==='ready'&&readInstalled&&session==='authenticated')
   useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
   useEffect(() => {
     const controller = new AbortController()
@@ -58,7 +58,7 @@ export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: Repo
     {(loading || error || (data && data.team.state !== 'ready')) && <div className={styles.memberReadStatus}>
       {loading && <p role="status">正在读取成员文件…</p>}
       {error && <p role="alert">{error} <button type="button" onClick={() => setRevision(n => n + 1)}>重试</button></p>}
-      {data && <TeamStatus team={data.team} base={base} branch={branch} onRetry={() => setRevision(n => n + 1)} />}
+      {data && <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={() => setRevision(n => n + 1)} />}
     </div>}
     {data?.team.state === 'ready' && <div className={styles.memberGrid}>
       {data.team.members.map(member => <article className={styles.memberCard} key={member.id}>
