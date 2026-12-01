@@ -1,4 +1,4 @@
-import { readSessionStatus, readSessionPayload } from '../../github-access/src/access'
+import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
 export type TopicRoute = { owner: string; repo: string }
 export type TopicSlugRoute = { topic: string }
 export type TopicReadRoute = TopicRoute | TopicSlugRoute
@@ -36,7 +36,7 @@ export interface TopicPageApi {
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean): Promise<TopicSnapshot>
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
   getSession(signal: AbortSignal): Promise<boolean>
-  getSessionActor?(signal:AbortSignal):Promise<{authenticated:boolean;actor:number|null}>
+  getSessionActor?(signal:AbortSignal):Promise<AppSession>
   getConfigCapability?(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>
   getReportTarget(route: TopicRoute, signal: AbortSignal): Promise<string>
   submitReport(route: TopicRoute, report: ReportIssue, proof: string, signal: AbortSignal): Promise<string>
@@ -192,11 +192,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       windowExhausted:!moreLocal&&whole.windowExhausted}
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
-  async function getSessionActor(signal:AbortSignal){
-    const body=responseObject(await readSessionPayload(signal,request))
-    if(typeof body.authenticated!=='boolean')throw topicError('Session 响应无效',502)
-    const user=record(body.user),id=user?.id
-    return {authenticated:body.authenticated,actor:body.authenticated&&typeof id==='number'&&Number.isSafeInteger(id)&&id>0?id:null}
+  async function getSessionActor(signal:AbortSignal){return readAppSession(signal,request)
   }
   async function getConfigCapability(route:TopicRoute,signal:AbortSignal):Promise<TopicConfigCapability>{
     const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1',signal))

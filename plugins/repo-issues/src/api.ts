@@ -1,5 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
-import { officialActionUrl, readSessionStatus } from '../../github-access/src/access'
+import { officialActionUrl, readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
 import { browserRequest, readResponse, record, requestFailure,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
@@ -37,6 +37,7 @@ export interface RepoIssuesApi {
   readonly getRepositories:(signal:AbortSignal,target?:Repo)=>Promise<readonly Repo[]>
   readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
+  readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<Verification>
   readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string,context?:IssueCreateContext|ChannelCreateContext)=>
     Promise<{readonly number:number;readonly html_url:string;readonly channelState?:CreatedChannelState}>
@@ -154,6 +155,6 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
       throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502,{outcomeUnknown:true})
     return {number:issue.number,html_url:issue.html_url,...(channel?{channelState:result!.state as CreatedChannelState}:{})}
   }
-  return Object.freeze({getRepositories,getIssues,getSession,verify,createIssue})
+  return Object.freeze({getRepositories,getIssues,getSession,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),verify,createIssue})
 }
 export const repoIssuesApi=createRepoIssuesApi()

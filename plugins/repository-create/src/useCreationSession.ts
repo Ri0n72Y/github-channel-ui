@@ -1,17 +1,17 @@
 import {useEffect,useRef,useState} from 'react'
-import {subscribeSessionChanged} from '../../shared/src/session-change'
+import {subscribeSessionChanged,emitSessionChanged} from '../../shared/src/session-change'
 import type {CreationUser,RepositoryCreateApi} from './service'
 export function useCreationSession(api:RepositoryCreateApi,enabled=true,onInvalidate?:()=>void){
   const [state,setState]=useState<{checking:boolean;user:CreationUser|null;error:string}>({checking:enabled,user:null,error:''})
   const [revision,setRevision]=useState(0)
   const current=useRef<CreationUser|null>(null),controller=useRef<AbortController|null>(null)
   const callback=useRef(onInvalidate);callback.current=onInvalidate
-  function refresh(){
+  function invalidate(){
     callback.current?.()
     current.current=null;controller.current?.abort()
     setState({checking:enabled,user:null,error:''});setRevision(n=>n+1)
   }
-  useEffect(()=>enabled?subscribeSessionChanged(refresh):undefined,[api,enabled])
+  useEffect(()=>enabled?subscribeSessionChanged(invalidate):undefined,[api,enabled])
   useEffect(()=>{
     if(!enabled)return
     const abort=new AbortController();controller.current=abort
@@ -23,5 +23,5 @@ export function useCreationSession(api:RepositoryCreateApi,enabled=true,onInvali
     })
     return ()=>{abort.abort();current.current=null}
   },[api,enabled,revision])
-  return {...state,current,refresh}
+  return {...state,current,refresh:emitSessionChanged}
 }

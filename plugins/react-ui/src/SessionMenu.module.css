@@ -52,3 +52,17 @@
 
 .statusText{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .status .retry{flex:none}
+
+.account{gap:8px}
+.installationStatus{flex:none;inline-size:104px;min-block-size:44px;display:inline-grid;place-items:center;
+  border:1px solid var(--lc-stroke-strong);border-radius:9px;background:var(--lc-surface-input);color:var(--lc-text);font:inherit;font-size:13px;cursor:pointer;box-sizing:border-box}
+.installationStatus span{grid-area:1/1}
+.installationRetry{visibility:hidden}
+.installationStatus[aria-disabled="true"]{cursor:wait}
+.installationStatus:not([aria-disabled="true"]):focus-visible .installationLabel{visibility:hidden}
+.installationStatus:not([aria-disabled="true"]):focus-visible .installationRetry{visibility:visible}
+@media(hover:hover) and (pointer:fine){
+  .installationStatus:not([aria-disabled="true"]):hover .installationLabel{visibility:hidden}
+  .installationStatus:not([aria-disabled="true"]):hover .installationRetry{visibility:visible}
+}
+@media(max-width:680px){.account{gap:4px}.installationStatus{font-size:12px;inline-size:96px}}

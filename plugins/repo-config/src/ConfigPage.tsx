@@ -23,13 +23,15 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false),discardOnSuccess=useRef(false),draftBase=useRef<{head?:string;file?:string|null;branch?:string}|null>(null)
   const live=useRef({draft,snapshot});live.current={draft,snapshot}
   const savedDraft=useRef<{actor:number;text:string;head?:string;file?:string|null}|null>(null)
-  const writes=useVentureWrites(api.getSessionActor,owner,repo,kinds,fixture,actor=>{
+  const writes=useVentureWrites(api.getAppSession,owner,repo,kinds,fixture,actor=>{
     if(actor&&dirty.current)savedDraft.current={actor,text:live.current.draft,head:draftBase.current?.head,file:draftBase.current?.file}
     setChannelName('');setChecked(null);dirty.current=false;discardOnSuccess.current=false;readAbort.current?.abort();importAbort.current?.abort();setSnapshot(null);setDraft('');setImported(null);setImportLoading(false);setResult(null);setError('');setIssue('');setConfirmed(false)
   })
   useEffect(()=>{
     const abort=new AbortController();readAbort.current=abort
     setRecovery(false);setChecked(null);setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
+    if(writes.checking)return()=>abort.abort()
+    if(!writes.canUseApp){setLoading(false);setError(writes.sessionMessage);return()=>abort.abort()}
     void api.get(owner,repo,abort.signal).then(value=>{
       if(abort.signal.aborted)return
       if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
@@ -42,7 +44,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       else if(draftBase.current?.head!==value.headSha||draftBase.current?.file!==value.fileSha||draftBase.current?.branch!==value.branch){setError('GitHub 配置版本已变化。请复制草稿后重新读取，不可覆盖新版本。');setSnapshot({...value,capability:undefined})}
     }).catch(e=>{if(!abort.signal.aborted){setError(message(e));setRecovery(requestState(e)==='repo_access_required')}}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
     return ()=>abort.abort()
-  },[api,owner,repo,writes.actor,writes.checking,writes.revision,revision])
+  },[api,owner,repo,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,revision])
   useEffect(()=>()=>importAbort.current?.abort(),[])
   const context=snapshot&&writes.actor?ventureContext(snapshot,writes.actor):null
   const cap=context&&snapshot?.repositoryAccess==='installed'?snapshot.capability:undefined
@@ -57,6 +59,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const canSync=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
   function reload(discard=false){
     if(writes.pending||loading)return
+    if(!writes.canUseApp){writes.refresh();return}
     if(discard&&dirty.current&&!window.confirm('重新读取将放弃当前草稿，继续？'))return
     if(discard)discardOnSuccess.current=true
     setError('');setRevision(n=>n+1)
@@ -143,7 +146,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">{snapshot?.state==='config_missing'?'开通项目互动':'当前设置'}</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><span aria-hidden="true">↻</span></button></div>
     {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
-    {writes.actor===null&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
+    {!writes.authenticated&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
     {recovery&&<><p>仓库授权不等于项目管理资格。</p><RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>reload()}/></>}
     {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}{snapshot.capability.retryAfter&&' 请至少等待 '+snapshot.capability.retryAfter+' 秒后重试。'}</p>}
     {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}

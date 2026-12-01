@@ -14,7 +14,7 @@ export type TopicPageViewProps = {
   error: TopicPageError | null; windowExhausted: boolean;
   canLoadMore?: boolean; loadingMore?: boolean; moreError?: TopicPageError | null;
   sentinelRef?: RefObject<HTMLDivElement | null>; onLoadMore?: () => void;
-  draft?: string; authenticated?: boolean; configPending?: boolean; configAllowed?:boolean; configChecking?:boolean; onConfigCheck?:()=>void;
+  draft?: string; authenticated?: boolean; appAllowed?:boolean; appMessage?:string; configPending?: boolean; configAllowed?:boolean; configChecking?:boolean; onConfigCheck?:()=>void;
   configError?: string; configResult?: TopicConfigResult | null; configUncertain?: boolean;
   configReceipt?:string;writeCheckError?:string;
   configAwaitingMerge?: boolean; onConfigRecheck?: () => void;
@@ -39,7 +39,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     props.configOnly?'/'+props.owner+'/'+props.repo+'/config/topic':'/topic/' + props.owner + '/' + props.repo)
   const editor=props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
-        authenticated={props.authenticated === true} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
+        authenticated={props.authenticated === true} appAllowed={props.appAllowed===true} appMessage={props.appMessage} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
         pending={props.configPending === true} uncertain={props.configUncertain === true}
         awaitingMerge={props.configAwaitingMerge === true}
         onRecheck={props.onConfigRecheck ?? (()=>{})}
@@ -76,7 +76,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         reportButtonRef={reportButtonRef}
         onReport={props.canReport ? props.onOpenReport : undefined}
         reportUrl={props.report.url}
-        loginUrl={login}/>
+        loginUrl={props.authenticated?undefined:login}/>
       {props.snapshot?.configState === 'missing' ?
         <div className={styles.empty} role="status">
           活动项目尚未初始化。请联系活动管理者。
@@ -98,7 +98,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">打开已创建 Issue</a></p>}
     {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
     {props.snapshot && <details className={styles.configDisclosure}>
-      <summary>{props.authenticated?'活动管理 · 项目配置':'活动配置预览'}</summary>
+      <summary>{props.appAllowed?'活动管理 · 项目配置':'活动配置预览'}</summary>
       {editor}
     </details>}
     {props.report.open && <TopicReportDialog

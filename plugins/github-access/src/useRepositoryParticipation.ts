@@ -1,9 +1,9 @@
 import {useEffect,useState} from 'react'
 import {type RepoIssuesApi,type Verification} from '../../repo-issues/src/api'
 
-export type SessionApi=Pick<RepoIssuesApi,'getSession'>
-export type ParticipationApi=Pick<RepoIssuesApi,'getSession'|'verify'>
-type SessionState='checking'|'anonymous'|'authenticated'|'error'
+export type SessionApi=Pick<RepoIssuesApi,'getAppSession'>
+export type ParticipationApi=Pick<RepoIssuesApi,'getAppSession'|'verify'>
+type SessionState='checking'|'anonymous'|'authenticated'|'blocked'|'error'
 type ParticipationState='checking'|'anonymous'|'allowed'|'denied'|'error'
 /** The caller owns the route/read generation. No capability is retained across it. */
 export function useSessionStatus(api:SessionApi,scope:string,enabled:boolean):SessionState {
@@ -11,8 +11,8 @@ export function useSessionStatus(api:SessionApi,scope:string,enabled:boolean):Se
   useEffect(()=>{
     const controller=new AbortController()
     setResult(null)
-    if(enabled)void api.getSession(controller.signal).then(value=>{
-      if(!controller.signal.aborted)setResult({scope,api,state:value?'authenticated':'anonymous'})
+    if(enabled)void api.getAppSession(controller.signal).then(value=>{
+      if(!controller.signal.aborted)setResult({scope,api,state:!value.authenticated?'anonymous':value.installation==='installed'&&value.actor!==null?'authenticated':'blocked'})
     }).catch(()=>{
       if(!controller.signal.aborted)setResult({scope,api,state:'error'})
     })
@@ -39,5 +39,5 @@ export function useRepositoryParticipation(api:ParticipationApi,owner:string,rep
     return ()=>controller.abort()
   },[api,owner,repo,scope,enabled,session,channel])
   const current=enabled&&session==='authenticated'&&result?.scope===scope&&result.api===api?result:null
-  return {session,state:session==='anonymous'?'anonymous':session==='error'?'error':current?.state??'checking',admin:current?.admin===true,error:current?.error??''} as const
+  return {session,state:session==='anonymous'?'anonymous':session==='error'?'error':session==='blocked'?'denied':current?.state??'checking',admin:current?.admin===true,error:current?.error??''} as const
 }

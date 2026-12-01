@@ -1,7 +1,7 @@
 import {useProjectReady} from './ProjectGate'
 import {channelApi,type ChannelApi} from '../../channel/src/service'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
-import { loginHref } from '../../github-access/src/access'
+import { loginHref,appSessionMessage } from '../../github-access/src/access'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
@@ -16,7 +16,7 @@ import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,type WriteC
 import { useWriteGate } from '../../shared/src/useWriteGate'
 import styles from './RepoIssueCreatePage.module.css'
 
-type ScopedIssueApi = Pick<RepoIssuesApi, 'getSession' | 'verify' | 'createIssue'>
+type ScopedIssueApi = Pick<RepoIssuesApi, 'getAppSession' | 'verify' | 'createIssue'>
 type Status = 'checking' | 'anonymous' | 'ready' | 'error'
 
 export { trustedCreatedIssueUrl } from '../../repo-issues/src/api'
@@ -130,9 +130,14 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       return () => controller.abort()
     }
     void (async()=>{
-      const loggedIn=await api.getSession(controller.signal)
+      const app=await api.getAppSession(controller.signal)
       if(controller.signal.aborted)return
-      if(!loggedIn){setStatus('anonymous');return}
+      if(!app.authenticated){setStatus('anonymous');return}
+      if(app.installation!=='installed'||app.actor===null){
+        setStatus('error');setMessage(appSessionMessage(app))
+        if(app.actor!==null&&channel!==null){const scope:WriteCheckScope={actor:app.actor,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture};ledgerScope.current=scope;setLedger(readWriteCheck(scope))}
+        return
+      }
       if(channel===null)throw Error('频道参数无效')
       const evidence=await api.verify(target.owner,target.name,controller.signal)
       if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
@@ -236,8 +241,8 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     if(pending||!ledgerScope.current||authorizationReady.current!==permissionScope||!window.confirm('已在 GitHub 核查实际结果，确认仅解除本地核查锁？'))return
     try{clearWriteCheck(ledgerScope.current);gate.unlock();setLedger(null);setCreated(null);setUnknownMessage('');setMessage('');setRevision(n=>n+1)}catch(e){setUnknownMessage(e instanceof Error?e.message:'核查锁无法解除')}
   }
-  const actorVisible=Boolean(actorKey.current)&&projectReady
-  const canEdit = actorVisible && status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && (ledger?.state!=='pending'||pending) && channel!==null
+  const actorVisible=Boolean(actorKey.current||ledgerScope.current)&&projectReady
+  const canEdit = Boolean(actorKey.current)&&actorVisible && status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && (ledger?.state!=='pending'||pending) && channel!==null
 
   if(!projectReady)return null
   return <section className={styles.page}>
@@ -264,6 +269,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       {ledger?.source&&<a href={ledger.source} target="_blank" rel="noreferrer">查看已确认创建的讨论</a>}
       {status==='ready'&&verifiedScope===permissionScope&&<button type="button" disabled={pending} onClick={release}>已核查，解除核查锁</button>}
     </section>}
+    {actorVisible&&!created&&ledger?.state==='confirmed'&&ledger.source&&<p role="status"><a href={ledger.source} target="_blank" rel="noreferrer">查看已确认创建的讨论</a></p>}
     {actorVisible&&created && <section className={styles.success} role="status" aria-live="polite">
       <h2 ref={resultHeading} tabIndex={-1}>讨论已创建 · #{created.number}</h2>
       <p>提交已由 GitHub 确认。</p>

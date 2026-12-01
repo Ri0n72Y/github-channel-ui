@@ -1,5 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
-import {readSessionPayload} from '../../github-access/src/access'
+import {readSessionPayload,readAppSession,type AppSession} from '../../github-access/src/access'
 import {stableActor} from '../../shared/src/write-check'
 import type {VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 export type ConfigLabelPlan = {
@@ -78,6 +78,7 @@ export interface RepoConfigApi {
   readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind)=>Promise<ConfigSnapshot>
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
+  readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
@@ -415,7 +416,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
     try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined)}
     catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
-  return Object.freeze({get,getSummary,getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
+  return Object.freeze({get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
     save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
       mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
     sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>

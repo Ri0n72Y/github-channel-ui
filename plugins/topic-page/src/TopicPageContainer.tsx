@@ -44,6 +44,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     error: null, moreError: null, cursor: null, windowExhausted: false,
   })
   const [authenticated, setAuthenticated] = useState(false)
+  const [canUseApp,setCanUseApp]=useState(false)
+  const [appMessage,setAppMessage]=useState('')
   const [sessionRevision, setSessionRevision] = useState(0)
   const actor=useRef<number|null>(null)
   const [actorId,setActorId]=useState<number|null>(null)
@@ -66,7 +68,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setReportChecked('');setConfigChecked('');setLedgerError({report:'',config:''})
     setConfigResult(null);setConfigReceipt('');setConfigError('');setConfigUncertain(false);pendingConfigBase.current=null
     activeCapabilityScope.current=''
-    sessionCurrent.current=false
+    sessionCurrent.current=false;setCanUseApp(false);setAppMessage('')
     sessionAbort.current?.abort()
     setAuthenticated(false)
     capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
@@ -103,7 +105,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const configKey=configScope?JSON.stringify([reportKey,configScope.branch]):''
   const reportReady=!!reportKey&&reportChecked===reportKey&&!ledgerError.report
   const configReady=!!configKey&&configChecked===configKey&&!ledgerError.config
-  const canManage=authenticated&&configReady&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
+  const canManage=canUseApp&&configReady&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
   useEffect(()=>{
     setReportChecked('');setLedgerError(prev=>({...prev,report:''}))
     if(!reportScope)return
@@ -248,22 +250,24 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   useEffect(() => {
     const abort = new AbortController()
     sessionAbort.current=abort
-    const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null}))
+    const session=api.getSessionActor?api.getSessionActor(abort.signal):api.getSession(abort.signal).then(authenticated=>({authenticated,actor:null,installation:'unknown' as const}))
     void session.then(value => {
       if(abort.signal.aborted)return
       const verified=stableActor(value.actor)?value.actor:null
-      sessionCurrent.current=value.authenticated&&verified!==null
+      sessionCurrent.current=value.authenticated&&verified!==null&&value.installation==='installed'
+      setCanUseApp(sessionCurrent.current)
+      setAppMessage(value.installation==='not_installed'?'个人 GitHub 账号尚未安装 APP。':value.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。')
       setAuthenticated(value.authenticated)
       actor.current=verified;setActorId(verified)
       const saved=actorDraft.current
-      if(value.authenticated&&verified!==null&&saved?.actor===verified){
+      if(sessionCurrent.current&&verified!==null&&saved?.actor===verified){
         setReport(prev=>({...prev,initialized:saved.initialized,title:saved.title,body:saved.body}))
         if(saved.dirty){draftDirty.current=true;setDraft(saved.config)}
         else setDraft(sourceText.current)
       }else if(value.authenticated&&sessionRevision>0)setDraft(sourceText.current)
       if(value.authenticated)actorDraft.current=null
     }).catch(() => {
-      if (!abort.signal.aborted){sessionCurrent.current=false;actor.current=null;setActorId(null);setAuthenticated(false)}
+      if (!abort.signal.aborted){sessionCurrent.current=false;setCanUseApp(false);setAppMessage('');actor.current=null;setActorId(null);setAuthenticated(false)}
     })
     return () => abort.abort()
   }, [api, owner, repo, sessionRevision])
@@ -436,7 +440,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     draft={draft} onDraftChange={next => {
       draftDirty.current=true
       setDraft(next)
-    }} authenticated={authenticated}
+    }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
     configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
     configPending={savingConfig} configError={ledgerError.config||configError} configResult={configResult}
     configReceipt={configReceipt} writeCheckError={ledgerError.report|| (authenticated&&!actorId?'当前会话缺少已验证的稳定 GitHub 身份，暂不能提交。':'')}
@@ -449,8 +453,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));return}
       pendingConfigBase.current=null;setConfigUncertain(false);setConfigError('');setConfigResult(null);setCapability(null)
     }}
-    report={report} canReport={authenticated && reportReady && Boolean(state.error||report.uncertain)}
-    writeEnabled={authenticated&&reportReady&&api.reportAvailable && !!report.proof &&
+    report={report} canReport={canUseApp && reportReady && Boolean(state.error||report.uncertain)}
+    writeEnabled={canUseApp&&reportReady&&api.reportAvailable && !!report.proof &&
       !report.uncertain && !report.checking && Date.now()<report.proofDeadline}
     onRetry={() => setRevision(n => n + 1)}
     onOpenReport={openReport}

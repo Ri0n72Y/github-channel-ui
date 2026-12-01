@@ -1,5 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
-import { readSessionStatus } from '../../github-access/src/access'
+import { readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
 export interface GithubIssue extends ReadEvidence {
   readonly number:number; readonly title:string; readonly body:string|null
   readonly state:string; readonly html_url:string
@@ -30,6 +30,7 @@ export interface IssueDetailApi {
   readonly getComments:(owner:string,repo:string,number:number,page:number,signal:AbortSignal)=>
     Promise<ReadEvidence & {readonly items:readonly GithubComment[];readonly hasMore:boolean}>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
+  readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<GithubVerification>
   readonly postComment:(owner:string,repo:string,number:number,body:string,
     signal:AbortSignal)=>Promise<GithubComment>
@@ -148,6 +149,6 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     })
     return parseComment(responseObject(body).comment)
   }
-  return Object.freeze({getIssue,getConfig,getComments,getSession,verify,postComment})
+  return Object.freeze({getIssue,getConfig,getComments,getSession,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),verify,postComment})
 }
 export const issueDetailApi=createIssueDetailApi()
