@@ -1,10 +1,11 @@
+import {channelApi,type ChannelApi} from '../../channel/src/service'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { loginHref } from '../../github-access/src/access'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi } from '../../repo-issues/src/api'
+import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi,type ChannelCreateContext } from '../../repo-issues/src/api'
 import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useLocation, useNavigate } from 'react-router'
 import { publicationChannelMessage, type PublicationReceipt } from '../../repo-issues/src/publication-receipt'
@@ -20,8 +21,8 @@ type Status = 'checking' | 'anonymous' | 'ready' | 'error'
 export { trustedCreatedIssueUrl } from '../../repo-issues/src/api'
 
 /** Repo ownership is fixed by the route; no global Issue creator or Installation enumeration. */
-export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,fixture=false }: {
-  owner: string; repo: string; api?: ScopedIssueApi; fixture?:boolean
+export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,fixture=false,channelsApi=channelApi }: {
+  owner: string; repo: string; api?: ScopedIssueApi; fixture?:boolean;channelsApi?:ChannelApi
 }) {
   const target = useMemo(() => parseGitHubRepositoryUrl(
     'https://github.com/' + owner + '/' + repo), [owner, repo])
@@ -34,6 +35,8 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
   const [revision, setRevision] = useState(0)
   const {reason:accessReason,report}=useRepoAccess(owner+'/'+repo+'/'+revision)
   const [status, setStatus] = useState<Status>('checking')
+  const [channelContext,setChannelContext]=useState<ChannelCreateContext|null>(null)
+  const [activeIssue,setActiveIssue]=useState<number|null>(null)
   const [verified, setVerified] = useState<Repo | null>(null)
   const [message, setMessage] = useState('')
   const [title, setTitle] = useState('')
@@ -91,7 +94,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
   const permissionRead = useRef<AbortController | null>(null)
   useEffect(() => subscribeSessionChanged(() => {
     authorizationReady.current = null
-    ledgerScope.current=null;setLedger(null);setCreated(null)
+    ledgerScope.current=null;setLedger(null);setCreated(null);setChannelContext(null);setActiveIssue(null)
     permissionRead.current?.abort()
     gate.invalidate()
     setVerified(null); setStatus('checking')
@@ -105,7 +108,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     const controller = new AbortController()
     permissionRead.current = controller
     authorizationReady.current = null
-    ledgerScope.current=null;setLedger(null);setCreated(null)
+    ledgerScope.current=null;setLedger(null);setCreated(null);setChannelContext(null);setActiveIssue(null)
     setVerified(null); setStatus('checking'); setMessage('')
     if (!target) {
       setStatus('error'); setMessage('仓库地址无效')
@@ -122,6 +125,15 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       const scope:WriteCheckScope={actor:evidence.user.id,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture}
       const existing=readWriteCheck(scope)
       ledgerScope.current=scope;setLedger(existing)
+      if(channel&&existing?.state!=='pending'){
+        const snapshot=await channelsApi.getChannels(owner,repo,controller.signal)
+        if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
+        if(snapshot.state!=='ready'||snapshot.repositoryAccess!=='installed'||!snapshot.headSha||!snapshot.fileSha||! /^[a-f0-9]{40}$/i.test(snapshot.headSha)||! /^[a-f0-9]{40}$/i.test(snapshot.fileSha))throw Error('频道设置尚未确认')
+        const selected=snapshot.channels.find(item=>item.label===channel)
+        if(!selected||selected.labelReady!==true)throw Error('请先完成频道设置')
+        if(selected.issue){setActiveIssue(selected.issue.number);setStatus('ready');setVerifiedScope(permissionScope);return}
+        setChannelContext({actorId:evidence.user.id,branch:snapshot.branch,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha})
+      }
       authorizationReady.current=permissionScope
       setVerifiedScope(permissionScope)
       setVerified(target);setStatus('ready')
@@ -132,7 +144,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       }
     })
     return () => controller.abort()
-  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo])
+  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo,channelsApi])
 
   useEffect(() => {
     if (created || unknown) resultHeading.current?.focus()
@@ -144,7 +156,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     const name = channel?channel.slice(8):submittedTitle.trim()
     const body = description
     if (!verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
-        created || unknown || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 ||
+        created || unknown || activeIssue || (channel&&!channelContext) || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 ||
         !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开创建此 Issue'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
     if (!controller) return
@@ -153,7 +165,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     setMessage('')
     try {beginWriteCheck(scope);setLedger({state:'pending'})}catch(e){gate.finish(controller);setMessage(e instanceof Error?e.message:'无法保存核查记录');return}
     try {
-      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined)
+      const result = await api.createIssue(verified, name, body, controller.signal, channel||undefined,channelContext??undefined)
       if (!gate.isCurrent(controller)) return
       const url = trustedCreatedIssueUrl(result.html_url, result.number, verified)
       if (!url) {
@@ -191,6 +203,8 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
         } else {
           try{clearWriteCheck(scope);setLedger(null)}catch{gate.markUnknown(controller);setUnknownMessage('无法清除核查记录，请先在 GitHub 核查。')}
           setMessage(detail)
+          if(channel&&error instanceof Error&&'activeIssue' in error&&typeof error.activeIssue==='number'&&Number.isSafeInteger(error.activeIssue)&&error.activeIssue>0)setActiveIssue(error.activeIssue)
+          if(channel){setChannelContext(null);authorizationReady.current=null}
           if(writePermissionDenied(error)){
             authorizationReady.current=null;setVerified(null);setVerifiedScope(null)
             setStatus(requestStatus(error)===401?'anonymous':'error');report(error)
@@ -202,16 +216,18 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
 
   function release(){
     if(pending||!ledgerScope.current||authorizationReady.current!==permissionScope||!window.confirm('已在 GitHub 核查实际结果，确认仅解除本地核查锁？'))return
-    try{clearWriteCheck(ledgerScope.current);gate.unlock();setLedger(null);setCreated(null);setUnknownMessage('');setMessage('')}catch(e){setUnknownMessage(e instanceof Error?e.message:'核查锁无法解除')}
+    try{clearWriteCheck(ledgerScope.current);gate.unlock();setLedger(null);setCreated(null);setUnknownMessage('');setMessage('');setRevision(n=>n+1)}catch(e){setUnknownMessage(e instanceof Error?e.message:'核查锁无法解除')}
   }
-  const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && ledger?.state!=='pending' && channel!==null
+  const canEdit = status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && ledger?.state!=='pending' && channel!==null
 
   return <section className={styles.page}>
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发起讨论</nav>
     <h1>{channel?'新建频道':'发起讨论'}</h1>
-    <p>发布到 <strong>{owner}/{repo}</strong>，Issue 公开可见。</p>
-    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。提交时核验实际默认分支 配置、标签及当前账号的标签权限。</p>}
+    <p>发布到 <strong>{owner}/{repo}</strong>，讨论公开可见。</p>
+    {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。请填写频道说明，确认后创建首条讨论。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
+    {activeIssue&&<p role="status">此频道已有当前讨论。 <Link to={base+'/issues/'+activeIssue}>打开原频道</Link></p>}
+    {channel&&status==='ready'&&!channelContext&&!activeIssue&&ledger?.state!=='pending'&&!unknown&&<button onClick={()=>setRevision(n=>n+1)}>重新核验频道</button>}
     {storageWarning && <p role="status">{storageWarning}</p>}
     {status === 'checking' && <p role="status">正在检查发布权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}

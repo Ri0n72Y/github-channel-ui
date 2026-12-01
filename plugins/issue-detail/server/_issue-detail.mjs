@@ -8,14 +8,16 @@ export default {
     try {
       const { owner, repo, number } = issueQuery(request, { number: true })
       const access = await publicIssueReadAccess({ owner, repo, permissions: ['issues','contents'] })
-      await requireProjectReady(access,owner,repo)
+      const project=await requireProjectReady(access,owner,repo)
       const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) +
         '/issues/' + number
       const { data } = await issueGitHubGet(access, path)
       if (!data || data.pull_request || data.number !== number) {
         return Response.json({ error: 'Issue not found' }, { status: 404 })
       }
-      return issueResponse(data, '', access)
+      const response=issueResponse(data, '', access)
+      if(project.config.updates===number)response.headers.set('X-LabourChain-Operations-Source','1')
+      return response
     } catch (error) { return issueError(error) }
   },
 }

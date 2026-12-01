@@ -1,3 +1,4 @@
+import type {ChannelApi} from '../../channel/src/service'
 import ProjectGate from './ProjectGate'
 import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
@@ -16,7 +17,7 @@ const MemberRegisterPage = lazy(() => import('./MemberRegisterPage'))
 const RepoIssueCreatePage = lazy(() => import('./RepoIssueCreatePage'))
 /** @summary Register the independently testable Repo homepage, team listing and registration routes. */
 export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
-  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean;configApi?:RepoConfigApi } = {}) {
+  options: { theme?: RepoHomeTheme; issueApi?: Pick<RepoIssuesApi,'getRepositories'|'getSession'|'createIssue'|'verify'>; creationApi?:RepositoryCreateApi; creationFixture?:boolean;configApi?:RepoConfigApi;channelsApi?:ChannelApi } = {}) {
   return { name: 'repo-home', inject: ['reactUI'], apply(ctx: Context) {
     const register = (id: string, path: string, Component: ComponentType<{ api: RepoHomeApi }>) => {
       function Entry() {
@@ -41,7 +42,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
       const {search}=useLocation()
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
       if(!resourcePath(owner,repo,'issues/new'))return <UnsupportedRepositoryRoute/>
-      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={api}><RepoIssueCreatePage key={owner + '/' + repo + search} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture}/></ProjectGate>
+      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={api}><RepoIssueCreatePage key={owner + '/' + repo + search} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture} channelsApi={options.channelsApi}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-home-issue-create',

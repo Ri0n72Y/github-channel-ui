@@ -60,11 +60,12 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const [loaded, setLoaded] = useState<{generation:number;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
   const [homeLoading, setHomeLoading] = useState(true)
-  const [feed,setFeed]=useState<RepoFeedPage|null>(null)
+  const [loadedFeed,setFeed]=useState<{generation:number;value:RepoFeedPage}|null>(null)
   const [feedError, setFeedError] = useState('')
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const data=loaded?.generation===generation?loaded.data:null
+  const feed=loadedFeed?.generation===generation?loadedFeed.value:null
   const projectReady=data?.venture?.state==='ready'
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
   const readInstalled=!accessReason&&values.home==='installed'&&!readOnly
@@ -103,7 +104,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
     const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
-      if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed(result)}
+      if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({generation,value:result})}
     }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e))}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()

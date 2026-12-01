@@ -21,27 +21,40 @@ export function createRepoChannelsHandler({
         if(new URL(request.url).searchParams.has('branch'))throw new IssueAccessError('Channel 只使用仓库实际默认分支',400)
         const base=pathFor(owner,repo),access=await accessFactory(owner,repo)
         const config=await requireProjectReady(access,owner,repo,{read})
-        const {branch,headSha}=config
+        const {branch,headSha,fileSha}=config
         if(config.sourceChannelConflict)throw new IssueAccessError('运营讨论存在频道标签冲突，请管理员核查',409,'source_invalid')
         if (!Array.isArray(config.namespaces.channel) ||
             config.namespaces.channel.length === 0) return reply({
-          state: 'no_channels', channels: [], branch, headSha,
+          state: 'no_channels', channels: [], branch, headSha,fileSha,
         }, 200, access)
 
+        const labels=new Set()
+        for(let page=1;page<=10;page++){
+          const result=await read(access,base+'/labels?per_page=100&page='+page)
+          if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>typeof row?.name!=='string'||!row.name||labels.has(row.name.toLowerCase())))throw new IssueAccessError('频道标签无法完整核验',502)
+          for(const row of result.data){if(labels.has(row.name.toLowerCase()))throw new IssueAccessError('频道标签重复',502);labels.add(row.name.toLowerCase())}
+          if(!NEXT.test(result.link||''))break
+          if(page===10||!result.data.length)throw new IssueAccessError('频道标签读取不完整',409)
+        }
         const issues = []
         for (let page = 1; page <= maxPages; page++) {
           const result = await read(access, base +
             '/issues?state=open&sort=created&direction=desc&per_page=100&page=' + page)
-          if (!Array.isArray(result?.data)) {
+          if (!Array.isArray(result?.data)||result.data.length>100) {
             throw new IssueAccessError('GitHub Open Issues 分页格式无效', 502)
           }
           issues.push(...result.data)
           const hasNext = NEXT.test(result.link || '')
           if (!hasNext) {
             let channels
-            try { channels = selectChannelIssues(config, issues.filter(issue=>issue?.number!==config.config.updates)) }
+            try {
+              if(issues.some(issue=>issue?.number===config.config.updates&&issue.labels?.some(label=>typeof label?.name==='string'&&label.name.toLowerCase().startsWith('channel:'))))throw Error('运营讨论标签冲突')
+              const candidates=issues.filter(issue=>issue?.number!==config.config.updates)
+              if(candidates.some(issue=>issue?.pull_request==null&&(typeof issue?.html_url!=='string'||issue.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+issue.number).toLowerCase())))throw Error('讨论来源无效')
+              channels = selectChannelIssues(config,candidates).map(item=>({...item,labelReady:labels.has(item.label)}))
+            }
             catch { throw new IssueAccessError('GitHub Channel Issue 数据无效或重复', 502) }
-            return reply({ state: 'ready', branch, headSha,
+            return reply({ state: 'ready', branch, headSha,fileSha,
               channels, scannedIssues: issues.length, pages: page }, 200, access)
           }
           if (result.data.length === 0) throw new IssueAccessError(

@@ -10,6 +10,7 @@ export type ChannelChoice = {
   label: string
   name: string
   issue: ChannelIssue | null
+  labelReady?:boolean
 }
 export type ChannelSnapshot = ReadEvidence & {
   state: 'ready' | 'config_missing' | 'invalid_config' | 'no_channels' |
@@ -17,6 +18,7 @@ export type ChannelSnapshot = ReadEvidence & {
   branch: string
   channels: readonly ChannelChoice[]
   headSha?: string
+  fileSha?:string
   pages?: number
   scannedIssues?: number
   error?: string
@@ -41,13 +43,14 @@ function parseChannels(value:unknown):ChannelSnapshot{
       typeof issue.createdAt!=='string'||typeof issue.comments!=='number'||
       (issue.author!==null&&typeof issue.author!=='string'))))
       throw channelError('Channel 项目数据无效',502)
-    return {label:row.label as string,name:row.name as string,
+    return {label:row.label as string,name:row.name as string,labelReady:row.labelReady===true,
       issue:issue?{number:issue.number as number,title:issue.title as string,
         createdAt:issue.createdAt as string,comments:issue.comments as number,
         author:issue.author as string|null}:null}
   })
   return {state:body.state as ChannelSnapshot['state'],branch:body.branch as string,channels,
     ...(typeof body.headSha==='string'?{headSha:body.headSha}:{}),
+    ...(typeof body.fileSha==='string'?{fileSha:body.fileSha}:{}),
     ...(Number.isSafeInteger(body.pages)?{pages:body.pages as number}:{}),
     ...(Number.isSafeInteger(body.scannedIssues)?{scannedIssues:body.scannedIssues as number}:{}),
     ...(typeof body.error==='string'?{error:body.error}:{})}

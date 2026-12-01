@@ -38,7 +38,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
       <div className={styles.identity}>
         <p className={styles.eyebrow}>{owner}/{repo}</p>
         <h1>项目频道</h1>
-        <p>选择一个频道，查看该分类当前讨论；有相应权限时可发起新讨论。</p>
+        <p>选择频道，查看并参与当前讨论。</p>
       </div>
     </header>
     {loading && <p role="status">正在加载频道…</p>}
@@ -71,7 +71,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
                   创建时间：<LocalTime value={channel.issue.createdAt}/> · 评论：{channel.issue.comments}</p>
               </div>
             </Link>:<>{identity}<p className={styles.empty}>暂无进行中的讨论。</p>
-              {createPath&&!interactionBlocked&&!accessBlocked&&!error&&<RouteLink to={createPath}>新建频道</RouteLink>}</>}
+              {!interactionBlocked&&!accessBlocked&&!error&&(channel.labelReady===true&&createPath?<RouteLink to={createPath}>新建频道</RouteLink>:<Link to={base+'/config/venture'}>先完成频道设置</Link>)}</>}
           </li>
         })}
       </ul>

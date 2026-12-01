@@ -17,7 +17,7 @@ export default function ProjectGate({owner,repo,api=repoHomeApi,admin=false,issu
   const [result,setResult]=useState<{scope:string;state:'ready'|'unavailable'|'error';installed:boolean}|null>(null)
   const current=result?.scope===scope?result:null
   const role=useRepositoryParticipation(issueApi,owner,repo,scope,admin&&current?.state==='ready'&&current.installed,true)
-  useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
+  useEffect(()=>subscribeSessionChanged(()=>{if(admin)setRevision(n=>n+1)}),[admin])
   useEffect(()=>{
     const abort=new AbortController()
     void api.getHome(owner,repo,'',abort.signal).then(value=>{

@@ -6,8 +6,8 @@ const selectedIssue = {
   createdAt: '2026-11-10T09:00:00Z', comments: 4, author: 'fixture-author',
 }
 const CHANNELS = [
-  { label: 'channel:discussion', name: 'discussion', issue: selectedIssue },
-  { label: 'channel:wishlist', name: 'wishlist', issue: null },
+  { label: 'channel:discussion', name: 'discussion', labelReady:true,issue: selectedIssue },
+  { label: 'channel:wishlist', name: 'wishlist', labelReady:true,issue: null },
 ]
 
 /** @summary Supply isolated, abortable Channel data without touching GitHub or Vercel. */
@@ -42,7 +42,7 @@ export function createChannelFixtureService(query: URLSearchParams): ChannelApi 
           mode === 'no-channels' ? 'no_channels' :
             mode === 'incomplete' ? 'snapshot_incomplete' : 'ready'
       return {
-        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state, branch: 'main', headSha: 'a'.repeat(40),
+        repositoryAccess: mode==='unconfirmed'?'unconfirmed':'installed', state, branch: 'main', headSha: 'a'.repeat(40),fileSha:'b'.repeat(40),
         channels: state === 'ready' ? mode === 'empty'
           ? CHANNELS.map(item => ({ ...item, issue: null })) : CHANNELS : [],
         pages: 2, scannedIssues: 120,

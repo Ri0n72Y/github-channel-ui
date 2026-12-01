@@ -15,7 +15,9 @@ async function currentChannel(read,base,project,channel){
     const result=await read({},base+'/issues?state=open&sort=created&direction=desc&per_page=100&page='+page)
     if(!Array.isArray(result?.data)||result.data.length>100)throw Error('讨论快照无效')
     if(result.data.some(issue=>issue?.number===project.config.updates&&labelsOf(issue)?.length))throw Object.assign(Error('运营讨论存在频道标签冲突'),{status:409})
-    issues.push(...result.data.filter(issue=>issue?.number!==project.config.updates))
+    const candidates=result.data.filter(issue=>issue?.number!==project.config.updates)
+    if(candidates.some(issue=>issue?.pull_request==null&&(typeof issue?.html_url!=='string'||issue.html_url.toLowerCase()!==('https://github.com'+base.replace(/^\/repos/,'')+'/issues/'+issue.number).toLowerCase())))throw Error('讨论来源无效')
+    issues.push(...candidates)
     if(!next.test(result.link||''))return selectChannelIssues(project,issues).find(item=>item.label===channel)?.issue??null
     if(!result.data.length)throw Error('讨论快照不完整')
   }
@@ -39,8 +41,11 @@ export default {async fetch(request){
     const actor=channel?await inspectActor(args):null
     if(actor&&(!actor.userPermissions.admin||actor.appPermissions.issues!=='write'||actor.repositoryId!==repository.id))
       return json({error:'管理员或 App 写入权限未确认'},403)
-    project=await requireProjectReady({},owner,repo,{read})
+    const metadata=(await read({},base)).data
+    if(metadata?.id!==repository.id)return json({error:'项目身份已变化'},409)
+    project=await requireProjectReady({},owner,repo,{read,metadata})
     if(channel){
+      if(body.actorId!==actor.user.id||body.branch!==project.branch||body.expectedHeadSha!==project.headSha||body.expectedFileSha!==project.fileSha)return json({error:'账号或频道设置已变化，请重新读取',state:'stale_preview',outcomeUnknown:false},409)
       if(!project.namespaces.channel?.includes(channel))return json({error:'频道未在生效设置中'},422)
       const label=await read({},base+'/labels/'+encodeURIComponent(channel),true)
       if(!label||label.data?.name!==channel)return json({error:'频道标签尚未确认，请先同步设置'},409)
@@ -55,6 +60,8 @@ export default {async fetch(request){
       if(exact?.data?.name!==channel)return json({error:'频道标签已变化'},409)
       const winner=await currentChannel(read,base,latest,channel)
       if(winner)return json({error:'此频道已有进行中的讨论，请打开原频道',state:'channel_already_active',path:'/'+owner+'/'+repo+'/issues/'+winner.number},409)
+      const finalActor=await inspectActor(args)
+      if(finalActor.user.id!==actor.user.id||finalActor.repositoryId!==actor.repositoryId||finalActor.installationId!==actor.installationId||finalActor.userPermissions.admin!==true||finalActor.appPermissions.issues!=='write')return json({error:'频道创建权限已变化'},403)
     }
   }catch(error){return json({error:error.message||'项目状态核验失败',state:error.state||'preflight_failed',outcomeUnknown:false},[400,401,403,404,409,422,429,502,503].includes(error.status)?error.status:502)}
   try{

@@ -241,7 +241,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   }
   const commentBody=buildCommentReply(draft,quote)
   const loginUrl = loginHref(location.pathname)
-  const canWrite = authStatus === 'authorized' && Boolean(identity) && Boolean(issue) &&
+  const canWrite = authStatus === 'authorized' && Boolean(identity) && Boolean(issue) && issue?.operationsSource!==true &&
     restoredScope===scope&&!storageError&&readInstalled && !state.refreshing && !accessReason && !state.error && !state.pageError
   useEffect(()=>{
     activeScope.current=scope
@@ -273,7 +273,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const permission: PermissionView = {
     state: readOnly||readUncertain?'denied':authStatus,
     allowed: canWrite,
-    reason: readOnly||readUncertain ? '当前仅可阅读，暂不能提交。' : accessReason ? '仓库访问授权需要恢复；已读内容暂时保留，禁止提交。'
+    reason: issue?.operationsSource===true?'此讨论仅供阅读，请通过项目动态查看运营记录。':readOnly||readUncertain ? '当前仅可阅读，暂不能提交。' : accessReason ? '仓库访问授权需要恢复；已读内容暂时保留，禁止提交。'
       : state.error && issue ? '重新读取失败；已读内容可能过时，暂不能提交。'
       : authStatus === 'checking' ? '正在检查登录和提交权限。'
       : authStatus === 'anonymous' ? '登录 GitHub 后可参与讨论或登记劳动，提交仍需要相应项目权限。'
@@ -281,7 +281,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       : authStatus === 'error' ? '无法确认写入权限：' + auth.message + '。'
       : state.refreshing ? '正在刷新讨论，暂不能提交。'
       : storageError|| (canWrite ? '' : '讨论尚未成功加载，暂不能提交。'),
-    loginHref: readInstalled&&(authStatus === 'anonymous' || authStatus === 'denied' ||
+    loginHref: issue?.operationsSource!==true&&readInstalled&&(authStatus === 'anonymous' || authStatus === 'denied' ||
       authStatus === 'error') ? loginUrl : null,
     loginText: authStatus === 'anonymous' ? 'GitHub 登录' : '重新授权',
   }

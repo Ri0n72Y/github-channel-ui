@@ -29,6 +29,7 @@ export interface Verification {
     readonly permissions:Readonly<{admin:boolean;maintain:boolean;push:boolean;
       triage:boolean;pull:boolean}>|null}
 }
+export type ChannelCreateContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string}
 export type CreatedChannelState = 'associated' | 'not_associated' | 'unconfirmed'
 export interface RepoIssuesApi {
   /** Read only the explicitly selected public target; no global Installation listing. */
@@ -36,7 +37,7 @@ export interface RepoIssuesApi {
   readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<Verification>
-  readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string)=>
+  readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string,context?:ChannelCreateContext)=>
     Promise<{readonly number:number;readonly html_url:string;readonly channelState?:CreatedChannelState}>
 }
 function requiredString(value:unknown,name:string):string {
@@ -115,20 +116,25 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
       '/api/github-verify?'+new URLSearchParams({owner,repo}),signal)
     return parseVerification(body)
   }
-  async function createIssue(repo:Repo,title:string,content:string,signal:AbortSignal,channel?:string){
+  async function createIssue(repo:Repo,title:string,content:string,signal:AbortSignal,channel?:string,context?:ChannelCreateContext){
     let response:Response
     try{response=await request('/api/github-issue-create',{
       method:'POST',credentials:'same-origin',cache:'no-store',signal,
       headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
-      body:JSON.stringify({owner:repo.owner,repo:repo.name,title,body:content,...(channel?{channel}:{})}),
+      body:JSON.stringify({owner:repo.owner,repo:repo.name,title,body:content,...(channel?{channel,...context}:{})}),
     })}catch{throw requestFailure('创建结果未知，请先去 GitHub 检查再决定是否重试',502)}
     let payload:unknown
     try{payload=await response.json()}
     catch{throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502)}
     const data=record(payload)
-    if(!response.ok)throw requestFailure(
-      typeof data?.error==='string'?data.error:'HTTP '+response.status,response.status,
-      {relogin:data?.relogin===true})
+    if(!response.ok){
+      const failure=requestFailure(typeof data?.error==='string'?data.error:'HTTP '+response.status,response.status,{relogin:data?.relogin===true,state:typeof data?.state==='string'?data.state:undefined})
+      if(response.status===409&&data?.state==='channel_already_active'&&typeof data.path==='string'){
+        const match=/^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d*)$/.exec(data.path)
+        if(match&&match[1].toLowerCase()===repo.owner.toLowerCase()&&match[2].toLowerCase()===repo.name.toLowerCase()&&Number.isSafeInteger(Number(match[3])))Object.assign(failure,{activeIssue:Number(match[3])})
+      }
+      throw failure
+    }
     const issue=responseObject(data?.issue)
     if(response.status!==201)throw requestFailure('创建结果未知，请先检查 GitHub',502)
     const result=record(data?.channel)
