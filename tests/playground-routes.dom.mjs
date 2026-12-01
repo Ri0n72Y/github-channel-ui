@@ -438,7 +438,7 @@ test('real Public runtime deep link and back navigation survive repeated cached 
   runtime=await startRuntime()
   unbind=disposeOnPageExit(()=>{disposeCalls++;return (disposal=runtime.dispose())})
   function Back(){const nav=useNavigate();return h('button',{id:'history-back',onClick:()=>nav(-1)},'测试返回')}
-  view=await mounted(h(MemoryRouter,{initialEntries:['/unknown/path/missing/extra']},h(Back),h(App,{ui:runtime.ui})))
+  view=await mounted(h(MemoryRouter,{initialEntries:['/installation-probe.html?setup_action=install']},h(Back),h(App,{ui:runtime.ui})))
   assert.match(view.host.textContent,/页面不存在或暂未提供/)
   await act(async()=>view.host.querySelector('a[href="/"]').click())
   await expectLoaded(view.host,/公开插件 Playground/,'real root after NotFound')

@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)|assets(?:/|$)|installation-probe\\.html$|favicon\\.ico$|robots\\.txt$).*)",
+      "source": "/((?!api(?:/|$)|assets(?:/|$)|favicon\\.ico$|robots\\.txt$).*)",
       "destination": "/index.html"
     },
     {
@@ -105,7 +105,8 @@
       "feat/venture-module-20261201": false,
       "fix/config-v3-navigation-20261201": false,
       "fix/repository-create-v5-20261201": false,
-      "feat/venture-post-create-experience-20261201": false
+      "feat/venture-post-create-experience-20261201": false,
+      "fix/retire-installation-probe-20261201": false
     }
   }
 }
