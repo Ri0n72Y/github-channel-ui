@@ -134,10 +134,12 @@ function issueService(opts={}){
     return Response.json(data.items,{headers:{...(opts.commentHeaders?.(page)??installedHeaders),...(data.hasMore?{Link:'<https://api.github.com/repos/'+o+'/'+r+'/issues/'+n+'/comments?page='+(page+1)+'>; rel="next"'}:{})}})
    }
    if(url.pathname==='/api/github-issue-comment'&&method==='POST'){
-    const {owner,repo,number,body}=JSON.parse(init.body)
+    const {owner,repo,number,body,actorId}=JSON.parse(init.body)
     writes.push({owner,repo,number,body,signal:init.signal})
     assert.equal(owner,'sample');assert.equal(repo,'repo')
     assert.equal(init.headers['X-LabourChain-Write'],'1')
+    assert.ok(Number.isSafeInteger(actorId)&&actorId>0)
+    if(opts.enforceActor&&actorId!==opts.userId())return Response.json({state:'actor_changed',error:'actor changed',outcomeUnknown:false},{status:403})
     const result=await (opts.postComment?.(owner,repo,number,body,init.signal)??{id:99})
     return Response.json({comment:{body,created_at:'2026-11-17T00:00:00Z',
      html_url:'https://github.com/'+owner+'/'+repo+'/issues/'+number+'#issuecomment-'+result.id,...result}},{status:201})
@@ -277,7 +279,7 @@ test('Issue page: two same-tick load-more events are single-flight and IDs dedup
 
 // Test the mounted production plugin and real browser service together.
 // Substitute only HTTP; inspect every actual request outside the transport catch.
-async function configJourney({read,write,helpHref,accessHeaders=installedHeaders}) {
+async function configJourney({read,write,helpHref,accessHeaders=installedHeaders,session}) {
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const requests=[]
  const api=createRepoConfigApi(async(address,init={})=>{
@@ -285,7 +287,7 @@ async function configJourney({read,write,helpHref,accessHeaders=installedHeaders
   const entry={path:url.pathname,query:Object.fromEntries(url.searchParams),method:init.method||'GET',
    signal:init.signal,credentials:init.credentials,body:init.body?JSON.parse(init.body):undefined,
    write:init.headers?.['X-LabourChain-Write']}
-  if(entry.path==='/api/github-session')return Response.json({authenticated:true,user:{id:123,login:'fixture-operator'},accountInstallation:{state:'installed'}})
+  if(entry.path==='/api/github-session')return Response.json(session?session():{authenticated:true,user:{id:123,login:'fixture-operator'},accountInstallation:{state:'installed'}})
   requests.push(entry)
   if(entry.path!=='/api/repo-config')throw Error('Unexpected HTTP path')
   if(entry.method!=='GET')return write(entry)
@@ -1481,7 +1483,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
    assert.equal(init.credentials,'same-origin')
    assert.equal(init.headers['X-LabourChain-Write'],'1')
    assert.deepEqual(JSON.parse(init.body),{owner:'sample',repo:'repo',content:draft,
-    expectedHeadSha:baseline.headSha,expectedFileSha:baseline.configSha,confirmed:true})
+    expectedHeadSha:baseline.headSha,expectedFileSha:baseline.configSha,confirmed:true,actorId:1})
    return Response.json({state:'pending_pr',effective:false,branch:'maintenance',prUrl:'https://github.com/sample/repo/pull/81'})
   }
   throw Error('Unexpected Topic HTTP request: '+address)
@@ -1664,7 +1666,7 @@ test('Topic report controller blocks duplicate and unknown POSTs until explicit 
   assert.ok(!dialog().querySelector('button[type="submit"]').disabled)
   await act(async()=>{submit();submit()})
   assert.equal(writes.length,1)
-  assert.deepEqual(writes[0],{body:{owner:'sample',repo:'repo',title,body,confirmed:true,proof:'proof-1'},write:'1',credentials:'same-origin'})
+  assert.deepEqual(writes[0],{body:{owner:'sample',repo:'repo',title,body,confirmed:true,proof:'proof-1',actorId:1},write:'1',credentials:'same-origin'})
   for(const field of dialog().querySelectorAll('input,textarea')){
    assert.equal(field.readOnly,true);assert.equal(field.disabled,false)
   }
@@ -1715,7 +1717,7 @@ test('Topic denied report preflight cannot dispatch a write and offers the exact
   assert.equal(dialog.querySelector('button[type="submit"]'),null)
   assert.ok(dialog.querySelector('a[href="https://github.com/sample/repo/issues/new"]'))
   assert.deepEqual(requests.filter(x=>x.path==='/api/topic-report'),
-   [{path:'/api/topic-report',query:'?owner=sample&repo=repo',method:'GET'}])
+   [{path:'/api/topic-report',query:'?owner=sample&repo=repo&actorId=1',method:'GET'}])
   assert.ok(requests.every(x=>x.method==='GET'&&['/api/github-session','/api/topic-page','/api/topic-report'].includes(x.path)))
  }finally{await app.close()}
 })
@@ -3309,5 +3311,111 @@ test('missing personal installation blocks direct Issue publication before repos
   assert.equal(app.host.querySelector('form'),null);assert.equal(checks,0);assert.equal(posts,0)
   installation='installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.ok(app.host.querySelector('form'));assert.ok(checks>0);assert.equal(posts,0)
+ }finally{await app.close()}
+})
+
+
+test('stale Issue confirmation without a local session event is rejected before writing as a different actor',async()=>{
+ let actor=1,businessWrites=0
+ const svc=issueService({authorized:true,userId:()=>actor,enforceActor:true,postComment:async()=>{businessWrites++;return {id:99}}})
+ const app=await issueMount(svc)
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:1,owner:'sample',repo:'repo',issue:1,kind:'comment'}
+ try{
+  await act(async()=>input(replyArea(app),'confirmed by A'))
+  actor=2
+  await act(async()=>replySend(app).click());await flush()
+  assert.equal(svc.writes.length,1);assert.equal(businessWrites,0)
+  assert.equal(readWriteCheck(scope),null);assert.equal(readWriteCheck({...scope,actor:2}),null)
+  assert.doesNotMatch(app.host.textContent,/GitHub 已确认发表/)
+  assert.equal(replyArea(app)?.value??'','')
+ }finally{await app.close()}
+})
+
+test('Venture stored initialization remains read-only and actor scoped across installation changes',async()=>{
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+ const {putWriteCheck,readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-init'},original={state:'pending',operation,defaultBranch:'main'}
+ putWriteCheck(scope,original)
+ let installation='not_installed',actor=123
+ const snapshot={...configSnapshot(),state:'config_missing',fileSha:null,configText:null,config:undefined,plan:null,capability:{...configSnapshot().capability,canInitialize:true}}
+ const j=await configJourney({session:()=>({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:installation}}),read:()=>Response.json(snapshot),write:entry=>{
+  assert.deepEqual(entry.body,{action:'check_initialize',owner:'sample',repo:'repo',actorId:123,branch:'main',confirmed:true,operation,reconcileOnly:true})
+  return Response.json({state:'operation_not_found',operation,outcomeUnknown:true})
+ }})
+ try{
+  assert.equal(j.requests.length,0);assert.ok(buttonWith(j.app.host,'核查原初始化'))
+  await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
+  assert.equal(j.posts().length,1);assert.deepEqual(readWriteCheck(scope),original)
+  assert.equal(buttonWith(j.app.host,'人工核查后解除原操作锁'),undefined)
+  assert.equal(buttonWith(j.app.host,'恢复原初始化'),undefined)
+  for(const next of ['unknown','installed']){
+   installation=next;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+   assert.deepEqual(readWriteCheck(scope),original);assert.equal(j.posts().length,1)
+  }
+  actor=124;installation='not_installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.doesNotMatch(j.app.host.textContent,new RegExp(operation));assert.equal(buttonWith(j.app.host,'核查原初始化'),undefined)
+  assert.deepEqual(readWriteCheck(scope),original);assert.equal(j.posts().length,1)
+ }finally{await j.app.close()}
+})
+
+test('Topic report prior pending record remains visible for read-only check without obtaining proof',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {putWriteCheck,readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:42,owner:'sample',repo:'repo',kind:'topic-report'}
+ putWriteCheck(scope,{state:'pending'})
+ let actor=42,installation='not_installed',proofs=0,posts=0
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator',avatarUrl:null},accountInstallation:{state:installation}})
+  if(u.pathname==='/api/topic-page')return Response.json({error:'controlled source failure'},{status:503})
+  if(u.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){proofs++;return Response.json({state:'ready',proof:'proof'})}
+  if(u.pathname==='/api/topic-report'&&init.method==='POST'){posts++;throw Error('unexpected write')}
+  throw Error('Unexpected '+address)
+ })
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const dialog=()=>app.host.querySelector('[role="dialog"]')
+ try{
+  for(const next of ['not_installed','unknown']){
+   installation=next;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+   await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+   assert.ok(dialog().querySelector('a[href="https://github.com/sample/repo/issues"]'))
+   assert.equal(dialog().querySelector('form'),null);assert.equal(buttonWith(dialog(),'我已在 GitHub 核查，允许再次提交').disabled,true)
+   assert.equal(proofs,0);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  }
+  installation='installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+  assert.match(dialog().textContent,/创建结果未知/);assert.equal(dialog().querySelector('form'),null)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'});assert.equal(posts,0)
+  actor=43;installation='not_installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(dialog(),null);assert.equal(buttonWith(app.host,'编辑问题报告'),undefined);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+ }finally{await app.close()}
+})
+
+test('stale Topic report page cannot acquire new proof for the different current actor',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=42,attempts=[],posts=0
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
+  if(u.pathname==='/api/topic-page')return Response.json({error:'source failure'},{status:503})
+  if(u.pathname==='/api/topic-report'&&(init.method||'GET')==='GET'){
+   const expected=Number(u.searchParams.get('actorId'));attempts.push(expected)
+   return expected!==actor?Response.json({state:'actor_changed',error:'actor changed',outcomeUnknown:false},{status:403}):Response.json({state:'ready',proof:'fresh'})
+  }
+  if(u.pathname==='/api/topic-report'&&init.method==='POST'){posts++;throw Error('unexpected write')}
+  throw Error('Unexpected '+address)
+ })
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ try{
+  actor=43
+  await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+  assert.deepEqual(attempts,[42]);assert.equal(app.host.querySelector('[role="dialog"] form'),null);assert.equal(posts,0)
+  for(const id of [42,43])assert.equal(readWriteCheck({actor:id,owner:'sample',repo:'repo',kind:'topic-report'}),null)
+  await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+  assert.deepEqual(attempts,[42,43]);assert.ok(app.host.querySelector('[role="dialog"] form'));assert.equal(posts,0)
  }finally{await app.close()}
 })

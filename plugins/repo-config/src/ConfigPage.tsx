@@ -104,7 +104,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       else if(next.state!=='operation_not_found')throw Error('原操作核查结果无效')
       // An absent result remains pending; only the installed flow may explicitly unlock.
       setResult(next)
-    }catch(e){if(writes.isCurrent(job))setError(message(e))}
+    }catch(e){if(writes.isCurrent(job)){setError(message(e));if(requestState(e)==='actor_changed')writes.refresh()}}
     finally{writes.finish(job)}
   }
   function releaseMissing(){
