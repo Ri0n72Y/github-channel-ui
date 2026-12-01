@@ -1,4 +1,5 @@
 import { useRef, type FormEvent, type RefObject } from 'react'
+import {Link} from 'react-router'
 import TopicPageHead from './TopicPageHead'
 import TopicMasonry from './TopicMasonry'
 import TopicStatus from './TopicStatus'
@@ -46,7 +47,19 @@ export default function TopicPageView(props: TopicPageViewProps) {
         loginUrl={login} onChange={props.onDraftChange ?? (() => {})}
         onSave={props.onConfigSave ?? (() => {})}
         onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>
-  if(props.configOnly)return <div className={styles.page}><a href={'/'+props.owner+'/'+props.repo+'/config'}>返回项目设置</a><h1>活动设置</h1>{props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}{editor}<button onClick={props.onRetry}>重新读取</button></div>
+  if(props.configOnly){
+    const project='/'+props.owner+'/'+props.repo
+    return <main className={styles.configOnlyPage}>
+      <nav className={styles.configBreadcrumb} aria-label="面包屑"><Link to={project}>项目主页</Link><span aria-hidden="true">/</span><Link to={project+'/config'}>项目设置</Link><span aria-hidden="true">/</span><span aria-current="page">活动设置</span></nav>
+      <header className={styles.configHeader}><p>{props.owner}/{props.repo}</p><h1>活动设置</h1></header>
+      <section className={styles.configReadPanel} aria-labelledby="topic-read-heading">
+        <div className={styles.configReadHead}><h2 id="topic-read-heading">活动配置状态</h2><button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" onClick={props.onRetry}><span aria-hidden="true">↻</span></button></div>
+        {props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
+        {props.snapshot&&!props.loading&&<p>{props.snapshot.defaultBranch} · {props.snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</p>}
+      </section>
+      {editor}
+    </main>
+  }
   return <div className={styles.page}>
     {props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">

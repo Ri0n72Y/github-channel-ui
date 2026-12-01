@@ -341,13 +341,13 @@ test('Config preserves a dirty draft across permission reads, rejects stale writ
   await act(async()=>buttonWith(app.host,'提交 Config 变更').click())
   const reads=j.requests.length
   window.confirm=()=>false
-  await act(async()=>buttonWith(app.host,'重新读取').click())
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
   assert.equal(j.requests.length,reads)
   assert.equal(app.host.querySelector('textarea').value,draft)
   window.confirm=()=>true
   const delay=deferred()
   nextRead=()=>delay.promise
-  await act(async()=>buttonWith(app.host,'重新读取').click())
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
   await flush()
   assert.ok(!buttonWith(app.host,'提交 Config 变更')||buttonWith(app.host,'提交 Config 变更').disabled)
   delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}))
@@ -356,7 +356,7 @@ test('Config preserves a dirty draft across permission reads, rejects stale writ
   assert.equal(app.host.querySelector('textarea').value,draft)
   assert.ok(buttonWith(app.host,'提交 Config 变更').disabled)
   nextRead=null
-  await act(async()=>buttonWith(app.host,'重新读取').click())
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
   await flush()
   assert.equal(app.host.querySelector('textarea').value,initial)
   assert.equal(j.posts().length,0)

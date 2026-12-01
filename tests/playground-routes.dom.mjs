@@ -615,3 +615,51 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   }finally{proto.setItem=originalSet}
  }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:sample/demo')}
 }))
+
+test('registered configuration routes keep real parent links and local read recovery without writes or Topic search',async()=>{
+ const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
+ const {createRepoConfigFixtureService}=await vite.ssrLoadModule('/apps/playground/src/config-fixture.ts')
+ const {createTopicFixtureService}=await vite.ssrLoadModule('/apps/playground/src/topic-fixture.ts')
+ const config=createRepoConfigFixtureService(new URLSearchParams(),()=>false)
+ const topic=createTopicFixtureService(new URLSearchParams(),()=>false)
+ let summaries=0,topicReads=0,searches=0
+ const configApi={...config,getSummary:async(...args)=>{summaries++;return config.getSummary(...args)}}
+ const topicApi={...topic,getSnapshot:async(...args)=>{topicReads++;if(topicReads===1)throw Error('controlled Topic read failure');return topic.getSnapshot(...args)},getProjects:async()=>{searches++;throw Error('unexpected Topic search')}}
+ const runtime=await pluginRuntime(createRepoConfigPlugin(configApi,{fixture:true,topicApi}))
+ const view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/config']},h(App,{ui:runtime.ui})))
+ try{
+  const crumbs=()=>view.host.querySelectorAll('nav[aria-label="面包屑"]')
+  function check(current,parents){
+   assert.equal(crumbs().length,1)
+   assert.equal(crumbs()[0].querySelector('[aria-current="page"]').textContent,current)
+   assert.deepEqual([...crumbs()[0].querySelectorAll('a')].map(a=>a.getAttribute('href')),parents)
+   assert.equal(view.host.querySelector('h1').closest('header').querySelector('button'),null)
+  }
+  await expectLoaded(view.host,/已配置/,'module summary')
+  check('项目设置',['/sample/repo'])
+  const refresh=()=>view.host.querySelector('button[aria-label="重新读取模块状态"]')
+  assert.ok(refresh().closest('section').textContent.includes('功能模块'))
+  const before=summaries;await act(async()=>refresh().click())
+  await expectLoaded(view.host,/已配置/,'module summary retry');assert.equal(summaries,before+1)
+  await act(async()=>view.host.querySelector('a[aria-label="查看劳动协作"]').click())
+  await expectLoaded(view.host,/劳动协作设置/,'LabourChain settings')
+  check('劳动协作',['/sample/repo','/sample/repo/config'])
+  assert.ok(view.host.querySelector('button[aria-label="重新读取劳动协作状态"]').closest('section'))
+  await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
+  await expectLoaded(view.host,/功能模块/,'return to settings')
+  await act(async()=>view.host.querySelector('a[aria-label="查看项目运营"]').click())
+  await expectLoaded(view.host,/项目运营设置/,'Venture settings')
+  check('项目运营',['/sample/repo','/sample/repo/config'])
+  assert.ok(view.host.querySelector('button[aria-label="重新读取当前设置"]').closest('section'))
+  await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
+  await expectLoaded(view.host,/功能模块/,'return from Venture')
+  await act(async()=>view.host.querySelector('a[aria-label="查看活动设置"]').click())
+  await expectLoaded(view.host,/controlled Topic read failure/,'Topic controlled error')
+  check('活动设置',['/sample/repo','/sample/repo/config'])
+  const retry=view.host.querySelector('button[aria-label="重新读取活动配置"]')
+  assert.ok(retry.closest('section').textContent.includes('活动配置状态'))
+  await act(async()=>retry.click())
+  await expectLoaded(view.host,/Topic YAML|topics.config.yaml/,'Topic read recovery')
+  assert.equal(topicReads,2);assert.equal(searches,0)
+ }finally{await view.close();await runtime.dispose()}
+})
