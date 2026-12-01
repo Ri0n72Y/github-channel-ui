@@ -49,9 +49,9 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
         <p>{stateText[snapshot.state] || snapshot.state}</p>
         {snapshot.error && <p>{snapshot.error}</p>}
         {snapshot.state==='snapshot_incomplete'&&!accessBlocked&&!error&&<button type="button" onClick={onRetry}>重试读取</button>}
-        {['config_missing','invalid_config','no_channels','sync_branch_missing'].includes(snapshot.state)&&!accessBlocked&&!error&&
-          <div className={styles.noticeActions}><Link to={base+'/config/venture'}>查看仓库配置</Link>
-          <p>配置页会检查编辑权限；如无权限，请联系项目管理者。</p></div>}
+        {snapshot.state==='no_channels'&&!interactionBlocked&&!accessBlocked&&!error&&
+          <div className={styles.noticeActions}><Link to={base+'/config/venture'}>项目设置</Link>
+          <p>先在项目设置中添加频道名称，再同步对应标签。</p></div>}
       </section>}
     {!loading && snapshot?.state === 'ready' && <>
       <ul className={styles.grid}>
@@ -71,10 +71,11 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
                   创建时间：<LocalTime value={channel.issue.createdAt}/> · 评论：{channel.issue.comments}</p>
               </div>
             </Link>:<>{identity}<p className={styles.empty}>暂无进行中的讨论。</p>
-              {createPath&&!interactionBlocked&&!accessBlocked&&!error&&<RouteLink to={createPath}>发起讨论</RouteLink>}</>}
+              {createPath&&!interactionBlocked&&!accessBlocked&&!error&&<RouteLink to={createPath}>新建频道</RouteLink>}</>}
           </li>
         })}
       </ul>
     </>}
+    {!loading&&!error&&!accessBlocked&&snapshot&&['ready','no_channels'].includes(snapshot.state)&&<div className={styles.noticeActions}><Link to={base+'/issues'}>全部讨论</Link>{!interactionBlocked&&<Link to={base+'/config/venture'}>新建频道设置</Link>}</div>}
   </section>
 }

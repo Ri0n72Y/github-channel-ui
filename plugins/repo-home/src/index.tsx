@@ -1,3 +1,4 @@
+import ProjectGate from './ProjectGate'
 import { PageLoading } from '../../react-ui/src/index'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
@@ -22,7 +23,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
         const {owner='',repo=''}=useParams<'owner'|'repo'>()
         const kind=id==='repo-home'?'repository':id==='repo-home-members'?'members':'members/register'
         if(!resourcePath(owner,repo,kind))return <UnsupportedRepositoryRoute/>
-        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}><Component key={owner+'/'+repo} api={api} /></Suspense>
+        return <Suspense fallback={<PageLoading>正在加载项目页面…</PageLoading>}>{id==='repo-home'?<Component key={owner+'/'+repo} api={api}/>:<ProjectGate key={owner+'/'+repo+'/'+id} owner={owner} repo={repo} api={api} admin={id==='repo-home-register'} issueApi={options.issueApi}><Component key={owner+'/'+repo} api={api}/></ProjectGate>}</Suspense>
       }
       ctx.effect(() => ctx.reactUI.registerPage({ id, path, Component: Entry }))
     }
@@ -39,7 +40,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
     function ScopedIssueCreatePage() {
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
       if(!resourcePath(owner,repo,'issues/new'))return <UnsupportedRepositoryRoute/>
-      return <RepoIssueCreatePage key={owner + '/' + repo} owner={owner} repo={repo} api={options.issueApi} />
+      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={api}><RepoIssueCreatePage key={owner + '/' + repo} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-home-issue-create',

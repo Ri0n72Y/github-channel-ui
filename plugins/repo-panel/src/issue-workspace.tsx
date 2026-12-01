@@ -12,7 +12,7 @@ export function IssueWorkspace({ repo, issues, available, loggedIn, interactionB
   return <section className={styles.workspace}>
     <header className={styles.toolbar}>
       <h2>开放中的讨论 ({issues.length})</h2>
-      {publish && !interactionBlocked && <Link className={styles.publishLink} to={publish}>发布动态</Link>}
+      {publish && !interactionBlocked && <Link className={styles.publishLink} to={publish}>发起讨论</Link>}
     </header>
     {!loggedIn && !interactionBlocked && <p>可匿名阅读公开讨论；发布需要登录 GitHub 并具备相应项目权限。</p>}
     <ul className={styles.list}>{issues.map(issue => <li key={issue.number}>

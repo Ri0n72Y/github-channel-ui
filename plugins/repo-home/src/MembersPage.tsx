@@ -19,11 +19,11 @@ export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: Repo
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const branch = readDisplayBranch(owner, repo,'')
-  const scope=JSON.stringify([owner,repo,branch])
+  const scope=JSON.stringify([owner,repo,branch,revision])
   const data=loaded?.scope===scope?loaded.data:null
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const readInstalled=values.home==='installed'&&!accessReason
+  const readInstalled=data?.venture?.state==='ready'&&values.home==='installed'&&!accessReason
   const session=useSessionStatus(issueApi,scope+'/'+revision,readInstalled)
   const memberWrite = useMemberWriteAccess(api, owner, repo, data?.venture?.branch??'', revision, data?.venture?.state==='ready'&&readInstalled&&session==='authenticated')
   useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
@@ -36,6 +36,7 @@ export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: Repo
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [api, owner, repo, branch, scope, revision, report, observe])
+  if(data&&data.venture?.state!=='ready')return <p role="status">团队暂不可用。<Link to={base}>返回项目</Link></p>
   return <section className={[styles.page, styles.membersPage].join(' ')}>
     <nav className={styles.membersBreadcrumb} aria-label="成员页面导航">
       <Link to={base}>项目主页</Link><span aria-hidden="true"> / </span><span>团队成员</span>

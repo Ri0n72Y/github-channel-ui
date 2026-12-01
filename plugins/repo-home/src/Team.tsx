@@ -19,11 +19,9 @@ export function TeamStatus({ team, base, branch = 'main', onRetry }: {
   team: Team; base: string; branch?: string; onRetry?: () => void
 }) {
   if (team.state === 'ready') return null
-  if (team.state === 'missing') return <p>Venture 尚未初始化。<Link to={base+'/config/venture'}>查看 Venture 配置</Link></p>
+  if (team.state === 'missing') return <p>暂无团队资料。</p>
   if (team.state === 'empty') return <p>暂无成员。</p>
-  return <p role="alert">{team.state === 'invalid' ? '成员文件格式错误：' : '成员文件读取失败：'}{team.error}
-    {team.state === 'invalid' && <a href={'https://github.com/' + base.slice(1) + '/blob/' +
-      encodeURIComponent(branch) + '/venture.config.yaml'} target="_blank" rel="noopener noreferrer">查看 GitHub 成员文件</a>}
+  return <p role="alert">{team.state === 'invalid' ? '团队资料暂不可用。' : '暂时无法读取团队资料。'}
     {onRetry && <button type="button" onClick={onRetry}>重试</button>}</p>
 }
 /** @summary Keep the management route invisible until its scoped write capability succeeds. */

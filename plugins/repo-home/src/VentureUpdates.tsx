@@ -1,7 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router'
-import {loginHref} from '../../github-access/src/access'
-import {useVentureWrites} from '../../shared/src/useVentureWrites'
+import {anonymousVentureActor,useVentureWrites} from '../../shared/src/useVentureWrites'
 import {LocalTime} from '../../shared/src/Presentation'
 import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot} from '../../repo-config/src/service'
 import {SafeMarkdown} from './SafeMarkdown'
@@ -9,14 +8,14 @@ import type {RepoFeedPage} from './service'
 import styles from './RepoHome.module.css'
 const kinds=['venture-update'] as const
 const states:Record<string,string>={config_missing:'Venture 尚未初始化。',invalid_config:'Venture 配置无效。',source_invalid:'运营 Issue 不存在或来源无效。',source_unlocked:'运营 Issue 未锁定，暂不可发布。',snapshot_incomplete:'无法完整读取运营动态，本次不展示评论或开放发布，请查看 GitHub 原文。',sync_branch_missing:'默认分支不可用。',closed:'运营 Issue 已关闭，保留历史动态。'}
-export default function VentureUpdates({owner,repo,api,fixture,feed,accessBlocked,loading,error,onReload}:{owner:string;repo:string;api:RepoConfigApi;fixture:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;onReload:()=>void}){
+export default function VentureUpdates({owner,repo,api,fixture,admin=false,feed,accessBlocked,loading,error,onReload}:{owner:string;repo:string;api:RepoConfigApi;fixture:boolean;admin?:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;onReload:()=>void}){
  const [draft,setDraft]=useState(''),[cap,setCap]=useState<ConfigSnapshot|null>(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[receipt,setReceipt]=useState<{actor:number;url:string}|null>(null)
  const capAbort=useRef<AbortController|null>(null),saved=useRef<{actor:number;text:string;receipt:{actor:number;url:string}|null;notice:string}|null>(null),live=useRef({draft,receipt,notice});live.current={draft,receipt,notice}
- const writes=useVentureWrites(api.getSessionActor,owner,repo,kinds,fixture,actor=>{
+ const writes=useVentureWrites(admin?api.getSessionActor:anonymousVentureActor,owner,repo,kinds,fixture,actor=>{
    if(actor)saved.current={actor,text:live.current.draft,receipt:live.current.receipt,notice:live.current.notice}
    capAbort.current?.abort();setCap(null);setDraft('');setProblem('');setNotice('');setReceipt(null)
  })
- const ready=!accessBlocked&&!loading&&!error&&feed?.state==='ready'&&feed.repositoryAccess==='installed'&&feed.issue?.locked===true
+ const ready=admin&&!accessBlocked&&!loading&&!error&&feed?.state==='ready'&&feed.repositoryAccess==='installed'&&feed.issue?.locked===true
  useEffect(()=>{
    if(writes.checking)return
    if(saved.current?.actor===writes.actor){setDraft(saved.current.text);setReceipt(saved.current.receipt);setNotice(saved.current.notice)}
@@ -51,12 +50,12 @@ export default function VentureUpdates({owner,repo,api,fixture,feed,accessBlocke
    finally{writes.finish(job)}
  }
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
-  <div className={styles.sectionHead}><h2 id="feed-heading">运营动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="运营 Issue 原文（GitHub）" title="查看 GitHub 原记录">↗</a>}<button className={styles.iconAction} type="button" disabled={loading||writes.pending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态">↻</button></div></div>
+  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="运营 Issue 原文（GitHub）" title="查看 GitHub 原记录">↗</a>}<button className={styles.iconAction} type="button" disabled={loading||writes.pending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态">↻</button></div></div>
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<p role="alert">动态读取失败：{error}</p>}
   {feed&&states[feed.state]&&<p role="status">{states[feed.state]}</p>}
-  {feed&&['config_missing','invalid_config','source_invalid','source_unlocked'].includes(feed.state)&&<p><Link to={'/'+owner+'/'+repo+'/config/venture'}>查看 Venture 配置</Link></p>}
-  {ready&&writes.actor===null&&!writes.checking&&<p><a href={loginHref('/'+owner+'/'+repo)}>登录 GitHub 核验运营发布权限</a></p>}
+  {admin&&feed&&['config_missing','invalid_config','source_invalid','source_unlocked'].includes(feed.state)&&<p><Link to={'/'+owner+'/'+repo+'/config/venture'}>查看项目设置</Link></p>}
+  
   {problem&&<p role="alert">{problem}</p>}{writes.error&&<p role="alert">{writes.error}</p>}{notice&&<p role="status">{notice}</p>}
   {receipt?.actor===writes.actor&&<p><a href={receipt.url} target="_blank" rel="noopener noreferrer">已确认发布的评论原文</a></p>}
   {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次发布来源</a></p>}

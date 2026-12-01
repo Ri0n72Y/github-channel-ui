@@ -1,3 +1,6 @@
+import ProjectGate from '../../../plugins/repo-home/src/ProjectGate'
+import {createRepoFixtureService} from './repo-fixture'
+import {useParams} from 'react-router'
 import { requestFailure } from '../../../plugins/shared/src/browser-http'
 import { withRepositoryAccess } from '../../../plugins/github-access/src/repository-access'
 import type { Context } from '@deepseek-ai/cordis'
@@ -7,13 +10,15 @@ import type { Repo, Issue, RepoIssuesApi } from '../../../plugins/repo-issues/sr
 
 /** @summary Render the existing Repo Panel with in-memory data only. */
 export function createRepoPanelFixturePlugin(query: URLSearchParams, api = createRepoPanelFixtureApi(query)) {
+  const projectApi=createRepoFixtureService(query)
   return {
     name: 'repo-panel-fixture',
     inject: ['reactUI'],
     apply(ctx: Context) {
       const store = createRepoIssuesStore(api)
       function Entry() {
-        return <RepoPanel store={store} />
+        const {owner='',repo=''}=useParams<'owner'|'repo'>()
+        return <ProjectGate owner={owner} repo={repo} api={projectApi}><RepoPanel store={store}/></ProjectGate>
       }
       ctx.effect(() => ctx.reactUI.registerPage({
         id: 'repo-panel', path: '/:owner/:repo/issues', Component: Entry,
@@ -61,19 +66,19 @@ return Object.freeze<RepoIssuesApi>({
     if(!isAuthenticated())throw requestFailure('请先登录 GitHub',401)
     return { user: { id: 1, login: 'fixture-user' },
       repository: { full_name: owner + '/' + name, accessible: true,
-        permissions: { admin: false, maintain: false, push: query.get('fixturePush')==='1',
+        permissions: { admin: query.get('fixtureAdmin')==='1', maintain: false, push: query.get('fixturePush')==='1',
           triage: true, pull: true } } }
   },
   async createIssue(target: Repo, title: string, _body: string, signal: AbortSignal, channel?:string) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     requireInstallation()
     if (!isAuthenticated()) throw requestFailure('Fixture 未授权，不能创建 Issue',401)
-    if(channel&&query.get('fixturePush')!=='1')throw requestFailure('Fixture 缺少频道写权限',403)
+    if(channel&&query.get('fixtureAdmin')!=='1')throw requestFailure('Fixture 缺少频道写权限',403)
     const list = issues[target.name] || (issues[target.name] = [])
     const number = list.reduce((max, item) => Math.max(max, item.number), 0) + 1
     list.push({ number, title, comments: 0,
       html_url: 'https://github.com/' + target.full_name + '/issues/' + number })
-    return { number, html_url: 'https://github.com/' + target.full_name + '/issues/' + number }
+    return { number, html_url: 'https://github.com/' + target.full_name + '/issues/' + number,...(channel?{channelState:'associated' as const}:{}) }
   },
 })
 

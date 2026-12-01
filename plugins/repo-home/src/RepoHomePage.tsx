@@ -8,7 +8,6 @@ import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
-import { summarizeReadme } from './domain.mjs'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { RepoHomeApi, RepoHomeData, RepoFeedPage } from './service'
 import { readDisplayBranch } from './service'
@@ -48,17 +47,6 @@ export function titleLayout(width: number) {
   return width >= 1100 ? 'wide' : width >= 700 ? 'medium' : width >= 480 ? 'narrow' : 'small'
 }
 
-function ReadmeDetails({content}:{content:string}) {
-  const [open,setOpen]=useState(false)
-  return <details className={styles.secondaryDetails} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>站内阅读项目说明</summary>
-    {open && <>
-      <p>显示本次已取得的 README；相对链接、图片及其他不支持的格式请查看 GitHub 原文。</p>
-      <SafeMarkdown body={content} article />
-    </>}
-  </details>
-}
-
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
 export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationApi?:RepositoryCreateApi;creationFixture?:boolean;configApi?:RepoConfigApi }) {
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
@@ -70,18 +58,21 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch??'')
-  const [data, setData] = useState<RepoHomeData | null>(null)
+  const [loaded, setLoaded] = useState<{generation:number;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [feed,setFeed]=useState<RepoFeedPage|null>(null)
   const [feedError, setFeedError] = useState('')
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
+  const data=loaded?.generation===generation?loaded.data:null
+  const projectReady=data?.venture?.state==='ready'
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+generation)
-  const readInstalled=!accessReason&&values.home==='installed'&&!readOnly&&values.feed!=='unknown'
+  const readInstalled=!accessReason&&values.home==='installed'&&!readOnly
   const readUncertain=Object.values(values).includes('unknown')
-  const participation=useRepositoryParticipation(issueApi,owner,repo,owner+'/'+repo+'/'+branch+'/'+generation,readInstalled)
-  const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,data?.venture?.state==='ready'&&readInstalled&&participation.session==='authenticated')
+  const participation=useRepositoryParticipation(issueApi,owner,repo,owner+'/'+repo+'/'+branch+'/'+generation,Boolean(data)&&readInstalled)
+  const admin=Boolean(data)&&readInstalled&&participation.admin
+  const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const [layout, setLayout] = useState<ReturnType<typeof titleLayout>>('small')
   const titleCard = useRef<HTMLDivElement>(null)
@@ -94,7 +85,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
     observer?.observe(node)
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
-  }, [])
+  }, [projectReady])
   useEffect(() => {
     const controller = new AbortController()
     setHomeLoading(true); setHomeError('')
@@ -102,7 +93,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       void api.getHome(owner, repo, branch, controller.signal).then(result => {
         if (controller.signal.aborted) return
         observe('home',result.repositoryAccess)
-        setData(result)
+        setLoaded({generation,data:result})
       }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e))setHomeError(errorText(e)) } })
         .finally(() => { if (!controller.signal.aborted) setHomeLoading(false) })
     } else { setHomeLoading(false); setHomeError('仓库 URL 参数无效') }
@@ -111,93 +102,60 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
 
   useEffect(()=>{
     const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
+    if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
       if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed(result)}
     }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e))}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
-  },[api,owner,repo,generation,observe])
+  },[api,owner,repo,generation,projectReady,data?.venture?.headSha,observe])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
-  const readmePath = data?.readme.path
-  const safeReadmePath = typeof readmePath === 'string' && readmePath.split('/').every(part=>
-    part && part!=='.' && part!=='..' && !/[\\\u0000-\u001f\u007f]/.test(part))
-  const readmeUrl = data?.readme.state === 'ready' && safeReadmePath && readmePath
-    ? 'https://github.com/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) +
-      '/blob/' + encodeURIComponent(data.branch) + '/' + readmePath.split('/').map(encodeURIComponent).join('/')
-    : ''
-  const description = data?.venture?.description?.trim() || data?.repository.description?.trim() || ''
-  const readmeSummary = data?.readme.state === 'ready'
-    ? summarizeReadme(data.readme.content || '', data.repository.name).trim() : ''
-  const compact = (value: string) => value.replace(/\s+/g, ' ').trim()
-  const descKey = compact(description).toLowerCase(), readmeText = compact(readmeSummary)
-  const readmeKey = readmeText.toLowerCase()
-  const summary = descKey && readmeKey && !descKey.includes(readmeKey)
-    ? (readmeKey.startsWith(descKey)
-      ? readmeText.slice(compact(description).length).replace(/^[\s.。:：;；,，-]+/, '') : readmeText) : ''
-  const cover = data ? safeRepoTitleCover(data.venture?.cover??coverUrl, owner, repo) : null
-  return <section className={[styles.page, styles.homePage].join(' ')} data-lc-theme={theme}>
+  const cover=projectReady&&data?safeRepoTitleCover(data.venture?.cover??coverUrl,owner,repo):null
+  function readme(){
+    if(!data)return null
+    if(data.readme.state==='missing')return <p className={styles.muted}>暂无项目说明。</p>
+    if(data.readme.state==='error')return <p role="status">暂时无法读取项目说明。</p>
+    return typeof data.readme.content==='string'?<SafeMarkdown body={data.readme.content} article/>:null
+  }
+  return <section className={[styles.page,styles.homePage].join(' ')} data-lc-theme={theme}>
     <div className={styles.homeLayout}>
-    {creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!homeLoading&&!data} retry={()=>setGeneration(n=>n+1)}/>}
-    {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>: (readOnly||(readUncertain&&Boolean(data||feed?.items.length)))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}
-    <div className={styles.titleCard} ref={titleCard} data-title-layout={layout} hidden={Boolean(accessReason&&!data)}>
-    {homeLoading && <p role="status">正在读取项目介绍与团队…</p>}
-    {homeError && <p role="alert">{homeError} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试介绍</button>
-      {!accessReason && sourceUrl && <> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a></>}
-    </p>}
-    {data && <>
-      {cover && <TitleCover key={cover} url={cover}/>}
-      <header className={styles.titleContent}>
-        <div className={styles.titleIdentity}>
-          <span className={styles.projectMark} aria-hidden="true">{Array.from(data.repository.name.trim())[0]?.toUpperCase() || '?'}</span>
-          <div className={styles.identityCopy}>
-            <p className={styles.eyebrow}>{data.repository.full_name}</p>
-            <h1>{data.repository.name}</h1>
-            {description || readmeSummary ? <p className={styles.titleIntro}>{[description || readmeSummary, summary].filter(Boolean).join(" ")}</p> :
-              <p className={styles.muted}>暂无项目简介。</p>}
-          </div>
+      {creationReceipt&&!data&&<CreationReceipt receipt={creationReceipt} unavailable={!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
+      {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
+      {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
+      {!data&&homeError&&<p role="alert">暂时无法打开此项目。 <button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
+      {data&&!projectReady&&<div className={styles.readingProject}>
+        <header className={styles.readingHeading}><h1>{data.repository.name}</h1>{admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}</header>
+        <div className={styles.readingBody}>{readme()}</div>
+      </div>}
+      {data&&projectReady&&<>
+        {(readOnly||readUncertain||accessReason)&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}
+        <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>
+          {cover&&<TitleCover key={cover} url={cover}/>}
+          <header className={styles.titleContent}>
+            <div className={styles.titleIdentity}>
+              <div className={styles.identityCopy}><h1>{data.repository.name}</h1>{data.venture?.description&&<p className={styles.titleIntro}>{data.venture.description}</p>}</div>
+            </div>
+            <div className={styles.titleActions}>
+              <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
+              {admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}
+            </div>
+          </header>
+          <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
+            <h2 id="team-heading">团队成员</h2>
+            <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={()=>setGeneration(n=>n+1)}/>
+            {data.team.state==='ready'&&<TeamStrip members={data.team.members} base={base}/>}
+            <div className={styles.teamActions}>
+              {data.team.state==='ready'&&<Link to={base+'/members'}>查看全部成员</Link>}
+              {admin&&<MemberManagementLink base={base} state={memberWrite.state}/>}
+            </div>
+          </section>
         </div>
-        <div className={styles.titleReadme}>
-          <h2>项目说明</h2>
-          {data.readme.state === 'missing' && <p className={styles.muted}>暂无 README。</p>}
-          {data.readme.state === 'error' && <p role="status">
-            README 读取失败：{data.readme.error} <button type="button" onClick={() => setGeneration(n => n + 1)}>重试</button>
-          </p>}
-          {data.readme.state==='ready' && typeof data.readme.content==='string' && readmeUrl &&
-            <ReadmeDetails key={data.branch+'/'+readmePath} content={data.readme.content}/>}
-          {readmeUrl ? <a className={styles.readmeLink} href={readmeUrl} target="_blank" rel="noopener noreferrer">完整项目说明（GitHub）</a> :
-            data.readme.state!=='missing' && <a className={styles.readmeLink} href={'https://github.com/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo)} target="_blank" rel="noopener noreferrer">在 GitHub 查看项目说明</a>}
-        </div>
-        <div className={[styles.actions, styles.titleActions].join(' ')}>
-          <Link to={base + '/channels'}>项目频道</Link>
-          <Link to={base + '/issues'}>普通 Issues</Link>
-          {readInstalled&&participation.state==='allowed'&&<Link to={base+'/issues/new'}>新建 Issue</Link>}
-          {data.venture?.state==='config_missing'&&<Link to={base+'/config/venture'}>初始化 Venture</Link>}
-          <details className={styles.secondaryDetails}>
-            <summary>项目设置与来源</summary>
-            <p>当前展示分支：<code>{data.branch}</code></p>
-            <Link to={base + '/config'}>仓库配置与本机偏好</Link>
-            <a href={data.repository.html_url} target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
-          </details>
-        </div>
-      </header>
-    </>}
-    {(!accessReason||data)&&<section className={[styles.section, styles.teamPanel].join(' ')} aria-labelledby="team-heading"
-      data-team-state={data?.team.state || (homeLoading ? 'loading' : 'unavailable')}>
-      <h2 id="team-heading">团队成员</h2>
-      {data ? <TeamStatus team={data.team} base={base} branch={data.venture?.branch}
-        onRetry={() => setGeneration(n => n + 1)} /> : !homeLoading && !accessReason && <p>团队信息不可用。</p>}
-      {data?.team.state === 'ready' && <TeamStrip members={data.team.members} base={base} />}
-      <div className={[styles.sectionHead, styles.teamActions].join(' ')}>
-        <Link to={base + '/members'}>查看全部成员</Link>
-        {readInstalled && data && data.venture?.state==='ready' &&
-          <MemberManagementLink base={base} state={memberWrite.state} />}
-      </div>
-    </section>}
-    </div>
-    <VentureUpdates owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-      feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setGeneration(n=>n+1)}/>
+        <div className={styles.readingBody}>{readme()}</div>
+        <VentureUpdates owner={owner} repo={repo} api={configApi} fixture={creationFixture}
+          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setGeneration(n=>n+1)}/>
+      </>}
     </div>
   </section>
 }

@@ -98,6 +98,7 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   if (!['ready','missing','error'].includes(String(readme.state))) {
     throw repoHomeError('README 状态无效', 502)
   }
+  if(typeof repo.full_name!=='string'||repo.full_name.toLowerCase()!==(owner+'/'+name).toLowerCase())throw repoHomeError('项目身份未确认',502)
   return {
     repository: {
       full_name: requiredString(repo.full_name, 'full_name'),
@@ -113,7 +114,7 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
       ...(typeof readme.path === 'string' ? {path:readme.path} : {}),
       ...(typeof readme.error === 'string' ? {error:readme.error} : {}),
     },
-    team: parseTeam(body.team),venture,
+    team: venture.state==='ready'?parseTeam(body.team):{state:'missing',members:[]},venture,
   }
 }
 function parseFeed(value:unknown,owner:string,repo:string):RepoFeedPage{
