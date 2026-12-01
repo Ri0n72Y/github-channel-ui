@@ -2002,7 +2002,7 @@ function publishNetwork(write,authenticated=true,detailService=issueService()) {
    assert.deepEqual(entry.query,publishTarget)
    return Response.json(verifiedRepo('sample','repo'))
   }
-  if(entry.path==='/api/github-session'&&entry.method==='GET')return Response.json({authenticated})
+  if(entry.path==='/api/github-session'&&entry.method==='GET')return Response.json(sessionWire(authenticated))
   if(entry.path==='/api/github-issue-create'&&entry.method==='POST'){
    assert.equal(init.headers['X-LabourChain-Write'],'1')
    return write(entry)
