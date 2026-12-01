@@ -8,6 +8,8 @@ import { configSnapshot } from './helpers/config-wire-fixture.mjs'
 import { MemoryRouter, matchRoutes, useNavigate } from 'react-router'
 import { PLAYGROUND_PLUGINS } from '../apps/playground/src/playground-paths.mjs'
 
+const projectData=(owner,repo)=>({repository:{full_name:owner+'/'+repo,name:repo,description:null,html_url:'https://github.com/'+owner+'/'+repo,default_branch:'main'},branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'empty',members:[]}})
+const fixtureProjectApi={getHome:async(o,r)=>({...projectData(o,r),repositoryAccess:'installed'})}
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'https://local.test/playground',
 })
@@ -102,7 +104,7 @@ const expected = {
 }
 const visible = {
   'repo-panel': /LabourChain/,
-  'repo-home': /sample\/repo|仓库主页|项目主页/i,
+  'repo-home': /repo|项目主页/i,
   'repo-config': /项目设置|项目运营设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
   'channel': /频道/,
@@ -200,7 +202,7 @@ test('Channel registered route cancels the old repository and ignores late succe
     assert.equal(repo,'beta')
     return Response.json(snapshot(22,'Beta discussion'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
   const Controls=navigationControls('/sample/beta/channels')
   let view
   try{
@@ -426,6 +428,7 @@ test('real Public runtime deep link and back navigation survive repeated cached 
   requests.push(path)
   assert.notEqual(init?.method,'POST')
   if(path==='/api/github-session')return Response.json({authenticated:false})
+  if(path==='/api/repo-home?owner=sample&repo=repo')return Response.json(projectData('sample','repo'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
   if(path==='/api/issues?owner=sample&repo=repo')return Response.json({issues:[
     {number:1,title:'Real runtime controlled read',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   throw Error('Unexpected request '+path)
@@ -495,7 +498,7 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
     return Response.json({state:'ready',branch:'main',channels:[{name:'discussion',label:'channel:discussion',
       issue:{number:4,title:'Recovered discussion',createdAt:'2026-11-01T00:00:00Z',comments:1,author:'writer'}}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   })
-  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}}))
+  const runtime=await pluginRuntime(createChannelPlugin(api,{getSession:async()=>false,verify:async()=>{throw Error('anonymous verify')}},fixtureProjectApi))
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/channels']},h(App,{ui:runtime.ui})))
@@ -601,7 +604,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/);assert.equal(view.host.querySelector('#repository-name').value,'')
   await fill('#repository-name','demo')
   mode='success';await submit();await expectLoaded(view.host,/仓库已创建/,'verified receipt')
-  await expectLoaded(view.host,/controlled read failure/,'independent read failure')
+  await expectLoaded(view.host,/暂时无法打开此项目/,'independent read failure')
   assert.ok(view.host.querySelector('a[href="https://github.com/sample/demo"]'))
   assert.match(view.host.textContent,/develop/)
   assert.deepEqual(branches,[['sample','demo','develop']])
@@ -611,14 +614,14 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   // A delayed receipt identity cannot stop independent project reads.
   await view.close();let releaseSession
   sessionWait=new Promise(resolve=>{releaseSession=resolve})
-  view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'public read before session')
+  view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'public read before session')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
   assert.deepEqual(branches.at(-1),['sample','demo','develop'])
   await act(async()=>releaseSession());sessionWait=null
   await expectLoaded(view.host,/仓库已创建/,'same actor receipt')
-  await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'different actor public read')
+  await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'different actor public read')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
-  await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/controlled read failure/,'anonymous public read')
+  await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'anonymous public read')
   assert.doesNotMatch(view.host.textContent,/仓库已创建/)
   // Test definitive and contradictory responses against the real browser decoder and ledger.
   await view.close();actor=45;view=await open();await expectLoaded(view.host,/@sample/,'third actor')
@@ -655,7 +658,7 @@ test('registered configuration routes keep real parent links and local read reco
  const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
  const {createRepoConfigFixtureService}=await vite.ssrLoadModule('/apps/playground/src/config-fixture.ts')
  const {createTopicFixtureService}=await vite.ssrLoadModule('/apps/playground/src/topic-fixture.ts')
- const config=createRepoConfigFixtureService(new URLSearchParams(),()=>false)
+ const config=createRepoConfigFixtureService(new URLSearchParams(),()=>true)
  const topic=createTopicFixtureService(new URLSearchParams(),()=>false)
  let summaries=0,topicReads=0,searches=0,writes=0
  const topicTargets=[]

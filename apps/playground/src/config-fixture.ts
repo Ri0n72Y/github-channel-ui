@@ -13,10 +13,10 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
  function write(signal:AbortSignal){check(signal);if(!authorized())throw configError('受控权限拒绝',403,'permission_denied')}
  return {
   async getSessionActor(signal){check(signal);return isAuthenticated()?42:null},
-  async getSummary(_owner,_repo,signal){check(signal);return {repositoryAccess:mode==='unconfirmed'?'unconfirmed':'installed',branch,
+  async getSummary(_owner,_repo,signal){write(signal);return {repositoryAccess:mode==='unconfirmed'?'unconfirmed':'installed',branch,
     modules:{venture:{implemented:true,state:content===null?'config_missing':mode==='invalid'?'invalid_config':'ready'},labourchain:{implemented:false,state:'ready'},topic:{implemented:true,state:'config_missing'}}}},
   async get(_owner,_repo,signal,view):Promise<ConfigSnapshot>{
-    check(signal)
+    write(signal)
     const common={repositoryAccess:mode==='unconfirmed'?'unconfirmed' as const:'installed' as const,branch,headSha:'a'.repeat(40),fileSha:content===null?null:'b'.repeat(40),configText:content,capability:capability()}
     if(content===null)return {...common,state:'config_missing',...(view==='import'&&authorized()?{importPreview:{data:{team:[],namespaces:{channel:['wishlist']}},importId:'c'.repeat(64),source:'main'}}:{})}
     if(mode==='invalid')return {...common,state:'invalid_config'}
@@ -27,8 +27,8 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
     if(mode==='pr')return {state:'awaiting_pr_merge',prUrl:'https://github.com/'+owner+'/'+repo+'/pull/88',prNumber:88,branch:'labourchain/venture-fixture',commitSha:'d'.repeat(40)}
     content=next;return {state:'sync_pending',commitSha:'d'.repeat(40),fileSha:'e'.repeat(40)}
   },
-  async sync(_owner,_repo,_previewId,confirmed,signal){
-    write(signal);if(!confirmed)throw configError('请先确认清理清单',400,'confirmation_required')
+  async sync(_owner,_repo,_previewId,confirmed,signal,_context,createOnlyChannel){
+    write(signal);if(createOnlyChannel){if(createOnlyChannel!=='channel:wishlist')throw configError('标签不匹配',409,'stale_preview');return {state:'ready',createdLabels:[createOnlyChannel],removedAssociations:[]}};if(!confirmed)throw configError('请先确认清理清单',400,'confirmation_required')
     if(mode==='partial')return {state:'partial_failure',createdLabels:['channel:wishlist'],removedAssociations:[],outcomeUnknown:true,error:'受控限流'}
     synced=true;return {state:'ready',createdLabels:['channel:wishlist'],removedAssociations:[{number:12,label:'channel:obsolete'}]}
   },

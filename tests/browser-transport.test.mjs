@@ -118,7 +118,7 @@ test('Issue reads decode only documented fields, preserve a real next-page link 
 
 test('Channel response retains the selected Issue and main provenance, never treats an invalid shape as ready',async()=>{
   const snapshot={state:'ready',branch:'main',headSha:head,pages:2,scannedIssues:3,
-    channels:[{label:'channel:review',name:'review',issue:{number:8,title:'Review ledger',
+    channels:[{label:'channel:review',name:'review',labelReady:true,issue:{number:8,title:'Review ledger',
       createdAt:'2026-09-18T09:00:00Z',comments:1,author:'mira'}}]}
   const signal=new AbortController().signal
   const network=exchange([json(snapshot)])
