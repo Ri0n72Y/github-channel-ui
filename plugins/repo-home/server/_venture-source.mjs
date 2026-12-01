@@ -96,7 +96,7 @@ export async function readProjectState(access,owner,repo,{read=readRepo,metadata
   const raw=await read(access,pathFor(owner,repo)+'/issues/'+source.config.updates,true)
   const issue=raw?sourceIssue(raw.data,owner,repo,source.config.updates):null
   if(!issue||!issue.locked)return {...source,state:issue?'source_unlocked':'source_invalid',error:'项目运营讨论无法确认或未锁定'}
-  return {...source,sourceIssue:issue,sourceChannelConflict:Array.isArray(raw.data.labels)&&raw.data.labels.some(label=>typeof label?.name==='string'&&label.name.toLowerCase().startsWith('channel:'))}
+  return {...source,sourceIssue:issue,sourceChannelConflict:!Array.isArray(raw.data.labels)||raw.data.labels.some(label=>typeof label?.name!=='string'||label.name.toLowerCase().startsWith('channel:'))}
 }
 export async function requireProjectReady(access,owner,repo,options={}){
   try{

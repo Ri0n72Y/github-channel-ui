@@ -1,6 +1,5 @@
 import { repoIssuesApi } from '../../repo-issues/src/api'
 import { useRepositoryParticipation, type ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
-import { loginHref } from '../../github-access/src/access'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
