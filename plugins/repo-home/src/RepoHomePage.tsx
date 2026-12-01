@@ -6,7 +6,7 @@ import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router'
+import { useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { RepoHomeApi, RepoHomeData, RepoFeedPage } from './service'
 import { readDisplayBranch } from './service'
@@ -49,11 +49,12 @@ export function titleLayout(width: number) {
 /** @summary Orchestrate independent hero/team loading and one-at-a-time cancellable issue pagination. */
 export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationApi?:RepositoryCreateApi;creationFixture?:boolean;configApi?:RepoConfigApi }) {
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
+  const {state}=useLocation()
   const receipt=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
   const branch=readDisplayBranch(owner,repo,receipt?.defaultBranch??'')
-  return <RepoHomeContent key={owner+'/'+repo+'/'+branch} {...props} creationReceipt={receipt}/>
+  return <RepoHomeContent key={owner+'/'+repo+'/'+branch} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true}/>
 }
-function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;configApi?:RepoConfigApi;creationFixture?:boolean }) {
+function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch??'')
@@ -122,7 +123,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }
   return <section className={[styles.page,styles.homePage].join(' ')} data-lc-theme={theme}>
     <div className={styles.homeLayout}>
-      {creationReceipt&&!data&&<CreationReceipt receipt={creationReceipt} unavailable={!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
+      {showCreationReceipt&&creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 <button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
@@ -154,9 +155,9 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
           </section>
         </div>
         <div className={styles.readingBody}>{readme()}</div>
-        <VentureUpdates owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setFeedRevision(n=>n+1)}/>
       </>}
+        <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
+          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setFeedRevision(n=>n+1)}/>
     </div>
   </section>
 }

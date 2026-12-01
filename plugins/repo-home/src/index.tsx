@@ -42,7 +42,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
       const {search}=useLocation()
       const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
       if(!resourcePath(owner,repo,'issues/new'))return <UnsupportedRepositoryRoute/>
-      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={options.projectApi??api}><RepoIssueCreatePage key={owner + '/' + repo + search} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture} channelsApi={options.channelsApi}/></ProjectGate>
+      return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo} api={options.projectApi??api} keepMounted><RepoIssueCreatePage key={owner + '/' + repo + search} owner={owner} repo={repo} api={options.issueApi} fixture={options.creationFixture} channelsApi={options.channelsApi}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({
       id: 'repo-home-issue-create',

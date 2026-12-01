@@ -94,7 +94,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       loadRecords(user)
       // Reuse the existing display preference for this newly created repository.
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
-      try{await navigate(receipt.path)}catch{setError('仓库已创建，请通过已确认的仓库入口打开。')}
+      try{await navigate(receipt.path,{state:{creationHandoff:true}})}catch{setError('仓库已创建，请通过已确认的仓库入口打开。')}
     }catch(failure){
       if(abort.signal.aborted||session.current.current!==user)return
       const status=requestStatus(failure),state=requestState(failure)
@@ -163,7 +163,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           <strong>仓库已创建：{confirmedHere.full_name}</strong>
           <p>核查记录保存失败，当前页面已确认创建成功。离开后可能需要重新核查，禁止重复提交。</p>
           <p>默认分支：{confirmedHere.default_branch}</p>
-          <div className={styles.row}><Link to={confirmedHere.path}>打开已创建仓库</Link><a href={confirmedHere.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
+          <div className={styles.row}><Link to={confirmedHere.path} state={{creationHandoff:true}}>打开已创建仓库</Link><a href={confirmedHere.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
         </section>}
         {records.filter(item=>item.record.state==='pending'&&item.scope.repo.toLowerCase()!==confirmedHere?.name.toLowerCase()).map(({scope})=><section key={scope.repo} className={styles.notice} role="status">
           <strong>暂时无法确认项目是否创建成功</strong><p>{scope.owner}/{scope.repo}</p>
@@ -175,7 +175,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           </div>
           {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有仓库（创建来源未确认）</Link>}</p>}
         </section>)}
-        {matching?.record.state==='confirmed'&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>此目标已创建。</strong><div className={styles.row}><Link to={'/'+matching.scope.owner+'/'+matching.scope.repo}>打开已创建仓库</Link><a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div></section>}
+        {matching?.record.state==='confirmed'&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>此目标已创建。</strong><div className={styles.row}><Link to={'/'+matching.scope.owner+'/'+matching.scope.repo} state={{creationHandoff:true}}>打开已创建仓库</Link><a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div></section>}
         <div className={styles.divider}/>
         <div className={styles.fieldGrid}>
           <div className={styles.field}><label htmlFor="repository-name">项目名称 <small>（必填）</small></label>

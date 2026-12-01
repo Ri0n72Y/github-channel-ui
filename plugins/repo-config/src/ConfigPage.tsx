@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
+import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
+import {requestState} from '../../shared/src/browser-http'
 import {loginHref} from '../../github-access/src/access'
 import {parseVentureConfig,serializeVentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
@@ -14,6 +16,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const base='/'+owner+'/'+repo,github='https://github.com/'+owner+'/'+repo
   const [channelName,setChannelName]=useState('')
   const [snapshot,setSnapshot]=useState<ConfigSnapshot|null>(null),[draft,setDraft]=useState(''),[loading,setLoading]=useState(true)
+  const [recovery,setRecovery]=useState(false)
   const [error,setError]=useState(''),[result,setResult]=useState<ConfigActionResult|null>(null),[revision,setRevision]=useState(0)
   const [checked,setChecked]=useState<{operation:string;actor:number;branch:string;head:string}|null>(null)
   const [confirmed,setConfirmed]=useState(false),[issue,setIssue]=useState(''),[imported,setImported]=useState<ConfigSnapshot|null>(null),[importLoading,setImportLoading]=useState(false)
@@ -26,7 +29,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   })
   useEffect(()=>{
     const abort=new AbortController();readAbort.current=abort
-    setChecked(null);setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
+    setRecovery(false);setChecked(null);setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
     void api.get(owner,repo,abort.signal).then(value=>{
       if(abort.signal.aborted)return
       if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
@@ -37,7 +40,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       savedDraft.current=null
       if(discardOnSuccess.current||!dirty.current){setDraft(value.configText??'');dirty.current=false;discardOnSuccess.current=false;draftBase.current={head:value.headSha,file:value.fileSha,branch:value.branch}}
       else if(draftBase.current?.head!==value.headSha||draftBase.current?.file!==value.fileSha||draftBase.current?.branch!==value.branch){setError('GitHub 配置版本已变化。请复制草稿后重新读取，不可覆盖新版本。');setSnapshot({...value,capability:undefined})}
-    }).catch(e=>{if(!abort.signal.aborted)setError(message(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
+    }).catch(e=>{if(!abort.signal.aborted){setError(message(e));setRecovery(requestState(e)==='repo_access_required')}}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
     return ()=>abort.abort()
   },[api,owner,repo,writes.actor,writes.checking,writes.revision,revision])
   useEffect(()=>()=>importAbort.current?.abort(),[])
@@ -136,11 +139,12 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   }
   return <main className={styles.page}>
     <nav className={styles.breadcrumb} aria-label="面包屑"><RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">项目运营</span></nav>
-    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目运营设置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
+    <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目互动设置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">{snapshot?.state==='config_missing'?'开通项目互动':'当前设置'}</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><span aria-hidden="true">↻</span></button></div>
     {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
     {writes.actor===null&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
+    {recovery&&<><p>仓库授权不等于项目管理资格。</p><RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>reload()}/></>}
     {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}</p>}
     {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
     {kinds.map(kind=>{const record=writes.records[kind];return record&&<div key={kind}><p>{kind}：{record.state==='pending'?'写入结果未知，等待核查':record.state==='pending_pr'?'等待 GitHub 审核与合并':'已确认'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">GitHub 来源</a>}</p>
@@ -158,7 +162,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     </ol>
       <button disabled={blocked||importLoading||cap?.canInitialize!==true} onClick={()=>void previewImport()}>读取迁移预览</button>
       {imported?.importPreview&&<><p>已读取迁移预览。来源：{imported.importPreview.source}；成员 {imported.importPreview.data.team.length} 人；频道 {imported.importPreview.data.namespaces?.channel?.join('、')||'无或未管理'}。</p><details className={styles.secondaryDetails}><summary>查看迁移详情</summary><pre className={styles.raw}>{JSON.stringify(imported.importPreview.data,null,2)}</pre></details>
-      {init?.state==='pending'?<><label>已核查的运营 Issue 编号（留空时核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>{setIssue(e.target.value);setChecked(null)}} placeholder={init.issueNumber?.toString()}/></label>{!init.issueNumber&&!issue.trim()?<button disabled={!canCheck} onClick={()=>void checkOriginal()}>核查原初始化</button>:<button disabled={blocked||originalBranch!==context?.branch} onClick={()=>void execute('venture-init',true)}>恢复原初始化</button>}{canRelease&&<p><a href={github+'/issues'} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a><button onClick={releaseMissing}>人工核查后解除原操作锁</button></p>}{originalBranch!==context?.branch&&<p>原操作默认分支无法核验；保留核查锁，请在 GitHub 人工核查。</p>}</>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认初始化 Venture</button>}</>}
+      {init?.state==='pending'?<><label>已核查的运营 Issue 编号（留空时核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>{setIssue(e.target.value);setChecked(null)}} placeholder={init.issueNumber?.toString()}/></label>{!init.issueNumber&&!issue.trim()?<button disabled={!canCheck} onClick={()=>void checkOriginal()}>核查原初始化</button>:<button disabled={blocked||originalBranch!==context?.branch} onClick={()=>void execute('venture-init',true)}>恢复原初始化</button>}{canRelease&&<p><a href={github+'/issues'} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a><button onClick={releaseMissing}>人工核查后解除原操作锁</button></p>}{originalBranch!==context?.branch&&<p>原操作默认分支无法核验；保留核查锁，请在 GitHub 人工核查。</p>}</>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认开通项目互动</button>}</>}
     </>}
     </section>
     <div className={styles.configGrid}>

@@ -1,20 +1,25 @@
-import {useEffect,useState,type ReactNode} from 'react'
+import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react'
+import {subscribeSessionChanged} from '../../shared/src/session-change'
 import {Navigate} from 'react-router'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import {repoHomeApi,type RepoHomeApi} from './service'
 
-/** Keep interactive routes unmounted until current product state is verified.
+const Readiness=createContext(true)
+export const useProjectReady=()=>useContext(Readiness)
+/** Keep interactive routes unavailable until current product state is verified.
  * Never use the route guard as a substitute for server-side authorization. */
-export default function ProjectGate({owner,repo,api=repoHomeApi,children}:{
-  owner:string;repo:string;api?:Pick<RepoHomeApi,'getHome'>;children:ReactNode
+export default function ProjectGate({owner,repo,api=repoHomeApi,keepMounted=false,children}:{
+  owner:string;repo:string;api?:Pick<RepoHomeApi,'getHome'>;children:ReactNode;keepMounted?:boolean
 }){
   const [revision,setRevision]=useState(0)
   const scope=JSON.stringify([owner,repo,revision])
   const [result,setResult]=useState<{scope:string;state:'ready'|'unavailable'|'error';installed:boolean}|null>(null)
   const current=result?.scope===scope?result:null
+  const active=useRef<AbortController|null>(null),wasReady=useRef(false)
+  useEffect(()=>subscribeSessionChanged(()=>{active.current?.abort();setRevision(n=>n+1)}),[])
   useEffect(()=>{
-    const abort=new AbortController()
+    const abort=new AbortController();active.current=abort
     void api.getHome(owner,repo,'',abort.signal).then(value=>{
       if(abort.signal.aborted)return
       if(value.repository.full_name.toLowerCase()!==(owner+'/'+repo).toLowerCase())throw Error('项目身份未确认')
@@ -23,8 +28,12 @@ export default function ProjectGate({owner,repo,api=repoHomeApi,children}:{
     return()=>abort.abort()
   },[api,owner,repo,scope])
   const base=resourcePath(owner,repo,'repository')
-  if(current?.state==='unavailable'&&base)return <Navigate to={base} replace/>
-  if(!current)return <p role="status">正在核验项目…</p>
-  if(current.state!=='ready')return <section><p role="status">暂时无法打开此项目。</p>{base&&<RepositoryLink to={base}>返回项目</RepositoryLink>} <button type="button" onClick={()=>setRevision(n=>n+1)}>重试</button></section>
-  return <>{children}</>
+  const ready=current?.state==='ready'
+  if(ready)wasReady.current=true
+  if(current?.state==='unavailable'&&base&&!(keepMounted&&wasReady.current))return <Navigate to={base} replace/>
+  return <>
+    {!current&&<p role="status">正在核验项目…</p>}
+    {current&&!ready&&<section><p role="status">暂时无法打开此项目。</p>{base&&<RepositoryLink to={base}>返回项目</RepositoryLink>} <button type="button" onClick={()=>setRevision(n=>n+1)}>重试</button></section>}
+    {(ready||keepMounted&&wasReady.current)&&<Readiness.Provider value={ready}>{children}</Readiness.Provider>}
+  </>
 }
