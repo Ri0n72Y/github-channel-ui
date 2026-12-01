@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import {Link} from 'react-router'
+import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import type {ModuleSummary,RepoConfigApi} from './service'
 import styles from './ConfigPage.module.css'
 import DisplayBranchPreference from './DisplayBranchPreference'
@@ -12,8 +13,8 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
  useEffect(()=>{const abort=new AbortController();setSummary(null);setError('');void api.getSummary(owner,repo,abort.signal).then(s=>{if(!abort.signal.aborted)setSummary(s)}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:'读取失败')});return()=>abort.abort()},[api,owner,repo,revision])
  return <main className={styles.page}>
   <nav className={styles.breadcrumb} aria-label="面包屑">
-    <Link to={base}>项目主页</Link><span aria-hidden="true">/</span>
-    {labourchain?<><Link to={base+'/config'}>项目设置</Link><span aria-hidden="true">/</span><span aria-current="page">劳动协作</span></>:<span aria-current="page">项目设置</span>}
+    <RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span>
+    {labourchain?<><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">劳动协作</span></>:<span aria-current="page">项目设置</span>}
   </nav>
   <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}{summary?' · 默认分支 '+summary.branch:''}</p><h1>{labourchain?'劳动协作设置':'项目设置'}</h1></header>
   <section className={styles.panel} aria-labelledby="module-status-heading">

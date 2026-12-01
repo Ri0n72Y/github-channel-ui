@@ -1,5 +1,5 @@
 import { useRef, type FormEvent, type RefObject } from 'react'
-import {Link} from 'react-router'
+import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import TopicPageHead from './TopicPageHead'
 import TopicMasonry from './TopicMasonry'
 import TopicStatus from './TopicStatus'
@@ -50,7 +50,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
   if(props.configOnly){
     const project='/'+props.owner+'/'+props.repo
     return <main className={styles.configOnlyPage}>
-      <nav className={styles.configBreadcrumb} aria-label="面包屑"><Link to={project}>项目主页</Link><span aria-hidden="true">/</span><Link to={project+'/config'}>项目设置</Link><span aria-hidden="true">/</span><span aria-current="page">活动设置</span></nav>
+      <nav className={styles.configBreadcrumb} aria-label="面包屑"><RepositoryLink to={project}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={project+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">活动设置</span></nav>
       <header className={styles.configHeader}><p>{props.owner}/{props.repo}</p><h1>活动设置</h1></header>
       <section className={styles.configReadPanel} aria-labelledby="topic-read-heading">
         <div className={styles.configReadHead}><h2 id="topic-read-heading">活动配置状态</h2><button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" onClick={props.onRetry}><span aria-hidden="true">↻</span></button></div>

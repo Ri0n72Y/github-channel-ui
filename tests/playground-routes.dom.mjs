@@ -618,22 +618,32 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
 
 test('registered configuration routes keep real parent links and local read recovery without writes or Topic search',async()=>{
  const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
+ const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
  const {createRepoConfigFixtureService}=await vite.ssrLoadModule('/apps/playground/src/config-fixture.ts')
  const {createTopicFixtureService}=await vite.ssrLoadModule('/apps/playground/src/topic-fixture.ts')
  const config=createRepoConfigFixtureService(new URLSearchParams(),()=>false)
  const topic=createTopicFixtureService(new URLSearchParams(),()=>false)
- let summaries=0,topicReads=0,searches=0
- const configApi={...config,getSummary:async(...args)=>{summaries++;return config.getSummary(...args)}}
- const topicApi={...topic,getSnapshot:async(...args)=>{topicReads++;if(topicReads===1)throw Error('controlled Topic read failure');return topic.getSnapshot(...args)},getProjects:async()=>{searches++;throw Error('unexpected Topic search')}}
- const runtime=await pluginRuntime(createRepoConfigPlugin(configApi,{fixture:true,topicApi}))
+ let summaries=0,topicReads=0,searches=0,writes=0
+ const topicTargets=[]
+ const rejectWrite=async()=>{writes++;throw Error('unexpected write')}
+ const configApi={...config,getSummary:async(...args)=>{summaries++;return config.getSummary(...args)},
+  save:rejectWrite,sync:rejectWrite,initialize:rejectWrite,checkInitialization:rejectWrite,publish:rejectWrite}
+ const topicApi={...topic,saveConfig:rejectWrite,submitReport:rejectWrite,
+  getSnapshot:async(route,signal,refresh)=>{
+   topicReads++;topicTargets.push(route.owner+'/'+route.repo)
+   if(topicReads===1)throw Error('controlled Topic read failure')
+   const snapshot=await topic.getSnapshot({owner:'sample',repo:'repo'},signal,refresh)
+   return {...snapshot,repository:{owner:route.owner,name:route.repo,full_name:route.owner+'/'+route.repo,html_url:'https://github.com/'+route.owner+'/'+route.repo}}
+  },getProjects:async()=>{searches++;throw Error('unexpected Topic search')}}
+ const runtime=await pluginRuntime([createRepoConfigPlugin(configApi,{fixture:true,topicApi}),createTopicPagePlugin(topicApi)])
  const view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/config']},h(App,{ui:runtime.ui})))
  try{
-  const crumbs=()=>view.host.querySelectorAll('nav[aria-label="面包屑"]')
-  function check(current,parents){
-   assert.equal(crumbs().length,1)
-   assert.equal(crumbs()[0].querySelector('[aria-current="page"]').textContent,current)
-   assert.deepEqual([...crumbs()[0].querySelectorAll('a')].map(a=>a.getAttribute('href')),parents)
-   assert.equal(view.host.querySelector('h1').closest('header').querySelector('button'),null)
+  const crumbs=(host=view.host)=>host.querySelectorAll('nav[aria-label="面包屑"]')
+  function check(current,parents,host=view.host){
+   assert.equal(crumbs(host).length,1)
+   assert.equal(crumbs(host)[0].querySelector('[aria-current="page"]').textContent,current)
+   assert.deepEqual([...crumbs(host)[0].querySelectorAll('a')].map(a=>a.getAttribute('href')),parents)
+   assert.equal(host.querySelector('h1').closest('header').querySelector('button'),null)
   }
   await expectLoaded(view.host,/已配置/,'module summary')
   check('项目设置',['/sample/repo'])
@@ -661,5 +671,33 @@ test('registered configuration routes keep real parent links and local read reco
   await act(async()=>retry.click())
   await expectLoaded(view.host,/Topic YAML|topics.config.yaml/,'Topic read recovery')
   assert.equal(topicReads,2);assert.equal(searches,0)
+  assert.deepEqual(topicTargets,['sample/repo','sample/repo'])
+  for(const owner of ['topic','ToPiC']){
+   for(const [kind,current,loaded] of [
+    ['labourchain','劳动协作',/现有配置：已配置/],
+    ['venture','项目运营',/查看技术详情/],
+    ['topic','活动设置',/Topic YAML|topics.config.yaml/],
+   ]){
+    const project='/'+owner+'/demo'
+    const collision=await mounted(h(MemoryRouter,{initialEntries:[project+'/config/'+kind]},h(App,{ui:runtime.ui})))
+    try{
+     await expectLoaded(collision.host,loaded,owner+' '+kind)
+     check(current,[project],collision.host)
+     const nav=crumbs(collision.host)[0]
+     const unavailable=[...nav.querySelectorAll('span')].find(node=>node.textContent==='项目设置（站内路径不可用）')
+     assert.ok(unavailable,'colliding ordinary parent must be explicitly unavailable')
+     assert.equal(unavailable.closest('a'),null)
+     assert.equal(nav.querySelector('a[href="'+project+'/config"]'),null)
+     const readsBefore=topicReads
+     await act(async()=>unavailable.click())
+     check(current,[project],collision.host)
+     assert.equal(topicReads,readsBefore,'unavailable parent must not read another Topic')
+     assert.equal(searches,0)
+     assert.equal(writes,0)
+    }finally{await collision.close()}
+   }
+  }
+  assert.deepEqual(topicTargets,['sample/repo','sample/repo','topic/demo','ToPiC/demo'])
+  assert.equal(searches,0);assert.equal(writes,0)
  }finally{await view.close();await runtime.dispose()}
 })

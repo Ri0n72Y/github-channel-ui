@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router'
+import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import {loginHref} from '../../github-access/src/access'
 import {parseVentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
@@ -124,7 +125,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     }finally{writes.finish(job)}
   }
   return <main className={styles.page}>
-    <nav className={styles.breadcrumb} aria-label="面包屑"><Link to={base}>项目主页</Link><span aria-hidden="true">/</span><Link to={base+'/config'}>项目设置</Link><span aria-hidden="true">/</span><span aria-current="page">项目运营</span></nav>
+    <nav className={styles.breadcrumb} aria-label="面包屑"><RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">项目运营</span></nav>
     <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目运营设置</h1><p>实际默认分支上的 venture.config.yaml 生效。运营 Issue、团队、Channel 由此配置管理。</p>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">{snapshot?.state==='config_missing'?'开通项目运营':'当前设置'}</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><span aria-hidden="true">↻</span></button></div>
     {loading?<p role="status">正在读取…</p>:<p>{snapshot?.state??'读取失败'} {snapshot?.branch&&' · '+snapshot.branch}</p>}
