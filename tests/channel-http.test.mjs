@@ -1,3 +1,4 @@
+import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRepoChannelsHandler } from '../api/_repo-channels.mjs'
@@ -14,7 +15,7 @@ const githubIssue=(number,channel,created_at)=>({id:number+100,number,title:'Dis
 
 // Only the external GitHub HTTP server is substituted. All outgoing requests are
 // retained and checked outside production's network error handling.
-function github({document=config,main=true,pages=[],failPage=0,limit=10}={}){
+function github({document=config,main=true,pages=[],failPage=0,limit=10,source={},labels=[{name:'channel:review'}]}={}){
   const calls=[],unexpected=[]
   http.use(async(address,init={})=>{
     const url=new URL(address),method=init.method||'GET'
@@ -39,6 +40,8 @@ function github({document=config,main=true,pages=[],failPage=0,limit=10}={}){
       return document===null?Response.json({},{status:404}):Response.json({
         type:'file',path:'venture.config.yaml',encoding:'base64',size:Buffer.byteLength(document),sha:'b'.repeat(40),
         content:Buffer.from(document).toString('base64')})
+    if(url.pathname===base+'/issues/12')return Response.json(operationsIssue('collective','ledger',source))
+    if(url.pathname===base+'/labels')return Response.json(labels)
     if(url.pathname===base+'/issues'){
       const page=Number(url.searchParams.get('page'))
       if(page===failPage)return Response.json({message:'rate limit'},{status:429})
@@ -69,6 +72,8 @@ function checkBoundary(fixture,expectedReads){
 }
 const branchRead={path:base+'/branches/develop',query:{}}
 const configRead={path:base+'/contents/venture.config.yaml',query:{ref:head}}
+const sourceRead={path:base+'/issues/12',query:{}}
+const labelRead={path:base+'/labels',query:{per_page:'100',page:'1'}}
 const issueRead=page=>({path:base+'/issues',query:{state:'open',sort:'created',direction:'desc',per_page:'100',page:String(page)}})
 
 test('Channel reads the exact installed repository actual default branch Venture and every Issue page before publishing the result',async()=>{
@@ -78,11 +83,11 @@ test('Channel reads the exact installed repository actual default branch Venture
   ]})
   const response=await fixture.handler.fetch(request())
   assert.equal(response.status,200)
-  assert.deepEqual(await response.json(),{state:'ready',branch:'develop',headSha:head,
-    channels:[{label:'channel:review',name:'review',issue:{number:8,title:'Discussion 8',
+  assert.deepEqual(await response.json(),{state:'ready',branch:'develop',headSha:head,fileSha:'b'.repeat(40),
+    channels:[{label:'channel:review',name:'review',labelReady:true,issue:{number:8,title:'Discussion 8',
       createdAt:'2026-09-02T00:00:00Z',comments:3,author:'mira'}},
-      {label:'channel:planning',name:'planning',issue:null}],scannedIssues:2,pages:2})
-  checkBoundary(fixture,[branchRead,configRead,issueRead(1),issueRead(2)])
+      {label:'channel:planning',name:'planning',labelReady:false,issue:null}],scannedIssues:2,pages:2})
+  checkBoundary(fixture,[branchRead,configRead,sourceRead,labelRead,issueRead(1),issueRead(2)])
 })
 
 test('missing default branch or an inactive Channel declaration stops reading before any Issue search',async()=>{
@@ -90,15 +95,15 @@ test('missing default branch or an inactive Channel declaration stops reading be
     [{main:false},'sync_branch_missing',[branchRead]],
     [{document:null},'config_missing',[branchRead,configRead]],
     [{document:'namespaces:\n  channel:[]'},'invalid_config',[branchRead,configRead]],
-    [{document:'version: 1\nupdates: 12\nteam: []\n'},'no_channels',[branchRead,configRead]],
-    [{document:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: []'},'no_channels',[branchRead,configRead]],
+    [{document:'version: 1\nupdates: 12\nteam: []\n'},'no_channels',[branchRead,configRead,sourceRead]],
+    [{document:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: []'},'no_channels',[branchRead,configRead,sourceRead]],
   ]){
     const fixture=github(options)
     const response=await fixture.handler.fetch(request())
-    assert.equal(response.status,200,state)
+    assert.equal(response.status,state==='no_channels'?200:409,state)
     const result=await response.json()
-    assert.equal(result.state,state)
-    assert.deepEqual(result.channels,[])
+    assert.equal(result.state,state==='no_channels'?'no_channels':'project_unavailable')
+    if(state==='no_channels')assert.deepEqual(result.channels,[]);else assert.equal(Object.hasOwn(result,'channels'),false)
     checkBoundary(fixture,reads)
   }
 })
@@ -113,14 +118,14 @@ test('bounded or failed later pagination does not return an apparent successful 
   assert.equal(value.state,'snapshot_incomplete')
   assert.deepEqual(value.channels,[])
   assert.match(value.error,/分页/)
-  checkBoundary(bounded,[branchRead,configRead,issueRead(1)])
+  checkBoundary(bounded,[branchRead,configRead,sourceRead,labelRead,issueRead(1)])
   const failure=github({pages,failPage:2})
   const rejected=await failure.handler.fetch(request())
   assert.equal(rejected.status,429)
   const error=await rejected.json()
   assert.match(error.error,/限流/)
   assert.equal(Object.hasOwn(error,'channels'),false)
-  checkBoundary(failure,[branchRead,configRead,issueRead(1),issueRead(2)])
+  checkBoundary(failure,[branchRead,configRead,sourceRead,labelRead,issueRead(1),issueRead(2)])
 })
 
 test('Channel rejects write methods and alternate branches without any external request',async()=>{
@@ -128,4 +133,13 @@ test('Channel rejects write methods and alternate branches without any external 
   assert.equal((await fixture.handler.fetch(request('','POST'))).status,405)
   assert.equal((await fixture.handler.fetch(request('&branch=feature'))).status,400)
   assert.deepEqual(fixture.calls,[])
+})
+
+test('unlocked or channel-labelled operations source never becomes a Channel winner',async()=>{
+ for(const source of [{locked:false},{labels:[{name:'channel:review'}]}]){
+  const fixture=github({source})
+  const response=await fixture.handler.fetch(request())
+  assert.equal(response.status,409);assert.equal(Object.hasOwn(await response.json(),'channels'),false)
+  checkBoundary(fixture,[branchRead,configRead,sourceRead])
+ }
 })

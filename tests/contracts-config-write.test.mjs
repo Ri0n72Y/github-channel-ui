@@ -36,7 +36,7 @@ function actorEntries(options = {}) {
       repositories: [{
         id:10,full_name: OWNER + '/' + REPO, private: false,
         permissions: options.userPermissions || {
-          pull: true, triage: true, push: true, maintain: false, admin: false,
+          pull: true, triage: true, push: true, maintain: false, admin: true,
         },
       }],
     }),
@@ -175,7 +175,7 @@ function mockFetcher(options = {}) {
       const label = labels.find(item => item.name === name)
       return label ? respond(200, label) : respond(404, {})
     }
-    const source={id:121,number:12,state:options.closed?'closed':'open',locked:!options.unlocked,comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+BASE,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12'}
+    const source={id:121,number:12,state:options.closed?'closed':'open',locked:!options.unlocked,labels:[],comments:0,updated_at:'2026-11-30T00:00:00Z',repository_url:'https://api.github.com'+BASE,html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12'}
     if(path===BASE+'/issues/12'&&method==='GET')return respond(200,source)
     if(path===BASE+'/issues'&&method==='POST'){
       createdOps++;const payload=JSON.parse(init.body)
@@ -290,7 +290,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
 
 async function syncPreviewId(mock) {
   const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
-    'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO))
+    'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
   assert.equal(response.status,200)
   const preview=await response.json()
   assert.equal(preview.state,'sync_pending')
@@ -324,7 +324,7 @@ test('Label sync commits only the reviewed current plan after explicit confirmat
  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['status:todo','external:keep'])
  assert.deepEqual(mock.getLabels().map(x=>x.name),['channel:old','status:todo','external:keep','channel:new'])
  const after=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
-  'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO))
+  'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  assert.equal(after.status,200)
  assert.equal((await after.json()).state,'ready')
  assert.equal(writes(mock.calls).length,2)
@@ -336,6 +336,9 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
   [{},{},{requestOrigin:'https://wrong.test'},403],
   [{revoked:true},{},{},403],
   [{notMember:true},{},{},403],
+  [{userPermissions:{push:true,admin:false}},{},{},403,'permission_denied'],
+  [{userPermissions:{maintain:true,admin:false}},{},{},403,'permission_denied'],
+  [{userPermissions:{triage:true,admin:false}},{},{},403,'permission_denied'],
   [{appPermissions:{contents:'read',issues:'write',pull_requests:'write'}},{},{},403,'permission_denied'],
   [{},{expectedHeadSha:'0'.repeat(40)},{},409,'stale_preview'],
   [{},{expectedFileSha:'0'.repeat(40)},{},409,'stale_preview'],
@@ -538,4 +541,22 @@ test('duplicate original operation markers deny recovery check without additiona
  const before=writes(mock.calls).length
  const response=await submit(mock,{...payload,action:'check_initialize'})
  assert.equal(response.status,409);assert.equal(writes(mock.calls).length,before)
+})
+
+test('admin-only config reads and targeted create-only sync never remove unrelated labels',async()=>{
+ for(const userPermissions of [{push:true},{maintain:true},{triage:true},{pull:true}]){
+  const mock=mockFetcher({userPermissions}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
+  for(const view of ['summary','venture','capability','import']){
+   const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+   assert.equal(response.status,403);assert.equal(Object.hasOwn(await response.json(),'configText'),false)
+  }
+  assert.ok(!mock.calls.some(c=>c.path===BASE+'/labels'||c.path===BASE+'/issues'||c.path===BASE+'/contents/venture.config.yaml'))
+  assert.deepEqual(writes(mock.calls),[])
+ }
+ const mock=mockFetcher({content:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new, other]\n',issue:issue(['channel:old','status:todo'])})
+ const previewId=await syncPreviewId(mock),payload={...savePayload,action:'sync_labels',previewId,confirmRemovals:false,createOnly:true,channel:'channel:new'}
+ const response=await submit(mock,payload),body=await response.json()
+ assert.equal(response.status,200);assert.equal(body.state,'ready');assert.deepEqual(body.createdLabels,['channel:new']);assert.deepEqual(body.removedAssociations,[])
+ assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['channel:old','status:todo'])
+ const [write]=checkWrites(mock,[['POST',BASE+'/labels']]);assert.equal(JSON.parse(write.body).name,'channel:new')
 })

@@ -28,11 +28,11 @@ export function createRepoChannelsHandler({
           state: 'no_channels', channels: [], branch, headSha,fileSha,
         }, 200, access)
 
-        const labels=new Set()
+        const labels=new Set(),exactLabels=new Set()
         for(let page=1;page<=10;page++){
           const result=await read(access,base+'/labels?per_page=100&page='+page)
           if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>typeof row?.name!=='string'||!row.name||labels.has(row.name.toLowerCase())))throw new IssueAccessError('频道标签无法完整核验',502)
-          for(const row of result.data){if(labels.has(row.name.toLowerCase()))throw new IssueAccessError('频道标签重复',502);labels.add(row.name.toLowerCase())}
+          for(const row of result.data){if(labels.has(row.name.toLowerCase()))throw new IssueAccessError('频道标签重复',502);labels.add(row.name.toLowerCase());exactLabels.add(row.name)}
           if(!NEXT.test(result.link||''))break
           if(page===10||!result.data.length)throw new IssueAccessError('频道标签读取不完整',409)
         }
@@ -51,7 +51,7 @@ export function createRepoChannelsHandler({
               if(issues.some(issue=>issue?.number===config.config.updates&&issue.labels?.some(label=>typeof label?.name==='string'&&label.name.toLowerCase().startsWith('channel:'))))throw Error('运营讨论标签冲突')
               const candidates=issues.filter(issue=>issue?.number!==config.config.updates)
               if(candidates.some(issue=>issue?.pull_request==null&&(typeof issue?.html_url!=='string'||issue.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+issue.number).toLowerCase())))throw Error('讨论来源无效')
-              channels = selectChannelIssues(config,candidates).map(item=>({...item,labelReady:labels.has(item.label)}))
+              channels = selectChannelIssues(config,candidates).map(item=>({...item,labelReady:exactLabels.has(item.label)}))
             }
             catch { throw new IssueAccessError('GitHub Channel Issue 数据无效或重复', 502) }
             return reply({ state: 'ready', branch, headSha,fileSha,

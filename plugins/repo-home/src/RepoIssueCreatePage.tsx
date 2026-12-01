@@ -125,6 +125,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       const scope:WriteCheckScope={actor:evidence.user.id,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture}
       const existing=readWriteCheck(scope)
       ledgerScope.current=scope;setLedger(existing)
+      if(existing?.state!=='pending'){gate.unlock();setUnknownMessage('')}
       if(channel&&existing?.state!=='pending'){
         const snapshot=await channelsApi.getChannels(owner,repo,controller.signal)
         if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
@@ -144,7 +145,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       }
     })
     return () => controller.abort()
-  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo,channelsApi])
+  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo,channelsApi,gate])
 
   useEffect(() => {
     if (created || unknown) resultHeading.current?.focus()

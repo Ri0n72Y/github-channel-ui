@@ -1,3 +1,4 @@
+import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,8 +16,9 @@ const target = (owner = 'sample', name = 'repo') => ({
 })
 const install = owner => ({ id: 77, account: { login: owner }, suspended_at: null })
 
-function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true, config='valid', label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201 } = {}) {
+function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true,admin=true, appIssues='write', config='valid', source={},active=false,competing=false, label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201 } = {}) {
   const calls = []
+  let created=null
   const fetcher = observeHttp(async (url, opts = {}) => {
     const u = new URL(url), path = u.pathname, method = opts.method || 'GET'
     assert.equal(u.origin, 'https://api.github.com')
@@ -37,12 +39,16 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
       if (member === 'limited') return Response.json(
         { message: 'API rate limit exceeded' },
         { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
-      return mockResponse(200, { repositories: member === 'ok' ? [{...target(),permissions:{push}}] : [] })
+      return mockResponse(200, { repositories: member === 'ok' ? [{...target(),permissions:{push,admin}}] : [] })
     }
+    if(path==='/user')return mockResponse(200,{id:9,login:'operator'})
+    if(path==='/app/installations/77')return mockResponse(200,{...install('sample'),permissions:{issues:appIssues,contents:'read'}})
+    if(path==='/repos/sample/repo/issues/12'&&method==='GET')return mockResponse(200,operationsIssue('sample','repo',source))
     if(path==='/repos/sample/repo/branches/develop'&&method==='GET')return mockResponse(200,{name:'develop',commit:{sha:'b'.repeat(40)}})
     if(path==='/repos/sample/repo/contents/venture.config.yaml'&&method==='GET'){
       assert.equal(u.searchParams.get('ref'),'b'.repeat(40))
       assert.equal(opts.headers.Authorization,'Bearer user-oauth-token')
+      if(config==='missing')return mockResponse(404,{})
       const content='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: ['+(config==='valid'?'ideas':'other')+']\n'
       return mockResponse(200,{type:'file',path:'venture.config.yaml',encoding:'base64',size:Buffer.byteLength(content),sha:'a'.repeat(40),content:Buffer.from(content).toString('base64')})
     }
@@ -50,10 +56,13 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
       assert.equal(opts.headers.Authorization,'Bearer user-oauth-token')
       return label==='valid'?mockResponse(200,{name:'channel:ideas'}):mockResponse(404,{})
     }
+    const activity=(number=41)=>({id:500+number,number,title:'ideas',state:'open',labels:[{name:'channel:ideas'}],comments:0,created_at:'2026-12-01T00:00:00Z',html_url:'https://github.com/sample/repo/issues/'+number,user:{login:'operator'}})
+    if(path==='/repos/sample/repo/issues'&&method==='GET')return mockResponse(200,[...(active?[activity()]:[]),...(created?[created]:[]),...(created&&competing?[activity(43)]:[])])
+    if(path==='/repos/sample/repo/issues/42'&&method==='GET')return mockResponse(created?200:404,created||{})
     if (path === '/repos/sample/repo/issues' && method === 'POST') {
       const body=JSON.parse(opts.body)
-      return mockResponse(createStatus, { number: 42, title: body.title,
-        html_url: 'https://github.com/sample/repo/issues/42', ...(body.labels?{labels:resultLabels}:{}) })
+      created={...activity(42),title:body.title,labels:body.labels?resultLabels:[]}
+      return mockResponse(createStatus, created)
     }
     throw Error('Unexpected GitHub API request: ' + method + ' ' + path)
   })
@@ -141,23 +150,36 @@ test('#101 revoked, suspended, private, cross-repo and throttled targets never c
 
 test('channel creation validates existing user permission, actual default branch Venture and label before one POST',async()=>
  withSession(async({request,mock})=>{
-  for(const [options,channel,status] of [
-   [{},'channel:other:bad',400],[{push:false},'channel:ideas',403],
-   [{config:'absent'},'channel:ideas',422],[{label:'missing'},'channel:ideas',409]
+  const context={actorId:9,branch:'develop',expectedHeadSha:'b'.repeat(40),expectedFileSha:'a'.repeat(40),title:'ideas',body:'First discussion'}
+  for(const [options,channel,status,extra={}] of [
+   [{},'channel:other:bad',400],[{admin:false,push:true},'channel:ideas',403],[{appIssues:'read'},'channel:ideas',403],
+   [{config:'absent'},'channel:ideas',422],[{label:'missing'},'channel:ideas',409],[{config:'missing'},'channel:ideas',409],
+   [{source:{locked:false}},'channel:ideas',409],[{},'channel:ideas',409,{actorId:10}],[{},'channel:ideas',409,{expectedHeadSha:'0'.repeat(40)}]
   ]){
-   const github=mock(options),response=await issueCreate.fetch(request({channel}))
+   const github=mock(options),response=await issueCreate.fetch(request({...context,...extra,channel}))
    assert.equal(response.status,status,await response.clone().text())
    assert.equal(github.postCount(),0)
   }
+  const active=mock({active:true}),blocked=await issueCreate.fetch(request({...context,channel:'channel:ideas'}))
+  assert.equal(blocked.status,409);assert.equal((await blocked.json()).path,'/sample/repo/issues/41');assert.equal(active.postCount(),0)
   for(const [labels,state] of [[[{name:'channel:ideas'}],'associated'],[[],'not_associated'],
     [[{name:'channel:ideas'},{name:'channel:other'}],'not_associated'],[null,'unconfirmed']]){
-   const github=mock({resultLabels:labels}),response=await issueCreate.fetch(request({channel:'channel:ideas'}))
+   const github=mock({resultLabels:labels}),response=await issueCreate.fetch(request({...context,channel:'channel:ideas'}))
    assert.equal(response.status,201,await response.clone().text())
    assert.deepEqual((await response.json()).channel,{label:'channel:ideas',state})
    assert.equal(github.postCount(),1)
    const post=github.calls.find(c=>c.method==='POST'&&c.path.endsWith('/issues'))
    assert.equal(post.auth,'Bearer user-oauth-token')
-   assert.deepEqual(JSON.parse(post.body),{title:'Scoped Issue',body:'',labels:['channel:ideas']})
+   assert.deepEqual(JSON.parse(post.body),{title:'ideas',body:'First discussion',labels:['channel:ideas']})
    assert.equal(github.calls.filter(c=>c.method==='POST').length,1)
   }
+  const race=mock({competing:true}),raced=await issueCreate.fetch(request({...context,channel:'channel:ideas'}))
+  assert.equal(raced.status,201);assert.equal((await raced.json()).channel.state,'unconfirmed');assert.equal(race.postCount(),1)
  }))
+
+test('ordinary discussion is permitted for a verified non-admin only after the project opens',async()=>withSession(async({request,mock})=>{
+ for(const [options,status] of [[{admin:false},201],[{config:'missing'},409],[{source:{locked:false}},409]]){
+  const remote=mock(options),response=await issueCreate.fetch(request())
+  assert.equal(response.status,status);assert.equal(remote.postCount(),status===201?1:0)
+ }
+}))

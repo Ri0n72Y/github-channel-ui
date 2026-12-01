@@ -1,3 +1,4 @@
+import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createIssuesHandler} from '../api/issues.mjs'
@@ -12,7 +13,7 @@ const issue=(number,fields={})=>({number,title:'Issue '+number,comments:2,
 const next='<https://api.github.com/repos/sample/repo/issues?page=2>; rel="next"'
 const page=(items,more=false)=>Response.json(items,{headers:more?{Link:next}:{}})
 
-function upstream({grants={issues:'read'},installed=true,pages=[]}={}){
+function upstream({grants={issues:'read',contents:'read'},installed=true,pages=[]}={}){
  const calls=[]
  http.use(async(url,init={})=>{
   const u=new URL(url)
@@ -22,13 +23,16 @@ function upstream({grants={issues:'read'},installed=true,pages=[]}={}){
   calls.push(request)
   if(u.origin!=='https://api.github.com')throw Error('Unexpected upstream origin')
   if(request.path===base)return Response.json({id:50,private:false,full_name:'sample/repo',
-    owner:{login:'sample',type:'User'}})
+    default_branch:'main',owner:{login:'sample',type:'User'}})
   if(request.path===base+'/installation')return Response.json(
     {id:17,account:{login:'sample'},suspended_at:null},{status:installed?200:404})
   if(request.path==='/app/installations/17')return Response.json({id:17,account:{login:'sample'},
     suspended_at:null,permissions:grants})
   if(request.path==='/app/installations/17/access_tokens')return Response.json(
     {token:'fixture-read-token',repositories:[{id:50}]},{status:201})
+  if(request.path===base+'/branches/main')return Response.json({name:'main',commit:{sha:projectHead}})
+  if(request.path===base+'/contents/venture.config.yaml')return Response.json(ventureFile())
+  if(request.path===base+'/issues/12')return Response.json(operationsIssue('sample','repo'))
   if(request.path===base+'/issues'){
    const response=pages[Number(request.query.page)-1]
    if(response)return response()
@@ -38,11 +42,12 @@ function upstream({grants={issues:'read'},installed=true,pages=[]}={}){
  return {calls,handler:createIssuesHandler(),check(expectedPages,withToken=true){
   const prefix=[base,base+'/installation','/app/installations/17',
     ...(withToken?['/app/installations/17/access_tokens']:[])]
-  assert.deepEqual(calls.map(c=>c.path),[...prefix,...expectedPages.map(()=>base+'/issues')])
+  const gate=[base,base+'/branches/main',base+'/contents/venture.config.yaml',base+'/issues/12']
+  assert.deepEqual(calls.map(c=>c.path),[...prefix,...gate,...expectedPages.map(()=>base+'/issues')])
   assert.ok(calls.every(c=>c.origin==='https://api.github.com'&&c.redirect==='manual'))
   assert.deepEqual(calls.filter(c=>c.method!=='GET').map(c=>[c.path,c.method,c.body]),withToken?
-    [['/app/installations/17/access_tokens','POST',{repository_ids:[50],permissions:{issues:'read'}}]]:[])
-  for(const [i,c] of calls.slice(prefix.length).entries()){
+    [['/app/installations/17/access_tokens','POST',{repository_ids:[50],permissions:{issues:'read',contents:'read'}}]]:[])
+  for(const [i,c] of calls.slice(prefix.length+gate.length).entries()){
    assert.deepEqual(c.query,{state:'open',per_page:'100',page:String(expectedPages[i])})
    assert.equal(c.authorization,withToken?'Bearer fixture-read-token':undefined)
   }
@@ -50,7 +55,7 @@ function upstream({grants={issues:'read'},installed=true,pages=[]}={}){
 }
 
 test('actual repository Issue endpoint joins distinct Issues across GitHub pages and excludes pull requests',async()=>{
- for(const grants of [{issues:'read'},{}]){
+ for(const grants of [{issues:'read',contents:'read'},{issues:'read'},{}]){
   const remote=upstream({grants,pages:[
    ()=>page([issue(1),issue(99,{pull_request:{}})],true),
    ()=>page([issue(1),issue(2,{extra:'ignored'})])
@@ -58,7 +63,7 @@ test('actual repository Issue endpoint joins distinct Issues across GitHub pages
   const response=await remote.handler.fetch(new Request(target))
   assert.equal(response.status,200)
   assert.deepEqual(await response.json(),{issues:[issue(1),issue(2)]})
-  remote.check([1,2],Boolean(grants.issues))
+  remote.check([1,2],Boolean(grants.issues&&grants.contents))
  }
 })
 
@@ -77,7 +82,7 @@ test('explicit target Installation 404 permits only bounded public Issue reads',
  assert.equal(response.status,200)
  assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
  assert.deepEqual(await response.json(),{issues:[issue(1),issue(2)]})
- assert.deepEqual(remote.calls.map(c=>c.path),[base,base+'/installation',base+'/issues',base+'/issues'])
+ assert.deepEqual(remote.calls.map(c=>c.path),[base,base+'/installation',base+'/branches/main',base+'/contents/venture.config.yaml',base+'/issues/12',base+'/issues',base+'/issues'])
  assert.ok(remote.calls.every(c=>c.method==='GET'&&c.redirect==='manual'))
  assert.ok(remote.calls.slice(2).every(c=>!c.authorization))
 })

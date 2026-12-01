@@ -1,3 +1,4 @@
+import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,6 +8,7 @@ import { createIssuesHandler } from '../api/issues.mjs'
 import repoHome from '../api/_repo-home.mjs'
 import repoFeed from '../api/_repo-feed.mjs'
 import issueDetail from '../api/_issue-detail.mjs'
+import legacyIssue from '../api/github-issue.mjs'
 import issueComments from '../api/_issue-comments.mjs'
 import issueConfig from '../api/_issue-config.mjs'
 import { createRepoConfigHandler } from '../api/_repo-config.mjs'
@@ -64,12 +66,14 @@ function fakeGitHub(options = {}) {
       return reply(200, { name: 'main', commit: { sha: 'a'.repeat(40) } })
     if (path === '/repos/collective/ledger/readme' && method === 'GET')
       return reply(404)
-    if(path==='/repos/collective/ledger/contents/venture.config.yaml'&&method==='GET')return options.ventureResponse?.clone()||reply(404)
+    if(path==='/repos/collective/ledger/contents/venture.config.yaml'&&method==='GET')return options.ventureResponse?.clone()||reply(200,ventureFile())
     if(path==='/repos/collective/ledger/contents/topics.config.yaml'&&method==='GET')return reply(404)
     if (path === '/repos/collective/ledger/contents/team-member.json' && method === 'GET')
       return reply(404)
     if (path === '/repos/collective/ledger/contents/labourchain.config.yaml' && method === 'GET')
       return options.configResponse?.clone() || reply(404)
+    if(path==='/repos/collective/ledger/issues/12'&&method==='GET')return reply(200,operationsIssue('collective','ledger',options.source))
+    if(path==='/repos/collective/ledger/issues/12/comments'&&method==='GET')return reply(200,[])
     if (path === '/repos/collective/ledger/issues/2' && method === 'GET')
       return options.issueResponse || reply(200, { id: 2, number: 2, title: 'A normal Issue', body: '',
         state: 'open', html_url: 'https://github.com/collective/ledger/issues/2' })
@@ -90,13 +94,13 @@ const readAccess = mock => issueReadAccess({
 const prefix='/repos/collective/ledger'
 const target='?owner=collective&repo=ledger'
 const routes=mock=>[
- [createIssuesHandler(),'/api/issues'+target,{issues:'read'},200,'/issues'],
- [repoHome,'/api/repo-home'+target+'&branch=main',{contents:'read'},200,'/branches/main'],
+ [createIssuesHandler(),'/api/issues'+target,{issues:'read',contents:'read'},200,'/issues'],
+ [repoHome,'/api/repo-home'+target+'&branch=main',{issues:'read',contents:'read'},200,'/branches/main'],
  [repoFeed,'/api/repo-feed'+target+'&page=1',{issues:'read',contents:'read'},200,'/contents/venture.config.yaml'],
- [issueDetail,'/api/issue-detail'+target+'&number=2',{issues:'read'},200,'/issues/2'],
- [issueComments,'/api/issue-comments'+target+'&number=2&page=1',{issues:'read'},200,'/issues/2/comments'],
- [issueConfig,'/api/issue-config'+target,{contents:'read'},422,'/contents/labourchain.config.yaml'],
- [createRepoConfigHandler({fetcher:mock.fetcher}),'/api/repo-config'+target,{contents:'read'},200,'/contents/venture.config.yaml'],
+ [issueDetail,'/api/issue-detail'+target+'&number=2',{issues:'read',contents:'read'},200,'/issues/2'],
+ [issueComments,'/api/issue-comments'+target+'&number=2&page=1',{issues:'read',contents:'read'},200,'/issues/2/comments'],
+ [issueConfig,'/api/issue-config'+target,{issues:'read',contents:'read'},422,'/contents/labourchain.config.yaml'],
+ [legacyIssue,'/api/github-issue'+target+'&number=2',{issues:'read',contents:'read'},200,'/issues/2'],
  [repoChannels,'/api/repo-channels'+target,{issues:'read',contents:'read'},200,'/contents/venture.config.yaml'],
 ]
 async function visitor(mock,run){
@@ -273,7 +277,7 @@ test('#72 verified public anonymous read never substitutes for OAuth on write ro
   }
  })
 
-test('configured unconfirmed repositories preserve raw Config and comment pages, channel data and readonly preview for signed-in users',async()=>{
+test('configured unconfirmed repositories preserve raw Config and comment pages, channel data while management preview requires a verified admin',async()=>{
  const yaml='namespaces:\\n  channel: [review]\\n'.replaceAll('\\n','\n')
  const file={type:'file',encoding:'base64',content:Buffer.from(yaml).toString('base64'),size:Buffer.byteLength(yaml),sha:'b'.repeat(40)}
  const next='<https://api.github.com/repos/collective/ledger/issues/2/comments?page=2>; rel="next"'
@@ -290,18 +294,12 @@ test('configured unconfirmed repositories preserve raw Config and comment pages,
   const channels=await get(repoChannels,'/api/repo-channels'+target)
   assert.equal(channels.status,200)
   assert.equal((await channels.json()).state,'ready')
-  let capabilityCalls=0
-  const preview=createRepoConfigHandler({fetcher:mock.fetcher,readSession:()=>({token:'fixture-oauth'}),
-    resolveInstalledRepository:()=>{capabilityCalls++;throw Error('must not probe write capability')}})
+  const before=mock.calls.length
+  const preview=createRepoConfigHandler({fetcher:mock.fetcher,readSession:()=>null})
   const response=await get(preview,'/api/repo-config'+target+'&view=venture')
-  assert.equal(response.status,200)
-  assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'unconfirmed')
-  const snapshot=await response.json()
-  assert.equal(snapshot.state,'sync_pending')
-  assert.equal(snapshot.capability.canSaveConfig,false)
-  assert.equal(snapshot.capability.canCreateLabels,false)
-  assert.equal(snapshot.capability.canRemoveLabels,false)
-  assert.equal(capabilityCalls,0)
+  assert.equal(response.status,401)
+  assert.equal(Object.hasOwn(await response.json(),'configText'),false)
+  assert.equal(mock.calls.length,before,'anonymous settings reads never reach GitHub')
   assert.ok(mock.calls.every(c=>c.method==='GET'))
   assert.ok(mock.calls.filter(c=>!c.path.endsWith('/installation')).every(c=>!c.auth))
  })
@@ -316,4 +314,18 @@ test('public anonymous resource throttling preserves error status and numeric re
   assert.equal(response.headers.get('X-LabourChain-Repository-Access'),null)
   assert.match((await response.json()).error,/rate limit/)
  })
+})
+
+test('all product read routes fail closed before dependent discussion content on unopened projects',async()=>{
+ for(const options of [{ventureResponse:reply(404)},{ventureResponse:reply(200,ventureFile('invalid'))},{source:{locked:false}},{source:{pull_request:{}}}]){
+  const mock=fakeGitHub(options)
+  await visitor(mock,async endpoints=>{
+   for(const [handler,path] of endpoints){
+    const start=mock.calls.length,response=await get(handler,path),body=await response.json()
+    if(handler===repoHome){assert.equal(response.status,200);assert.notEqual(body.venture.state,'ready');assert.deepEqual(body.team.members,[])}
+    else{assert.equal(response.status,409,path);assert.equal(body.state,'project_unavailable',path);assert.equal(response.headers.get('X-LabourChain-Repository-Access'),'installed')}
+    assert.ok(mock.calls.slice(start).every(c=>![prefix+'/issues',prefix+'/issues/2',prefix+'/issues/2/comments',prefix+'/contents/labourchain.config.yaml',prefix+'/labels'].includes(c.path)))
+   }
+  })
+ }
 })
