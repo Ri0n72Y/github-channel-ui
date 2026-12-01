@@ -4,7 +4,7 @@ import styles from './topic-page.module.css'
 export type TopicReportDialogProps = {
   title: string; body: string; pending: boolean; checking: boolean;
   returnFocusRef?: RefObject<HTMLElement|null>;
-  uncertain: boolean; message: string;
+  uncertain: boolean; message: string; canAcknowledge?:boolean;
   writeEnabled: boolean; githubNewIssueUrl: string; githubIssuesUrl: string; loginUrl: string;
   onTitleChange(value: string): void; onBodyChange(value: string): void;
   onCancel(): void; onConfirmUnknown(): void; onRecheck?():void;
@@ -84,7 +84,8 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
           <a href={props.githubIssuesUrl} target="_blank" rel="noopener noreferrer">
             查看现有 Issues
           </a>
-          <button type="button" onClick={props.onConfirmUnknown} disabled={props.pending}>
+          {props.canAcknowledge===false&&<p>个人 APP 安装状态待确认；可查看原报告，暂不解除核查锁。</p>}
+          <button type="button" onClick={props.onConfirmUnknown} disabled={props.pending||props.canAcknowledge===false}>
             我已在 GitHub 核查，允许再次提交
           </button>
         </div>}

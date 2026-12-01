@@ -105,7 +105,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       returnFocusRef={reportButtonRef}
       title={props.report.title} body={props.report.body}
       pending={props.report.pending} checking={props.report.checking}
-      uncertain={props.report.uncertain} message={props.report.message}
+      uncertain={props.report.uncertain} message={props.report.message} canAcknowledge={props.appAllowed===true}
       writeEnabled={props.writeEnabled} githubNewIssueUrl={base}
       githubIssuesUrl={githubIssuesUrl} loginUrl={login}
       onTitleChange={props.onReportTitleChange} onBodyChange={props.onReportBodyChange}

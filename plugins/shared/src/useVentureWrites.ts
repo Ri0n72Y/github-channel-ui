@@ -57,6 +57,17 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
     const job={scope,controller:new AbortController()}
     flight.current=job;setPending(true);return job
   }
+  /** Read-only reconciliation of an existing initialization record; never creates or clears a lock. */
+  function beginInitializationCheck(initial:WriteCheck):Job|null{
+    if(!stableActor(identity.current)||!available.current||flight.current||!kinds.includes('venture-init'))return null
+    const scope:WriteCheckScope={actor:identity.current,owner,repo,kind:'venture-init',fixture}
+    try{
+      const current=readWriteCheck(scope)
+      if(current?.state!=='pending'||!current.operation||!current.defaultBranch||current.issueNumber!==undefined||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch)return null
+    }catch(failure){available.current=false;setError(failure instanceof Error?failure.message:WRITE_CHECK_ERROR);return null}
+    const job={scope,controller:new AbortController()}
+    flight.current=job;setPending(true);return job
+  }
   function isCurrent(job:Job){return flight.current===job&&!job.controller.signal.aborted&&identity.current===job.scope.actor}
   function persist(job:Job,value:WriteCheck){
     if(!isCurrent(job))return false
@@ -70,5 +81,5 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
   }
   function finish(job:Job){if(flight.current===job){flight.current=null;setPending(false)}}
   const canUseApp=app.authenticated&&app.installation==='installed'&&actor!==null&&!checking
-  return {actor,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,isCurrent,persist,clear,finish}
+  return {actor,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
 }

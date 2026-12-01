@@ -372,11 +372,11 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     }
   }
   function openReport() {
-    if (!sessionCurrent.current || !authenticated || !reportReady || (!state.error&&!report.uncertain)) return
+    if (!authenticated || !reportReady || !reportScope || actor.current!==reportScope.actor || (!sessionCurrent.current&&!report.uncertain) || (!state.error&&!report.uncertain)) return
     const issueError = state.error??Object.assign(Error('请核查上次报告提交结果。'),{stage:'report'}) as TopicPageError
     const stage = issueError.stage || 'source'
     setReport(prev => ({
-      open: true, initialized:true, pending: false, checking: true,
+      open: true, initialized:true, pending: false, checking: sessionCurrent.current,
       uncertain: prev.uncertain, proof: '', proofDeadline:0, url: prev.url,
       message: prev.uncertain ?
         '上次提交结果未知。请先在 GitHub 检查是否已创建，再确认允许重试。' : '',
@@ -388,7 +388,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         '\n说明：' + issueError.message.slice(0, 600) +
         '\n时间：' + new Date().toISOString(),
     }))
-    void checkReportTarget()
+    if(sessionCurrent.current)void checkReportTarget()
   }
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -429,7 +429,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   }
   function acknowledgeUnknown() {
     // Explicit user click only. This rechecks authority; it NEVER replays the POST.
-    if(!reportScope||!reportReady||actor.current!==reportScope.actor||writeAbort.current)return
+    if(!sessionCurrent.current||!reportScope||!reportReady||actor.current!==reportScope.actor||writeAbort.current)return
     try{clearWriteCheck(reportScope)}catch{setLedgerError(prev=>({...prev,report:WRITE_CHECK_ERROR}));return}
     setReport(prev => ({ ...prev, uncertain: false, proof: '', message: '' }))
     void checkReportTarget()
@@ -456,7 +456,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));return}
       pendingConfigBase.current=null;setConfigUncertain(false);setConfigError('');setConfigResult(null);setCapability(null)
     }}
-    report={report} canReport={canUseApp && reportReady && Boolean(state.error||report.uncertain)}
+    report={report} canReport={reportReady && (report.uncertain || canUseApp && Boolean(state.error))}
     writeEnabled={canUseApp&&reportReady&&api.reportAvailable && !!report.proof &&
       !report.uncertain && !report.checking && Date.now()<report.proofDeadline}
     onRetry={() => setRevision(n => n + 1)}

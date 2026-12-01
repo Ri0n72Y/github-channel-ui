@@ -83,6 +83,7 @@ export interface RepoConfigApi {
   readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
 }
 export async function readVentureActor(signal:AbortSignal,request:RequestFn=browserRequest):Promise<number|null>{
@@ -390,8 +391,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
     }
     return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
   }
-  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|undefined,fields:Record<string,unknown>,signal:AbortSignal){
-    if(!context||!stableActor(context.actorId)||!SHA.test(context.expectedHeadSha)||typeof context.branch!=='string')
+  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|Pick<VentureWriteContext,'actorId'|'branch'>|undefined,fields:Record<string,unknown>,signal:AbortSignal){
+    if(!context||!stableActor(context.actorId)||typeof context.branch!=='string'||(!(action==='check_initialize'&&fields.reconcileOnly===true)&&(!('expectedHeadSha' in context)||!SHA.test(context.expectedHeadSha))))
       throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
     let response:Response,data:Record<string,unknown>|null
     try{
@@ -425,6 +426,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
       mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
     checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'check_initialize',context,{operation,importId},signal),
+    checkOriginalInitialization:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>
+      mutate(owner,repo,'check_initialize',{actorId,branch},{operation,reconcileOnly:true},signal),
     publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
   })
