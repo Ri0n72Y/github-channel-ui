@@ -1,12 +1,12 @@
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stableActor, validateWriteCheck, WRITE_CHECK_ERROR, type WriteCheck, type WriteCheckScope } from '../../shared/src/write-check'
-import { uncertainWriteResult } from '../../shared/src/browser-http'
+import { uncertainWriteResult,requestState } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { validTopicRepository, loadInstalledTopicBatch, parseTopicYaml } from './domain.mjs'
 import { reconcileTopicDraft, sameTopicConfigBase, type TopicConfigBase } from './topic-config-draft'
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
 
 type Cursor = { readonly page: number; readonly offset: number }
 type ReadState = {
@@ -265,7 +265,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         if(saved.dirty){draftDirty.current=true;setDraft(saved.config)}
         else setDraft(sourceText.current)
       }else if(value.authenticated&&sessionRevision>0)setDraft(sourceText.current)
-      if(value.authenticated)actorDraft.current=null
+      if(value.authenticated&&(sessionCurrent.current||saved?.actor!==verified))actorDraft.current=null
     }).catch(() => {
       if (!abort.signal.aborted){sessionCurrent.current=false;setCanUseApp(false);setAppMessage('');actor.current=null;setActorId(null);setAuthenticated(false)}
     })
@@ -333,7 +333,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         setConfigError(failure.message)
         if(uncertainWriteResult(failure))setConfigUncertain(true)
         else try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setConfigUncertain(true)}
-        if([401,403,404,409].includes(failure.status??0))setCapability(null)
+        if(!uncertainWriteResult(failure)&&requestState(failure).startsWith('account_installation_'))emitSessionChanged()
+        else if([401,403,404,409].includes(failure.status??0))setCapability(null)
       }
     } finally {
       if(configAbort.current===abort)configAbort.current=null
@@ -419,6 +420,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
             '。请在 GitHub 核查后，明确点击“已核查，允许再次提交”。' :
             '。草稿已保留，请修改或稍后重试。'),
         }))
+        if(!unknown&&requestState(failure).startsWith('account_installation_'))emitSessionChanged()
       }
     } finally {
       if (writeAbort.current === controller) writeAbort.current = null

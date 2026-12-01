@@ -605,6 +605,8 @@ test('personal installation gate rejects all Venture mutations and management ca
    assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
    assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
   }
+  const feed=mockFetcher({personalStatus}),publication=createVentureConfigHandler({fetcher:feed.fetcher,publication:true})
+  const denied=await publication.fetch(http.post('/api/repo-feed',{...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}));const failure=await denied.json();assert.equal(failure.state,expected);assert.equal(failure.outcomeUnknown,false);assert.deepEqual(feed.calls.map(c=>c.path),['/user','/users/fixture-operator/installation']);assert.deepEqual(writes(feed.calls),[])
   const mock=mockFetcher({personalStatus}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
   const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=capability',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}));assert.equal((await response.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
  }

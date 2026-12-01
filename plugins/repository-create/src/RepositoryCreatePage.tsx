@@ -107,7 +107,8 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       const message=failure instanceof Error?failure.message:'创建结果尚未确认'
       if(state==='name_conflict'){setNameError(message);nameRef.current?.focus()}
       else{
-        if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
+        if(definitive&&state.startsWith('account_installation_'))session.refresh()
+        else if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
         setError(definitive?message:'创建结果尚未确认，请先在 GitHub 核查目标仓库。')
       }
     }finally{

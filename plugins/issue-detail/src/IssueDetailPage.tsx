@@ -14,8 +14,8 @@ import { loadIssueContent } from './load-issue.mjs'
 import { issueRequestError, issueRequestStatus, type GithubComment, type GithubIssue,
   type IssueDetailApi } from './service'
 import IssueDetailView from './IssueDetailView'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
-import { uncertainWriteResult, writePermissionDenied, requestStatus } from '../../shared/src/browser-http'
+import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
+import { uncertainWriteResult, writePermissionDenied, requestStatus,requestState } from '../../shared/src/browser-http'
 import type { FormNotice, IssueDetailViewActions, IssueDetailViewModel,
   LabourDraft, LabourField, PermissionView, QuoteReply } from './view-model'
 
@@ -383,7 +383,8 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       if(unknown)rememberTransaction(scope,kind,notice,true)
       else try{clearWriteCheck(ledger)}catch{setStorageError(WRITE_CHECK_ERROR)}
       setNotices(previous=>({...previous,[kind]:notice}))
-      if(writePermissionDenied(error)){
+      if(!unknown&&requestState(error).startsWith('account_installation_'))emitSessionChanged()
+      else if(writePermissionDenied(error)){
         setAuth({key:routeKey,status:requestStatus(error)===401?'anonymous':'denied',message:asIssueError(error).message,epoch:authRevision,readEpoch:reload})
         report(error)
       }
