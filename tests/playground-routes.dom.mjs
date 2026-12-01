@@ -247,21 +247,21 @@ test('Config registered route isolates draft and late write result between repos
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
-    await expectLoaded(view.host,/提交 Config 变更/,'alpha editor')
+    await expectLoaded(view.host,/提交设置/,'alpha editor')
     const field=view.host.querySelector('textarea')
     const draft=field.value+'\n# alpha-only edit'
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,draft)
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
-    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交 Config 变更')
+    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交设置')
     assert.ok(submit&&!submit.disabled)
     await act(async()=>submit.click())
     assert.equal(writes.length,1)
     assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
     assert.equal(writes[0].write,'1')
     await act(async()=>view.host.querySelector('#target-nav').click())
-    await expectLoaded(view.host,/提交 Config 变更/,'beta editor')
+    await expectLoaded(view.host,/提交设置/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
     assert.equal(view.host.querySelector('textarea').value,betaText)
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))

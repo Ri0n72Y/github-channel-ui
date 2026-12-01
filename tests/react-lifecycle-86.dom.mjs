@@ -324,18 +324,18 @@ test('Config preserves a dirty draft across permission reads, rejects stale writ
  const confirm=window.confirm
  try{
   await act(async()=>input(app.host.querySelector('textarea'),draft))
-  assert.equal(buttonWith(app.host,'提交 Config 变更').disabled,false)
+  assert.equal(buttonWith(app.host,'提交设置').disabled,false)
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()
   assert.equal(app.host.querySelector('textarea').value,draft)
-  assert.equal(buttonWith(app.host,'提交 Config 变更').disabled,false)
+  assert.equal(buttonWith(app.host,'提交设置').disabled,false)
   snapshot={...snapshot,headSha:'d'.repeat(40)}
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()
   assert.equal(app.host.querySelector('textarea').value,draft)
   assert.match(app.host.textContent,/GitHub 配置版本已变化/)
-  assert.equal(buttonWith(app.host,'提交 Config 变更').disabled,true)
-  await act(async()=>buttonWith(app.host,'提交 Config 变更').click())
+  assert.equal(buttonWith(app.host,'提交设置').disabled,true)
+  await act(async()=>buttonWith(app.host,'提交设置').click())
   const reads=j.requests.length
   window.confirm=()=>false
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
@@ -346,12 +346,12 @@ test('Config preserves a dirty draft across permission reads, rejects stale writ
   nextRead=()=>delay.promise
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
   await flush()
-  assert.ok(!buttonWith(app.host,'提交 Config 变更')||buttonWith(app.host,'提交 Config 变更').disabled)
+  assert.ok(!buttonWith(app.host,'提交设置')||buttonWith(app.host,'提交设置').disabled)
   delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}))
   await flush()
   assert.match(app.host.textContent,/GitHub temporarily unavailable/)
   assert.equal(app.host.querySelector('textarea').value,draft)
-  assert.ok(buttonWith(app.host,'提交 Config 变更').disabled)
+  assert.ok(buttonWith(app.host,'提交设置').disabled)
   nextRead=null
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
   await flush()
@@ -369,7 +369,7 @@ test('Config definitive rejection preserves draft; a maintenance PR persists the
   if(attempt===2)return Response.json({state:'stale_preview',error:'Conflict',outcomeUnknown:false},{status:409})
   return Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/repo/pull/88'})
  }})
- const {app}=j,save=()=>buttonWith(app.host,'提交 Config 变更')
+ const {app}=j,save=()=>buttonWith(app.host,'提交设置')
  try{
   const draft=snapshot.configText+'\n# reviewed change'
   await act(async()=>input(app.host.querySelector('textarea'),draft))
@@ -493,7 +493,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
      : Response.json({state:'ready',createdLabels:['channel:review'],removedAssociations:1})
   })
   const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api,owner:'sample',repo:'repo'})
-  const save=()=>buttonWith(app.host,'提交 Config 变更')
+  const save=()=>buttonWith(app.host,'提交设置')
   const sync=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('确认并执行 Label 同步'))
   const checkbox=()=>app.host.querySelector('input[type="checkbox"]')
   const unlock=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('解除锁定并重新读取'))
@@ -2178,6 +2178,8 @@ test('RepoPanel publication uses the dedicated route and leaves list reads and d
 test('dedicated publication invalidates authorization and pending writes on session change',async()=>{
  for(const storageDenied of [false,true]){
   localStorage.removeItem(publishKey)
+  // Each storage mode is an independent scenario; retain the lock throughout its session transitions.
+  window.sessionStorage.clear()
   const pending=deferred()
   let authenticated=true,reads=0,signal,posts=0
   const proto=Object.getPrototypeOf(localStorage),original=proto.setItem
@@ -2239,8 +2241,7 @@ test('dedicated publication invalidates authorization and pending writes on sess
    await session(true)
    assert.match(page.host.textContent,/发布结果尚未确认/)
    assert.equal(page.host.querySelector('form'),null)
-   if(storageDenied)assertCopyable()
-   else assertCopyable()
+   assertCopyable()
    assert.equal(posts,1)
    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),storageDenied?
     {title:'Older title',description:'Older body'}:{title:'Review',description:'Preserve draft'})
@@ -2430,7 +2431,7 @@ test('unconfirmed Config does not expose management configuration even with affi
  try{
   assert.match(j.app.host.textContent,/当前账号未确认管理权限/)
   assert.equal(j.app.host.querySelector('#repo-config-source'),null)
-  assert.equal(buttonWith(j.app.host,'提交 Config 变更'),undefined)
+  assert.equal(buttonWith(j.app.host,'提交设置'),undefined)
   assert.equal(buttonWith(j.app.host,'确认并执行 Label 同步'),undefined)
   assert.deepEqual(j.posts(),[])
  }finally{await j.app.close()}
@@ -2970,7 +2971,7 @@ test('Venture invalid source stays read only despite capability and valid replac
  try{
   assert.equal(j.app.host.querySelector('textarea').readOnly,true)
   assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/blob/'+snapshot.headSha+'/venture.config.yaml"]'))
-  assert.equal(buttonWith(j.app.host,'提交 Config 变更'),undefined)
+  assert.equal(buttonWith(j.app.host,'提交设置'),undefined)
   assert.equal(buttonWith(j.app.host,'确认并执行 Label 同步'),undefined)
   assert.equal(j.posts().length,0)
  }finally{await j.app.close()}
