@@ -68,7 +68,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     if(actor.current)actorDraft.current={actor:actor.current,...currentDraft.current}
     actor.current=null;setActorId(null)
     setReportChecked('');setConfigChecked('');setLedgerError({report:'',config:''})
-    setConfigResult(null);setConfigReceipt('');setConfigError('');setConfigUncertain(false);pendingConfigBase.current=null
+    setConfigResult(null);setConfigReceipt('');setConfigError('');setConfigPermissionError('');setConfigUncertain(false);pendingConfigBase.current=null
     activeCapabilityScope.current=''
     sessionCurrent.current=false;setCanUseApp(false);setAppMessage('')
     sessionAbort.current?.abort()
@@ -87,6 +87,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const [draft,setDraft] = useState('')
   const [configResult,setConfigResult] = useState<TopicConfigResult|null>(null)
   const [configError,setConfigError] = useState('')
+  const [configPermissionError,setConfigPermissionError]=useState('')
   const [savingConfig,setSavingConfig] = useState(false)
   const [configUncertain,setConfigUncertain] = useState(false)
   const configAbort = useRef<AbortController|null>(null)
@@ -102,7 +103,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const capabilityScope=JSON.stringify([owner,repo,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
   const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
   const reportScope:WriteCheckScope|null=stableActor(actorId)?{actor:actorId,owner,repo,kind:'topic-report'}:null
-  const configScope:WriteCheckScope|null=stableActor(actorId)&&state.snapshot?{actor:actorId,owner,repo,kind:'topic-config',branch:state.snapshot.defaultBranch}:null
+  const configScope:WriteCheckScope|null=configOnly&&stableActor(actorId)&&state.snapshot?{actor:actorId,owner,repo,kind:'topic-config',branch:state.snapshot.defaultBranch}:null
   const reportKey=reportScope?JSON.stringify([actorId,owner.toLowerCase(),repo.toLowerCase(),sessionRevision]):''
   const configKey=configScope?JSON.stringify([reportKey,configScope.branch]):''
   const reportReady=!!reportKey&&reportChecked===reportKey&&!ledgerError.report
@@ -150,13 +151,13 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     if(!sessionCurrent.current||!authenticated||!configReady||!configScope||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
     capabilityAbort.current?.abort()
     const abort=new AbortController();capabilityAbort.current=abort
-    setCapability(null);setCheckingCapability(true);setConfigError('')
+    setCapability(null);setCheckingCapability(true);setConfigPermissionError('')
     try{
       const value=await api.getConfigCapability(route,abort.signal,configScope.actor)
       if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
       if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
       setCapability({scope:capabilityScope,value})
-    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){setConfigError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){setConfigPermissionError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}
     finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
   }
   useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>capabilityAbort.current?.abort()},[capabilityScope])
@@ -336,7 +337,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         if(uncertainWriteResult(failure))setConfigUncertain(true)
         else try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setConfigUncertain(true)}
         if(!uncertainWriteResult(failure)&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))emitSessionChanged()
-        else if([401,403,404,409].includes(failure.status??0))setCapability(null)
+        else if([401,403,404,409].includes(failure.status??0)){setCapability(null);setConfigPermissionError(failure.message)}
       }
     } finally {
       if(configAbort.current===abort)configAbort.current=null
@@ -447,14 +448,14 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       setDraft(next)
     }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
     configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
-    configPending={savingConfig} configError={ledgerError.config||configError} configResult={configResult}
+    configPending={savingConfig} configPermissionError={ledgerError.config||configPermissionError} configError={ledgerError.config||configError} configResult={configResult}
     configReceipt={configReceipt} writeCheckError={ledgerError.report|| (authenticated&&!actorId?'当前会话缺少已验证的稳定 GitHub 身份，暂不能提交。':'')}
     configUncertain={configUncertain}
     configAwaitingMerge={pendingConfigBase.current !== null}
     onConfigRecheck={() => setRevision(value=>value+1)}
     onConfigSave={() => { void saveTopicConfig() }}
     onConfirmConfigUnknown={() => {
-      if(!configScope||!configReady||actor.current!==configScope.actor||configAbort.current)return
+      if(!canManage||!configScope||!configReady||actor.current!==configScope.actor||configAbort.current)return
       try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));return}
       pendingConfigBase.current=null;setConfigUncertain(false);setConfigError('');setConfigResult(null);setCapability(null)
     }}

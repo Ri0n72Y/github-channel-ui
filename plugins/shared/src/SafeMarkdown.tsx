@@ -9,7 +9,7 @@ const safeMedia = (value: string) => {
   const url = safeLink(value)
   return url?.startsWith('https://') ? url : null
 }
-function Inline({ source }: { source: string }) {
+function Inline({ source, interactive = true }: { source: string; interactive?:boolean }) {
   const pattern = /(\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_|\x60([^\x60]+)\x60)/g
   const output: ReactNode[] = []
   let from = 0, match: RegExpExecArray | null
@@ -18,7 +18,7 @@ function Inline({ source }: { source: string }) {
     const key = match.index
     if (match[2] !== undefined) {
       const href = safeLink(match[3])
-      output.push(href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer">{match[2]}</a> : match[2])
+      output.push(href && interactive ? <a key={key} href={href} target="_blank" rel="noopener noreferrer">{match[2]}</a> : match[2])
     } else if (match[4] || match[5]) output.push(<strong key={key}>{match[4] || match[5]}</strong>)
     else if (match[6]) output.push(<del key={key}>{match[6]}</del>)
     else if (match[7] || match[8]) output.push(<em key={key}>{match[7] || match[8]}</em>)
@@ -46,26 +46,27 @@ function VideoBlock({ url }: { url: string }) {
     <a href={href} target="_blank" rel="noopener noreferrer">打开视频</a></aside>
 }
 /** @summary Preserve inline media order without executing embedded HTML or unsafe links. */
-function Paragraph({ source }: { source: string }) {
+function Paragraph({ source, compact=false, interactive=true }: { source: string;compact?:boolean;interactive?:boolean }) {
   const pattern = /(!\[([^\]]*)\]\(([^)\s]+)\)|@\[video\]\(([^)\s]+)\))/g
   const pieces: ReactNode[] = []
   let from = 0, match: RegExpExecArray | null
   while ((match = pattern.exec(source))) {
-    if (match.index > from) pieces.push(<span key={'text-' + from}><Inline source={source.slice(from, match.index)} /></span>)
-    pieces.push(match[4] !== undefined
+    if (match.index > from) pieces.push(<span key={'text-' + from}><Inline source={source.slice(from, match.index)} interactive={interactive}/></span>)
+    pieces.push(compact ? <span key={'media-'+match.index}>{match[4]!==undefined?'视频':match[2]||'图片'}</span> : match[4] !== undefined
       ? <VideoBlock key={'v-' + match.index} url={match[4]} />
       : <ImageBlock key={'i-' + match.index} url={match[3]} alt={match[2]} />)
     from = pattern.lastIndex
   }
-  if (from < source.length) pieces.push(<span key={'text-' + from}><Inline source={source.slice(from)} /></span>)
+  if (from < source.length) pieces.push(<span key={'text-' + from}><Inline source={source.slice(from)} interactive={interactive}/></span>)
   return <div className={styles.paragraph}>{pieces}</div>
 }
 /** @summary Render a deliberately small safe Markdown subset for the original Issue body. */
-export function SafeMarkdown({ body, preview = false, article = false }: {
-  body: string; preview?: boolean; article?: boolean
+export function SafeMarkdown({ body, preview = false, article = false, compact=false, interactive=true, preserveHardBreaks=false }: {
+  body: string; preview?: boolean; article?: boolean; compact?:boolean; interactive?:boolean; preserveHardBreaks?:boolean
 }) {
   const lines = body.replace(/\r\n?/g, '\n').split('\n')
   const blocks: ReactNode[] = []
+  const paragraph=(parts:string[])=>parts.map((part,index)=>{const hard=preserveHardBreaks&&/(?: {2,}|\\\\)$/.test(part);return part.trim().replace(preserveHardBreaks&&hard?/\\\\$/:/$^/,'')+(index===parts.length-1?'':hard?'\n':' ')}).join('')
   for (let i = 0; i < lines.length;) {
     const s = lines[i].trim()
     if (!s) { i++; continue }
@@ -81,15 +82,15 @@ export function SafeMarkdown({ body, preview = false, article = false }: {
     const heading = /^(#{1,6})\s+(.+)$/.exec(s)
     if (heading) {
       const level = heading[1].length
-      const content = <Inline source={heading[2]} />
+      const content = <Inline source={heading[2]} interactive={interactive}/>
       blocks.push(<div key={blocks.length} role="heading" aria-level={level} className={styles.heading}>{content}</div>)
       i++; continue
     }
     if (/^(?:---+|___+|\*\*\*+)$/.test(s)) { blocks.push(<hr key={blocks.length} />); i++; continue }
     if (/^>\s?/.test(s)) {
       const quote: string[] = []
-      while (i < lines.length && /^>\s?/.test(lines[i].trim())) quote.push(lines[i++].trim().replace(/^>\s?/, ''))
-      blocks.push(<blockquote key={blocks.length}><Paragraph source={quote.join(' ')} /></blockquote>)
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) quote.push(lines[i++].trimStart().replace(/^>\s?/, ''))
+      blocks.push(<blockquote key={blocks.length}><Paragraph source={paragraph(quote)} compact={compact} interactive={interactive}/></blockquote>)
       continue
     }
     const list = /^([-*+]|\d+\.)\s+(.+)$/.exec(s)
@@ -100,14 +101,14 @@ export function SafeMarkdown({ body, preview = false, article = false }: {
         if (!item || /^\d/.test(item[1]) !== ordered) break
         entries.push(item[2]); i++
       }
-      const nodes = entries.map((value, index) => <li key={index}><Paragraph source={value} /></li>)
+      const nodes = entries.map((value, index) => <li key={index}><Paragraph source={value} compact={compact} interactive={interactive}/></li>)
       blocks.push(ordered ? <ol key={blocks.length}>{nodes}</ol> : <ul key={blocks.length}>{nodes}</ul>)
       continue
     }
-    const para = [s]; i++
+    const para = [lines[i]]; i++
     while (i < lines.length && lines[i].trim() &&
-      !/^(?:#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|\x60{3,}|~{3,})/.test(lines[i].trim())) para.push(lines[i++].trim())
-    blocks.push(<Paragraph key={blocks.length} source={para.join(' ')} />)
+      !/^(?:#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|\x60{3,}|~{3,})/.test(lines[i].trim())) para.push(lines[i++])
+    blocks.push(<Paragraph key={blocks.length} source={paragraph(para)} compact={compact} interactive={interactive}/>)
   }
   const className = [styles.markdown, preview && styles.preview, article && styles.article].filter(Boolean).join(' ')
   return <div className={className}>{blocks}</div>

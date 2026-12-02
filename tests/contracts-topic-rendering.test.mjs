@@ -47,7 +47,7 @@ test('B1-1 incomplete GitHub Search renders retryable failure, never an empty re
   assert.match(html, /GitHub Topic Search 结果不完整/)
   assert.match(html, /重新加载/)
   assert.doesNotMatch(html, /aria-label="刷新项目"/)
-  assert.doesNotMatch(html, /当前可访问搜索范围没有符合配置的项目/)
+  assert.doesNotMatch(html, /暂无项目/)
   assert.doesNotMatch(html, /1000 条可访问上限/)
 })
 
@@ -57,5 +57,5 @@ test('initial project loading uses the same Masonry items and accessible status 
  const html=render({loading:true})
  assert.match(html,/role="status" aria-label="正在加载项目"/)
  assert.equal((html.match(/data-topic-masonry-item=""/g)||[]).length,5)
- assert.doesNotMatch(html,/role="listitem"/)
+ assert.doesNotMatch(html,/role="listitem"|暂无项目/)
 })

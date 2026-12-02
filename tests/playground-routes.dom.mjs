@@ -276,7 +276,7 @@ test('Config registered route isolates draft and late write result between repos
     assert.deepEqual(unexpected,[])
   }finally{await view?.close();await runtime.dispose()}
 })
-test('Topic registered source route clears old draft and aborts previous metadata on repository change',async()=>{
+test('Topic registered public source route hides management and aborts previous metadata on repository change',async()=>{
   const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
   const snapshot=repo=>({repository:{owner:'sample',name:repo,full_name:'sample/'+repo,html_url:'https://github.com/sample/'+repo},
     readme:'# '+repo+' activity',coverUrl:null,config:{topic:repo,whitelist:false},configState:'ready',
@@ -297,24 +297,20 @@ test('Topic registered source route clears old draft and aborts previous metadat
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/alpha']},h(Controls),h(App,{ui:runtime.ui})))
-    await expectLoaded(view.host,/当前可访问搜索范围没有符合配置的项目/,'alpha loaded')
-    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())
-    const field=view.host.querySelector('textarea')
-    await act(async()=>{
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'topic: local-alpha\n')
-      field.dispatchEvent(new Event('input',{bubbles:true}))
-    })
+    await expectLoaded(view.host,/暂无项目/,'alpha loaded')
+    assert.doesNotMatch(view.host.textContent,/检查活动管理权限|活动配置预览|Topic 配置|活动管理 · 项目配置/)
+    assert.equal(view.host.querySelector('textarea'),null)
     await act(async()=>view.host.querySelector('[aria-label="刷新项目"]').click())
     assert.ok(oldSignal)
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/beta activity/,'beta loaded')
     assert.equal(oldSignal.aborted,true)
     assert.equal(view.host.querySelector('textarea'),null)
-    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
     await act(async()=>resolveOld(snapshot('alpha')))
     assert.doesNotMatch(view.host.textContent,/alpha activity/)
     assert.equal(view.host.querySelector('textarea'),null)
-    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
   }finally{await view?.close();await runtime.dispose()}
 })
 
@@ -712,16 +708,16 @@ test('registered configuration routes keep real parent links and local read reco
   await expectLoaded(view.host,/controlled Topic read failure/,'Topic controlled error')
   check('活动设置',['/sample/repo','/sample/repo/config'])
   const retry=view.host.querySelector('button[aria-label="重新读取活动配置"]')
-  assert.ok(retry.closest('section').textContent.includes('活动配置状态'))
+  assert.equal(retry.closest('section').getAttribute('aria-label'),'活动权限核验')
   await act(async()=>retry.click())
-  await expectLoaded(view.host,/Topic YAML|topics.config.yaml/,'Topic read recovery')
+  await expectLoaded(view.host,/登录 GitHub 后核验活动管理权限/,'Topic read recovery')
   assert.equal(topicReads,2);assert.equal(searches,0)
   assert.deepEqual(topicTargets,['sample/repo','sample/repo'])
   for(const owner of ['topic','ToPiC']){
    for(const [kind,current,loaded] of [
     ['labourchain','劳动协作',/现有配置：已配置/],
     ['venture','项目互动',/查看技术详情/],
-    ['topic','活动设置',/Topic YAML|topics.config.yaml/],
+    ['topic','活动设置',/登录 GitHub 后核验活动管理权限/],
    ]){
     const project='/'+owner+'/demo'
     const collision=await mounted(h(MemoryRouter,{initialEntries:[project+'/config/'+kind]},h(App,{ui:runtime.ui})))

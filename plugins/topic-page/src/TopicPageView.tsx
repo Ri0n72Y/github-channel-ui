@@ -18,7 +18,7 @@ export type TopicPageViewProps = {
   canLoadMore?: boolean; loadingMore?: boolean; moreError?: TopicPageError | null;
   sentinelRef?: RefObject<HTMLDivElement | null>; onLoadMore?: () => void;
   draft?: string; authenticated?: boolean; appAllowed?:boolean; appMessage?:string; configPending?: boolean; configAllowed?:boolean; configChecking?:boolean; onConfigCheck?:()=>void;
-  configError?: string; configResult?: TopicConfigResult | null; configUncertain?: boolean;
+  configError?: string; configPermissionError?:string; configResult?: TopicConfigResult | null; configUncertain?: boolean;
   configReceipt?:string;writeCheckError?:string;
   configAwaitingMerge?: boolean; onConfigRecheck?: () => void;
   onDraftChange?: (value: string) => void; onConfigSave?: () => void;
@@ -40,7 +40,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
   const base = githubIssuesUrl + '/new'
   const login = '/api/github-login?return_to=' + encodeURIComponent(
     props.configOnly?'/'+props.owner+'/'+props.repo+'/config/topic':'/topic/' + props.owner + '/' + props.repo)
-  const editor=props.snapshot && <TopicConfigEditor
+  const editor=props.configAllowed && props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? ''}
         authenticated={props.authenticated === true} appAllowed={props.appAllowed===true} appMessage={props.appMessage} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
         pending={props.configPending === true} uncertain={props.configUncertain === true}
@@ -55,10 +55,13 @@ export default function TopicPageView(props: TopicPageViewProps) {
     return <main className={styles.configOnlyPage}>
       <nav className={styles.configBreadcrumb} aria-label="面包屑"><RepositoryLink to={project}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={project+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">活动设置</span></nav>
       <header className={styles.configHeader}><p>{props.owner}/{props.repo}</p><h1>活动设置</h1></header>
-      <section className={styles.configReadPanel} aria-labelledby="topic-read-heading">
-        <div className={styles.configReadHead}><h2 id="topic-read-heading">活动配置状态</h2><button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" onClick={props.onRetry}><span aria-hidden="true">↻</span></button></div>
+      <section className={styles.configReadPanel} aria-label={props.configAllowed?"活动配置状态":"活动权限核验"}>
+        {props.configAllowed&&<h2>活动配置状态</h2>}
+        {props.configAllowed||props.error?<button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" onClick={props.onRetry}><span aria-hidden="true">↻</span><span>重新加载</span></button>:null}
+        {!props.configAllowed&&!props.loading&&!props.error&&(!props.authenticated?<a href={login}>登录 GitHub 后核验活动管理权限</a>:!props.appAllowed?<p role="status">{props.appMessage||'个人 APP 安装状态待确认。'}</p>:<button type="button" disabled={props.configChecking} onClick={props.onConfigCheck}>{props.configChecking?'正在核验活动管理权限…':'检查活动管理权限'}</button>)}
+        {!props.configAllowed&&props.configPermissionError&&<p role="alert">{props.configPermissionError}</p>}
         {props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
-        {props.snapshot&&!props.loading&&<p>{props.snapshot.defaultBranch} · {props.snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</p>}
+        {props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.defaultBranch} · {props.snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</p>}
       </section>
       {editor}
     </main>
@@ -84,8 +87,8 @@ export default function TopicPageView(props: TopicPageViewProps) {
         <div className={styles.empty} role="status">
           活动项目尚未初始化。请联系活动管理者。
         </div> :
-        !props.loading && !props.error && props.projects.length === 0 &&
-        <div className={styles.empty}>当前可访问搜索范围没有符合配置的项目。</div>}
+        !props.loading && !props.error && !props.windowExhausted && !props.canLoadMore && !props.moreError && props.projects.length === 0 &&
+        <div className={styles.empty}>暂无项目</div>}
       {props.projects.length > 0 && <TopicMasonry projects={props.projects}/>}
       {props.moreError && <p role="alert" className={styles.errorText}>
         加载更多失败：{props.moreError.message}
@@ -100,8 +103,8 @@ export default function TopicPageView(props: TopicPageViewProps) {
     {props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
     {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">打开已创建 Issue</a></p>}
     {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
-    {props.snapshot && <details className={styles.configDisclosure}>
-      <summary>{props.appAllowed?'活动管理 · 项目配置':'活动配置预览'}</summary>
+    {props.configAllowed && props.snapshot && <details className={styles.configDisclosure}>
+      <summary>活动管理 · 项目配置</summary>
       {editor}
     </details>}
     {props.report.open && <TopicReportDialog

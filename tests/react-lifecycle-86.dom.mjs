@@ -1493,7 +1493,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   }
   throw Error('Unexpected Topic HTTP request: '+address)
  }))
- const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{owner:'sample',repo:'repo',api})
+ const app=await mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{owner:'sample',repo:'repo',api,configOnly:true})
  const field=()=>app.host.querySelector('#topic-config-yaml')
  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
  const save=()=>button('确认提交配置')
@@ -2746,7 +2746,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
   if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json({error:'permission revoked'},{status:403})}
   throw Error('Unexpected '+address)
  })
- const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const app=await mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{api,configOnly:true})
  const field=()=>app.host.querySelector('#topic-config-yaml')
  const check=async()=>{await act(async()=>buttonWith(app.host,'检查活动管理权限').click());await flush()}
  try{
@@ -2761,10 +2761,10 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
   await act(async()=>input(field(),'topic: changed\n'))
   await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
   assert.equal(field(),null);assert.match(app.host.textContent,/permission revoked/)
-  assert.match(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/topic: changed/)
+  assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
   await check();assert.equal(field().value,'topic: changed\n')
   actor='alice';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.equal(field(),null);assert.doesNotMatch(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/topic: changed/)
+  assert.equal(field(),null);assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null);await check();assert.doesNotMatch(field().value,/topic: changed/)
   assert.equal(writes,1)
  }finally{await app.close()}
 })
@@ -2832,7 +2832,7 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json(configResponse)}
   throw Error('Unexpected '+address)
  })
- const mountTopic=()=>mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const mountTopic=()=>mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{api,configOnly:true})
  let app=await mountTopic()
  const authorize=async()=>{await act(async()=>buttonWith(app.host,'检查活动管理权限').click());await flush()}
  try{
@@ -2841,13 +2841,14 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
   assert.equal(writes,1)
   assert.equal(app.host.querySelector('#topic-config-yaml'),null)
-  assert.match(app.host.textContent,/permission denied/)
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
+  await authorize();assert.match(app.host.textContent,/permission denied/)
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'))
   assert.doesNotMatch(Object.keys(window.sessionStorage).map(k=>window.sessionStorage.getItem(k)).join(' '),/private-draft/)
   await app.close();app=null;login='renamed';app=await mountTopic()
   assert.doesNotMatch(app.host.textContent,/private-draft/)
-  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'))
-  await authorize();assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
+  await authorize();assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'));assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
   await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
   assert.equal(writes,1);await authorize()
   assert.equal(buttonWith(app.host,'确认提交配置').disabled,false)
@@ -2867,8 +2868,9 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
    assert.equal(writes,before+1)
    assert.equal(app.host.querySelector('a[href^="https://github.com/sample/other/"]'),null)
    assert.equal(app.host.querySelector('#topic-config-yaml'),null)
-   assert.match(app.host.textContent,/来源无法确认/)
-   assert.match(app.host.querySelector('[aria-label="Topic YAML 只读预览"]').textContent,/retained-draft/)
+   assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
+   await authorize();assert.match(app.host.textContent,/来源无法确认/)
+   assert.match(app.host.querySelector('#topic-config-yaml').value,/retained-draft/)
    assert.deepEqual(readWriteCheck(scope),{state:'pending'})
    await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
    assert.equal(writes,before+1)
