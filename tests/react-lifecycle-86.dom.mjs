@@ -1241,12 +1241,12 @@ test('Members full cards preserve stored order, complete profile content, safe l
    avatarUrl:'https://example.com/avatar.png',links:[{label:'Portfolio',url:'https://example.com/portfolio'},{label:'Notes',url:'https://example.com/notes'}]},
    {id:'a',name:'Ada'}]
  const reads=[],checks=[]
- let allowed=false
+ let allowed=false,capabilityActor=2
  const api={
    getHome:async(o,r,b)=>{reads.push(b);return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r},
       branch:b,venture:{state:'ready',branch:'main'},team:{state:'ready',members},readme:{state:'missing'}}},
    getCapability:async(o,r,b)=>{checks.push(b);if(!allowed)throw Error('temporary capability error')
-      return {user:{login:'operator'},mode:'direct',branch:'main'}},
+      return {user:{id:capabilityActor,login:'operator'},mode:'direct',branch:'main'}},
  }
  let app
  try{
@@ -1271,6 +1271,11 @@ test('Members full cards preserve stored order, complete profile content, safe l
    assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
    assert.match(app.host.textContent,/登记权限暂无法验证/)
    allowed=true
+   await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试检查').click())
+   await flush()
+   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
+   assert.match(app.host.textContent,/当前身份或分支不匹配/)
+   capabilityActor=1
    await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试检查').click())
    await flush()
    assert.ok(app.host.querySelector('a[href="/sample/repo/members/register"]'))
