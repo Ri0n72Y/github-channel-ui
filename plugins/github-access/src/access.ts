@@ -1,6 +1,6 @@
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 
-import { browserRequest, readResponse, requestState, requestStatus, responseObject, record, type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest, readResponse, readScopedResponse, requestState, requestStatus, responseObject, record, type RequestFailure, type RequestFn } from '../../shared/src/browser-http'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 
 const accessStates = ['repo_access_required','repository_unavailable','installation_suspended',
@@ -18,12 +18,16 @@ export function officialActionUrl(value:unknown):string|undefined {
 export function loginHref(path:string) {
   return '/api/github-login?'+new URLSearchParams({return_to:validLoginReturnPath(path)})
 }
-export type AccessResult = {state:RepoAccessReason|'connected'|'login_required'|'rate_limited'|'probe_error'; actionUrl?:string}
+export type AccessResult = {state:RepoAccessReason|'connected'|'login_required'|'account_installation_required'|'account_installation_suspended'|'account_installation_unknown'|'rate_limited'|'probe_error'; actionUrl?:string;retryAfter?:string;rateLimitReset?:string}
 export async function inspectRepoAccess(owner:string,repo:string,signal:AbortSignal,request:RequestFn=browserRequest):Promise<AccessResult> {
   try {
-    if(!await readSessionStatus(signal,request))return {state:'login_required'}
-    if(signal.aborted)throw new DOMException('Aborted','AbortError')
-    const {body}=await readResponse(request,'/api/github-installation-probe?'+new URLSearchParams({owner,repo}),signal)
+    const app=await readAppSession(signal,request)
+    signal.throwIfAborted()
+    if(!app.authenticated)return {state:'login_required'}
+    if(app.installation==='not_installed')return {state:'account_installation_required',...(app.actionUrl?{actionUrl:app.actionUrl}:{})}
+    if(app.installation==='suspended')return {state:'account_installation_suspended'}
+    if(app.installation!=='installed'||app.actor===null)return {state:'account_installation_unknown'}
+    const body=await readAccessFlight(request,'recovery',owner,repo,app.actor,signal)
     const result=responseObject(body)
     if(result.state!=='repository_unavailable' && (typeof result.repository!=='string' ||
         result.repository.toLowerCase()!==(owner+'/'+repo).toLowerCase()))return {state:'probe_error'}
@@ -33,7 +37,8 @@ export async function inspectRepoAccess(owner:string,repo:string,signal:AbortSig
     return {state:'probe_error'}
   }catch(error){
     if(signal.aborted)throw error
-    return {state:requestStatus(error)===401?'login_required':requestStatus(error)===429?'rate_limited':'probe_error'}
+    if(requestStatus(error)===429){const limited=error as RequestFailure;return {state:'rate_limited',...(limited.retryAfter?{retryAfter:limited.retryAfter}:{}),...(limited.rateLimitReset?{rateLimitReset:limited.rateLimitReset}:{})}}
+    return {state:requestStatus(error)===401?'login_required':'probe_error'}
   }
 }
 type PendingSession = { controller:AbortController; promise:Promise<unknown>; users:number }
@@ -127,4 +132,55 @@ export function appSessionMessage(session:AppSession):string{
   if(session.installation==='suspended')return '个人 APP 安装已暂停，恢复后请重试。'
   if(session.retryAfter)return '安装状态暂无法确认，请至少等待 '+session.retryAfter+' 秒后重试。'
   return '暂时无法确认个人 APP 安装状态，请重试。'
+}
+
+/** Narrow actor-scoped reads: share only pending verification or recovery, never the result. */
+type AccessFlight={controller:AbortController;promise:Promise<unknown>;users:number}
+const accessFlights=new WeakMap<RequestFn,Map<string,AccessFlight>>()
+function readAccessFlight(request:RequestFn,purpose:'verify'|'recovery',owner:string,repo:string,actor:number,signal:AbortSignal):Promise<unknown>{
+  if(signal.aborted)return Promise.reject(new DOMException('Aborted','AbortError'))
+  const key=JSON.stringify([purpose,actor,owner.toLowerCase(),repo.toLowerCase()])
+  let flights=accessFlights.get(request)
+  if(!flights){flights=new Map();accessFlights.set(request,flights)}
+  const entries=flights
+  let flight=entries.get(key)
+  if(!flight||flight.controller.signal.aborted){
+    const controller=new AbortController()
+    const next:AccessFlight={controller,promise:Promise.resolve(null),users:0}
+    const unsubscribe=subscribeSessionChanged(()=>controller.abort())
+    const url=(purpose==='verify'?'/api/github-verify?':'/api/github-installation-probe?')+new URLSearchParams({owner,repo})
+    next.promise=readScopedResponse(request,key,url,controller.signal).then(({body})=>{
+      controller.signal.throwIfAborted()
+      return body
+    }).finally(()=>{
+      unsubscribe()
+      if(entries.get(key)===next)entries.delete(key)
+    })
+    entries.set(key,next);flight=next
+  }
+  const active=flight
+  active.users++
+  return new Promise((resolve,reject)=>{
+    let done=false
+    const finish=(callback:()=>void)=>{
+      if(done)return
+      done=true
+      signal.removeEventListener('abort',cancel)
+      active.controller.signal.removeEventListener('abort',cancel)
+      active.users--
+      callback()
+      if(active.users===0&&entries.get(key)===active){entries.delete(key);active.controller.abort()}
+    }
+    const cancel=()=>finish(()=>reject(new DOMException('Aborted','AbortError')))
+    signal.addEventListener('abort',cancel,{once:true})
+    active.controller.signal.addEventListener('abort',cancel,{once:true})
+    active.promise.then(value=>finish(()=>resolve(value)),error=>finish(()=>reject(error)))
+    if(signal.aborted||active.controller.signal.aborted)cancel()
+  })
+}
+export async function readRepositoryVerification(request:RequestFn,owner:string,repo:string,signal:AbortSignal,actor?:number){
+  // Legacy explicit service callers retain their original API; formal routes supply a verified session actor.
+  if(actor===undefined)return (await readResponse(request,'/api/github-verify?'+new URLSearchParams({owner,repo}),signal)).body
+  if(!Number.isSafeInteger(actor)||actor<=0)throw Error('当前 GitHub 账号无法确认')
+  return readAccessFlight(request,'verify',owner,repo,actor,signal)
 }

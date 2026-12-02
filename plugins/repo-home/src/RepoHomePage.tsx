@@ -1,3 +1,5 @@
+import {parseReadFailureDetails,record,type ReadFailureDetails} from '../../shared/src/browser-http'
+import {retainSessionSnapshot} from '../../github-access/src/access'
 import { repoIssuesApi } from '../../repo-issues/src/api'
 import { useRepositoryParticipation, type ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
@@ -55,10 +57,12 @@ export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeT
 }
 function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
+  useEffect(()=>retainSessionSnapshot(),[owner,repo])
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
   const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch??'')
   const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
+  const [homeFailure,setHomeFailure]=useState<ReadFailureDetails|null>(null)
   const [preferenceError,setPreferenceError]=useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [loadedFeed,setFeed]=useState<{scope:string;revision:number;value:RepoFeedPage}|null>(null)
@@ -66,6 +70,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const [feedRevision,setFeedRevision]=useState(0)
+  const manualFeedScope=useRef<string|null>(null)
   const scope=JSON.stringify([owner,repo,branch,generation])
   const data=loaded?.scope===scope?loaded.data:null
   const feed=loadedFeed?.scope===scope&&loadedFeed.revision===feedRevision?loadedFeed.value:null
@@ -75,7 +80,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const readUncertain=Object.values(values).includes('unknown')
   const participation=useRepositoryParticipation(issueApi,owner,repo,scope,Boolean(data)&&readInstalled)
   const admin=Boolean(data)&&readInstalled&&participation.admin
-  const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin)
+  const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin,participation.actor??undefined)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const [layout, setLayout] = useState<ReturnType<typeof titleLayout>>('small')
   const titleCard = useRef<HTMLDivElement>(null)
@@ -91,13 +96,13 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }, [projectReady])
   useEffect(() => {
     const controller = new AbortController()
-    setHomeLoading(true); setHomeError('')
+    setHomeLoading(true); setHomeError('');setHomeFailure(null)
     if (valid(owner, repo)) {
       void api.getHome(owner, repo, branch, controller.signal).then(result => {
         if (controller.signal.aborted) return
         observe('home',result.repositoryAccess)
         setLoaded({scope,data:result})
-      }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e))setHomeError(errorText(e)) } })
+      }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e)){setHomeError(errorText(e));setHomeFailure(parseReadFailureDetails(record(e)??{}))} } })
         .finally(() => { if (!controller.signal.aborted) setHomeLoading(false) })
     } else { setHomeLoading(false); setHomeError('仓库 URL 参数无效') }
     return () => controller.abort()
@@ -106,12 +111,15 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   useEffect(()=>{
     const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
+    if(data?.readme.status===429&&manualFeedScope.current!==scope){
+      setFeedLoading(false);setFeedError('GitHub API 已限流；请在限制解除后重新读取运营动态。');return()=>abort.abort()
+    }
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
       if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({scope,revision:feedRevision,value:result})}
     }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));if((e as {state?:string;status?:number})?.state==='project_unavailable'&&(e as {status?:number}).status===409)setLoaded(previous=>previous?.scope===scope?{scope,data:{...previous.data,repositoryAccess:previous.data.repositoryAccess,venture:{state:'error',branch:previous.data.repository.default_branch,error:'项目互动状态已变化，请重新读取。',status:409},team:{state:'missing',members:[]}}}:previous)}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
-  },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,observe])
+  },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,data?.readme.status,observe])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
@@ -143,7 +151,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {showCreationReceipt&&creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
-      {!data&&homeError&&<p role="alert">暂时无法打开此项目。 <button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
+      {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
       {data&&!projectReady&&<div className={styles.readingProject}>
         <header className={styles.readingHeading}><h1>{data.repository.name}</h1>{admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}</header>
         <div className={styles.readingBody}>
@@ -178,7 +186,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.readingBody}>{readme()}</div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>setFeedRevision(n=>n+1)}/>
+          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
     </div>
   </section>
 }

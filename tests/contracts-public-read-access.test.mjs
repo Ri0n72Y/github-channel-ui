@@ -66,6 +66,7 @@ function fakeGitHub(options = {}) {
       })
     }
     if (path === '/repos/collective/ledger/branches/main' && method === 'GET'){
+      if(options.branchGate)await options.branchGate
       if(options.branchNetwork)throw Error('network unavailable')
       return options.branchResponse?.clone()||reply(200, { name: 'main', commit: { sha: 'a'.repeat(40) } })
     }
@@ -519,5 +520,24 @@ test('combined detail rejects malformed Issue states before comments while prese
   assert.equal(res.status,200)
   assert.deepEqual(await res.json(),{...issue,state:'unexpected'})
   assert.ok(!legacy.calls.some(c=>c.path.endsWith('/comments')))
+ })
+})
+
+
+test('home stops not-yet-started public project reads after a concurrent display-branch rate limit',async()=>{
+ let release
+ const branchGate=new Promise(resolve=>{release=resolve})
+ const mock=fakeGitHub({branchGate,displayResponse:reply(429,{}, {'Retry-After':'60'})})
+ await visitor(mock,async()=>{
+  const pending=get(repoHome,'/api/repo-home'+target+'&branch=feature')
+  for(let i=0;i<100&&!mock.calls.some(c=>c.path===prefix+'/branches/feature');i++)await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(mock.calls.some(c=>c.path===prefix+'/branches/feature'))
+  await new Promise(resolve=>setImmediate(resolve))
+  release()
+  const res=await pending,body=await res.json()
+  assert.equal(res.status,200)
+  assert.equal(body.readme.status,429);assert.equal(body.venture.status,429)
+  assert.equal(body.venture.retryAfter,'60')
+  assert.ok(!mock.calls.some(c=>c.path===prefix+'/readme'||c.path.startsWith(prefix+'/contents/')||c.path.startsWith(prefix+'/issues')))
  })
 })

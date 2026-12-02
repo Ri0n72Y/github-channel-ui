@@ -1,4 +1,4 @@
-import {useProjectReady} from './ProjectGate'
+import {useProjectReady,useProjectInstalled} from './ProjectGate'
 import { loginHref } from '../../github-access/src/access'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
@@ -67,7 +67,7 @@ export function validateVisibleFields(fields: Fields): FieldErrors {
 }
 /** @summary Preserve a member draft while verifying the OAuth operator and Bot delivery mode. */
 export default function MemberRegisterPage({ api,configApi,fixture=false }: { api: RepoHomeApi;configApi:RepoConfigApi;fixture?:boolean }) {
-  const projectReady=useProjectReady()
+  const projectReady=useProjectReady(),projectInstalled=useProjectInstalled()
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const login = loginHref(base + '/members/register')
@@ -102,16 +102,17 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     setCapability(null);setAuthStatus(null)
     if(!projectReady)return()=>controller.abort()
     if(!writes.canUseApp){setAuthStatus(writes.authenticated?403:401);if(writes.authenticated)setError(writes.sessionMessage);return()=>controller.abort()}
-    void api.getCapability(owner,repo,'',controller.signal).then(value=>{
+    if(!projectInstalled){setAuthStatus(403);setError('目标仓库尚未确认授权，请联系项目管理者或重新读取。');return()=>controller.abort()}
+    void api.getCapability(owner,repo,'',controller.signal,writes.actor??undefined).then(value=>{
       if(controller.signal.aborted)return
       if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验，已拒绝提交');return}
       setCapability(value)
     }).catch(e=>{if(!controller.signal.aborted){setAuthStatus(repoHomeStatus(e));if(!report(e))setError(e instanceof Error?e.message:'权限验证失败')}})
     return()=>controller.abort()
-  },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,projectReady])
+  },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,projectReady,projectInstalled])
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!projectReady || !capability || !writes.ready || capability.user.id!==writes.actor || pending || result?.status === 'pending_pr' || writeOutcomeUnknown) return
+    if (!projectReady || !projectInstalled || !capability || !writes.ready || capability.user.id!==writes.actor || pending || result?.status === 'pending_pr' || writeOutcomeUnknown) return
     setSubmitAttempted(true)
     const first = Object.keys(validateVisibleFields(fields))[0] as FieldKey | undefined
     if (first) {

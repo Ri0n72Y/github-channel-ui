@@ -218,7 +218,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         if(app.installation!=='installed'||app.actor===null){
           setAuth({key:routeKey,status:'denied',installationBlocked:true,userId:app.actor??undefined,message:appSessionMessage(app),epoch:authRevision,readEpoch:reload});return
         }
-        const verified = await service.verify(owner, repo, abort.signal)
+        const verified = await service.verify(owner, repo, abort.signal,app.actor)
         if (!abort.signal.aborted) setAuth(verified.repository.accessible &&
           Number.isSafeInteger(verified.user?.id) && verified.user.id===app.actor &&
           verified.repository.full_name?.toLowerCase()===target.toLowerCase()

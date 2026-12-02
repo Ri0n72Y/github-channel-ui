@@ -959,7 +959,19 @@ test('formal resource routes perform one verified first read; anonymous or block
     assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial','/api/issue-comments?owner=sample&repo=repo&number=1&page=2'])
    }
   }
-  status='anonymous'
+  for(const identity of ['not_installed','suspended','unknown']){
+   status=identity;access='installed'
+   for(const [path,matcher,expected] of [['/sample/repo/issues',/Combined issue title/,'/api/issues?owner=sample&repo=repo&view=ready'],['/sample/repo/channels',/Combined issue title/,'/api/repo-channels?owner=sample&repo=repo&view=ready'],['/sample/repo/members',/Narrow team member/,'/api/repo-home?owner=sample&repo=repo&view=members'],['/sample/repo/issues/new',/个人.*APP/,'/api/repo-home?owner=sample&repo=repo&view=readiness'],['/sample/repo/members/register',/个人.*APP/,'/api/repo-home?owner=sample&repo=repo&view=readiness']]){
+    await open(path,matcher);assert.deepEqual(business(),[expected],identity+' '+path)
+   }
+  }
+  status='installed';access='unconfirmed'
+  for(const path of ['/sample/repo/issues/new','/sample/repo/members/register']){
+   await open(path,/目标仓库尚未确认授权/)
+   assert.deepEqual(business(),['/api/repo-home?owner=sample&repo=repo&view=readiness'])
+   assert.equal(view.host.querySelector('form'),null)
+  }
+  status='anonymous';access='installed'
   await open('/sample/repo/issues',/Combined issue title/)
   assert.deepEqual(business(),['/api/issues?owner=sample&repo=repo&view=ready'])
   await open('/sample/repo/channels',/Combined issue title/)
@@ -975,13 +987,17 @@ test('formal resource routes perform one verified first read; anonymous or block
   await expectLoaded(view.host,/Combined comment 1/,'anonymous first comments')
   assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
   access='installed'
-  for(const [kind,matcher] of [['bad-evidence',/项目读取证据无法确认/],['throttled',/controlled throttling/],['not-found',/controlled issue not found/]]){
+  for(const [kind,matcher] of [['bad-evidence',/项目读取证据无法确认/],['not-found',/controlled issue not found/],['throttled',/controlled throttling/]]){
    failure=kind;await open('/sample/repo/issues/1',matcher)
    assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
    assert.doesNotMatch(view.host.textContent,/Combined issue title|Combined comment 1/)
   }
-  failure='unavailable';await open('/sample/repo/issues/1',/项目主页|暂无项目说明|repo/)
-  await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
+  failure='unavailable';await open('/sample/repo/issues/1',/controlled throttling/)
+  assert.deepEqual(business(),[],'known issue deadline blocks repeated transport reads')
+  const clock=Date.now
+  try{const later=clock()+11000;Date.now=()=>later;await open('/sample/repo/issues/1',/项目主页|暂无项目说明|repo/)
+   await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
+  }finally{Date.now=clock}
   assert.ok(business().some(x=>x.startsWith('/api/repo-home?')&&!x.includes('view=')))
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
@@ -1058,4 +1074,29 @@ test('formal installed Issue initial read rejects invalid states and restores ac
   await view?.close();await runtime?.dispose();globalThis.fetch=previous
   for(const [key,value] of saved){if(value)putWriteCheck(key,value);else clearWriteCheck(key)}
  }
+})
+
+
+test('formal home preserves public ready data but stops automatic feed fanout after a partial rate limit',async()=>{
+ const {startRuntime}=await vite.ssrLoadModule('/apps/playground/src/runtime.tsx')
+ const previous=globalThis.fetch,requests=[]
+ let runtime,view
+ globalThis.fetch=async(address,init={})=>{
+  const url=new URL(String(address),'https://local.test')
+  requests.push(url.pathname)
+  assert.equal(init.method??'GET','GET')
+  if(url.pathname==='/api/github-session')return Response.json({authenticated:false})
+  if(url.pathname==='/api/repo-home')return Response.json({...projectData('sample','repo'),readme:{state:'error',status:429,retryAfter:'60',error:'controlled readme rate limit'}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+  throw Error('Unexpected fanout '+url.pathname)
+ }
+ try{
+  runtime=await startRuntime()
+  view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo']},h(App,{ui:runtime.ui})))
+  await expectLoaded(view.host,/限制解除后重新读取运营动态/,'partial home stops feed')
+  assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
+  const retry=view.host.querySelector('button[aria-label="重新读取动态"]')
+  assert.ok(retry);await act(async()=>retry.click())
+  await expectLoaded(view.host,/动态读取失败/,'rate deadline blocks premature retry')
+  assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
+ }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })

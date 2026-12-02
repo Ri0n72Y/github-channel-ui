@@ -1,4 +1,5 @@
 import { validTopicRepository, parseTopicYaml } from '../src/domain.mjs'
+import {isGitHubRateLimited,rateLimitHeaders} from '../../github-access/server/_installation-probe.mjs'
 import { TopicReadCacheBusyError } from '../src/topic-read-cache.mjs'
 
 const GH = 'https://api.github.com'
@@ -7,8 +8,8 @@ export class TopicFetchError extends Error {
     super(message); this.status = status; this.stage = stage
   }
 }
-const reply = (body, status = 200) =>
-  Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
+const reply = (body, status = 200, hints = {}) =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store',...hints } })
 export { reply }
 export function requireTopicTarget(request, page = false) {
   const search = new URL(request.url).searchParams
@@ -32,12 +33,11 @@ export async function github(path, { fetcher = fetch, stage = 'source' } = {}) {
       headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
         'User-Agent': 'LabourChain-TopicPage' } })
   } catch { throw new TopicFetchError('GitHub 网络请求未完成', 502, stage) }
-  const limited = response.status === 429 ||
-    response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0'
-  if (!response.ok) throw new TopicFetchError(
+  const limited = await isGitHubRateLimited(response)
+  if (!response.ok) throw Object.assign(new TopicFetchError(
     limited ? 'GitHub API 限流，请稍后重试' : 'GitHub API HTTP ' + response.status,
     limited ? 429 : [400, 401, 403, 404, 422].includes(response.status) ?
-      response.status : 502, stage)
+      response.status : 502, stage),{rateLimitHeaders:limited?rateLimitHeaders(response):{}})
   try { return await response.json() }
   catch { throw new TopicFetchError('GitHub 返回无效 JSON', 502, stage) }
 }
@@ -75,5 +75,5 @@ export function topicError(error) {
     error: error instanceof TopicFetchError ? error.message : 'TopicPage 服务不可用',
     stage: error instanceof TopicFetchError ? error.stage : 'source',
     retryable: !(error instanceof TopicFetchError && [400, 404, 422].includes(error.status)),
-  }, error instanceof TopicFetchError ? error.status : 502)
+  }, error instanceof TopicFetchError ? error.status : 502,error instanceof TopicFetchError&&error.status===429?error.rateLimitHeaders:{})
 }

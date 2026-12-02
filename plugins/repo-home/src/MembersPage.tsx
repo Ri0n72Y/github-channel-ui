@@ -27,7 +27,7 @@ export default function MembersPage({ api, issueApi=repoIssuesApi,narrowRead=fal
   const readInstalled=data?.venture?.state==='ready'&&values.home==='installed'&&!accessReason
   const participation=useRepositoryParticipation(issueApi,owner,repo,scope+'/'+revision,readInstalled)
   const session=participation.session
-  const memberWrite = useMemberWriteAccess(api, owner, repo, data?.venture?.branch??'', revision, data?.venture?.state==='ready'&&readInstalled&&participation.admin)
+  const memberWrite = useMemberWriteAccess(api, owner, repo, data?.venture?.branch??'', revision, data?.venture?.state==='ready'&&readInstalled&&participation.admin,participation.actor??undefined)
   useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
   useEffect(() => {
     const controller = new AbortController()

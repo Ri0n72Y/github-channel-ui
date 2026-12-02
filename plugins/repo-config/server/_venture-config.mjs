@@ -545,8 +545,17 @@ async function summary(args,access,read){
     module('topics.config.yaml',parseTopicYaml,true)
   ])
   if(venture.state==='ready'){
-    const project=await readProjectState(access,args.owner,args.repo,{read})
-    if(project.state!=='ready'){venture.state='invalid_config';venture.error='项目互动来源未核验通过'}
+    // The three module reads already started. Do not start a second source read after any known throttle.
+    const limited=[labourchain,topic].filter(item=>item.status===429)
+    if(limited.length){
+      // Keep independently observed modules, but do not claim Venture readiness without its source.
+      venture.state='error';venture.status=429;venture.error='GitHub API 已限流，项目互动来源尚未核验'
+    }else{
+      try{
+        const project=await readProjectState(access,args.owner,args.repo,{read})
+        if(project.state!=='ready'){venture.state='invalid_config';venture.error='项目互动来源未核验通过'}
+      }catch(error){if(error?.status!==429)throw error;Object.assign(venture,{state:'error',...readFailureDetails(error)})}
+    }
   }
   return {state:'ready',branch,modules:{venture,labourchain,topic}}
 }

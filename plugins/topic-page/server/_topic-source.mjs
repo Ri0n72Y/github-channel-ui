@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import {isGitHubRateLimited,rateLimitHeaders} from '../../github-access/server/_installation-probe.mjs'
 import { github, repoPath, publicRepository, TopicFetchError } from './_topic.mjs'
 import { parseTopicYaml, validTopicRepository } from '../src/domain.mjs'
 import { createTopicReadCache } from '../src/topic-read-cache.mjs'
@@ -40,10 +41,9 @@ async function rawText(owner,repo,head,path,entry,limit,fetcher,stage) {
       headers:{Accept:'text/plain'}})
   } catch { throw fail('Raw CDN 网络请求未完成',502,stage) }
   if (!response.ok) {
-    const limited = response.status === 429 || response.status === 403 &&
-      response.headers.get('x-ratelimit-remaining') === '0'
-    throw fail(limited?'Raw CDN 限流，请稍后重试':'Raw CDN HTTP '+response.status,
-      limited?429:[403,404].includes(response.status)?response.status:502,stage)
+    const limited = await isGitHubRateLimited(response)
+    throw Object.assign(fail(limited?'Raw CDN 限流，请稍后重试':'Raw CDN HTTP '+response.status,
+      limited?429:[403,404].includes(response.status)?response.status:502,stage),{rateLimitHeaders:limited?rateLimitHeaders(response):{}})
   }
   const reader = response.body?.getReader()
   if (!reader) throw fail('Raw CDN 响应无效',502,stage)

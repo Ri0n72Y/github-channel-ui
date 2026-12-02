@@ -18,6 +18,9 @@ const labels: Record<AccessResult['state'],string> = {
   needs_repository_authorization:'项目尚未授权平台访问，请联系项目管理者',
   connected:'当前仓库已授权，可以重新读取',
   login_required:'请登录 GitHub，确认此项目的访问权限',
+  account_installation_required:'请先在个人 GitHub 账号安装 APP',
+  account_installation_suspended:'个人 APP 安装已暂停，请恢复后重试',
+  account_installation_unknown:'个人 APP 安装状态暂无法确认，请重试',
   rate_limited:'GitHub API 限流，请稍后重试',
   probe_error:'暂时无法确认仓库授权，请重试',
 }
@@ -46,7 +49,7 @@ export default function RepoAccessNotice({owner,repo,reason,onRetry,request,retr
   const value:AccessResult=result?.key===key?result.value:{state:reason}
   return <section className={styles.notice} aria-label="仓库访问授权">
     <h2>暂时无法访问项目</h2>
-    <p role="status">{labels[value.state]}</p>
+    <p role="status">{labels[value.state]}{value.retryAfter?'；请至少等待 '+value.retryAfter+' 秒后重试':value.rateLimitReset?'；限流解除时间 '+new Date(Number(value.rateLimitReset)*1000).toLocaleString():''}</p>
     {value.state==='login_required'&&<a href={loginHref(returnPath)}>登录 GitHub</a>}
     {value.actionUrl&&<a href={value.actionUrl} target="_blank" rel="noopener noreferrer">前往 GitHub 安装或管理授权</a>}
     {target && <a href={target.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a>}

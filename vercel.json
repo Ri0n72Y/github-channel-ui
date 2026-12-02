@@ -114,7 +114,8 @@
       "feat/personal-projects-20261202": false,
       "fix/personal-project-path-policy-20261202": false,
       "feat/topic-repository-create-20261202": false,
-      "feat/request-governance-phase1-20261202": false
+      "feat/request-governance-phase1-20261202": false,
+      "feat/request-governance-phase2-20261202": false
     }
   }
 }

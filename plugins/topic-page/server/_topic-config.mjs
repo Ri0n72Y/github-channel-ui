@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { oauthConfig,readSession } from '../../github-access/server/_oauth.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
-import { resolveInstalledRepository, ProbeError, isGitHubRateLimited, requirePersonalInstallation, assertSamePersonalActor, personalInstallationRejection } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders, requirePersonalInstallation, assertSamePersonalActor, personalInstallationRejection } from '../../github-access/server/_installation-probe.mjs'
 import { parseTopicYaml } from '../src/domain.mjs'
 import { reply, encodedContent, TopicFetchError } from './_topic.mjs'
 import { topicSourceStore } from './_topic-source.mjs'
@@ -36,11 +36,11 @@ async function requestGitHub(fetcher, path, token, init = {}) {
   }
   if (!response.ok) {
     const limited = await isGitHubRateLimited(response)
-    throw error(limited ? 'GitHub API 限流' :
+    throw Object.assign(error(limited ? 'GitHub API 限流' :
       'GitHub 拒绝操作，HTTP ' + response.status,
     limited ? 429 : [401,403,404,409,422].includes(response.status) ?
       response.status : 502, 'config-write',
-    Boolean(init.method && init.method !== 'GET' && response.status >= 500))
+    Boolean(init.method && init.method !== 'GET' && response.status >= 500)),{rateLimitHeaders:limited?rateLimitHeaders(response):{}})
   }
   let data
   try { data = await response.json() }
@@ -71,7 +71,7 @@ async function sourceState(fetcher, base, branch, token) {
   } catch { throw error('读取 Topic 配置暂不可用') }
   if (response.status !== 404) {
     if (!response.ok) {
-      if (await isGitHubRateLimited(response)) throw error('GitHub API 限流', 429)
+      if (await isGitHubRateLimited(response)) throw Object.assign(error('GitHub API 限流', 429),{rateLimitHeaders:rateLimitHeaders(response)})
       throw error('Topic Config 读取失败', response.status === 403 ? 403 : 502)
     }
     let item
@@ -292,7 +292,7 @@ async function readCapability(request,fetcher,installationResolver){
   }catch(caught){
     if(caught instanceof ProbeError&&(caught.state?.startsWith('account_installation_')||caught.state==='actor_changed'))return personalInstallationRejection(caught)
     const status=Number.isSafeInteger(caught?.status)&&caught.status>=400&&caught.status<=599?caught.status:502
-    return reply({state:'rejected',error:caught instanceof Error?caught.message:'Topic 管理权限无法确认'},status)
+    return reply({state:'rejected',error:caught instanceof Error?caught.message:'Topic 管理权限无法确认'},status,status===429?caught.rateLimitHeaders:{})
   }
 }
 /** @summary Reuse one grouped Function and existing user OAuth installation checks. */

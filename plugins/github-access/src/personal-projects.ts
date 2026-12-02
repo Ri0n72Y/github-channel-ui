@@ -1,5 +1,5 @@
 import { readAppSession, type AppSession } from './access'
-import { browserRequest, record, requestFailure, responseObject, type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest, record, requestFailure, responseObject,checkReadRateLimit,noteReadRateLimit,readRateLimitDetails,type RequestFn } from '../../shared/src/browser-http'
 import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import { stableActor } from '../../shared/src/write-check'
 export type PersonalProject={id:number;owner:string;repo:string;full_name:string;html_url:string;archived:boolean}
@@ -22,8 +22,13 @@ export function createPersonalProjectsApi(request:RequestFn=browserRequest):Pers
     session:signal=>readAppSession(signal,request),
     async page(actorId,page,signal){
       if(!stableActor(actorId)||!Number.isInteger(page)||page<1||page>5)throw requestFailure('个人项目请求参数无效',400)
+      const scope='personal-projects:'+actorId
+      checkReadRateLimit(request,scope,signal)
       const response=await request('/api/repos?'+new URLSearchParams({view:'personal_projects',actorId:String(actorId),page:String(page)}),{signal,credentials:'same-origin',cache:'no-store'})
-      let value:unknown;try{value=await response.json()}catch{throw requestFailure('个人项目响应无效',response.ok?502:response.status)}
+      signal.throwIfAborted()
+      if(response.status===429)noteReadRateLimit(request,scope,{status:429,...readRateLimitDetails(response)})
+      let value:unknown;try{value=await response.json()}catch{signal.throwIfAborted();throw requestFailure('个人项目响应无效',response.ok?502:response.status,readRateLimitDetails(response))}
+      signal.throwIfAborted()
       if(response.status!==200){
         const p=record(value),retry=response.headers.get('retry-after'),reset=response.headers.get('x-ratelimit-reset')
         throw Object.assign(requestFailure(typeof p?.error==='string'?p.error:'暂时无法读取个人项目',response.status,{state:typeof p?.state==='string'?p.state:undefined}),

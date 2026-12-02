@@ -1,4 +1,4 @@
-import {useProjectReady} from './ProjectGate'
+import {useProjectReady,useProjectInstalled} from './ProjectGate'
 import {channelApi,type ChannelApi} from '../../channel/src/service'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { loginHref,appSessionMessage } from '../../github-access/src/access'
@@ -31,7 +31,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
   const {search}=useLocation()
   const navigate=useNavigate()
   const channel=channelCreateSearch(search)
-  const projectReady=useProjectReady()
+  const projectReady=useProjectReady(),projectInstalled=useProjectInstalled()
   const legacyKey='labourchain:issue-create:v1:'+owner.toLowerCase()+'/'+repo.toLowerCase()+(channel?':'+channel:'')
   const storageKey=(actor:number)=>'labourchain:issue-create:v2:'+JSON.stringify([fixture?'fixture':'live',actor,owner.toLowerCase(),repo.toLowerCase(),channel||null])
   const login = loginHref(base + '/issues/new' + (channel?search:''))
@@ -133,13 +133,13 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       const app=await api.getAppSession(controller.signal)
       if(controller.signal.aborted)return
       if(!app.authenticated){setStatus('anonymous');return}
-      if(app.installation!=='installed'||app.actor===null){
-        setStatus('error');setMessage(appSessionMessage(app))
+      if(app.installation!=='installed'||app.actor===null||!projectInstalled){
+        setStatus('error');setMessage(app.installation!=='installed'||app.actor===null?appSessionMessage(app):'目标仓库尚未确认授权，请联系项目管理者或重新读取。')
         if(app.actor!==null&&channel!==null){const scope:WriteCheckScope={actor:app.actor,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture};ledgerScope.current=scope;setLedger(readWriteCheck(scope))}
         return
       }
       if(channel===null)throw Error('频道参数无效')
-      const evidence=await api.verify(target.owner,target.name,controller.signal)
+      const evidence=await api.verify(target.owner,target.name,controller.signal,app.actor)
       if(controller.signal.aborted||currentPermissionScope.current!==permissionScope)return
       if(evidence.user.id!==app.actor||!verifiedParticipation(evidence,target.owner,target.name,Boolean(channel)))throw Error(channel?'仅项目管理员可以创建频道。':'当前账号未取得此仓库互动权限。')
       const scope:WriteCheckScope={actor:evidence.user.id,owner,repo,kind:channel?'channel-create':'issue-create',...(channel?{channel}:{}),fixture}
@@ -166,7 +166,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       }
     })
     return () => controller.abort()
-  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo,channelsApi,gate,projectReady])
+  }, [api, target, revision, report, channel, permissionScope,fixture,owner,repo,channelsApi,gate,projectReady,projectInstalled])
 
   useEffect(() => {
     if (created || unknown) resultHeading.current?.focus()
@@ -177,7 +177,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     const submittedTitle = title
     const name = channel?channel.slice(8):submittedTitle.trim()
     const body = description
-    if (!projectReady || !verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
+    if (!projectReady || !projectInstalled || !verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
         created || unknown || activeIssue || (channel&&!channelContext) || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 ||
         !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发起这条讨论'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
@@ -243,7 +243,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     try{clearWriteCheck(ledgerScope.current);gate.unlock();setLedger(null);setCreated(null);setUnknownMessage('');setMessage('');setRevision(n=>n+1)}catch(e){setUnknownMessage(e instanceof Error?e.message:'核查锁无法解除')}
   }
   const actorVisible=Boolean(actorKey.current||ledgerScope.current)&&projectReady
-  const canEdit = Boolean(actorKey.current)&&actorVisible && status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && (ledger?.state!=='pending'||pending) && channel!==null
+  const canEdit = projectInstalled&&Boolean(actorKey.current)&&actorVisible && status === 'ready' && verifiedScope===permissionScope && verified && !created && !unknown && !activeIssue && (!channel||channelContext!==null) && (ledger?.state!=='pending'||pending) && channel!==null
 
   if(!projectReady)return null
   return <section className={styles.page}>

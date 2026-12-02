@@ -1,7 +1,7 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import {parseProjectReadEvidence,type ProjectReadEvidence} from '../../repo-home/src/project-read-evidence'
-import { officialActionUrl, readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
-import { browserRequest, readResponse, record, requestFailure,
+import { officialActionUrl, readSessionStatus,readAppSession,readRepositoryVerification,type AppSession } from '../../github-access/src/access'
+import { browserRequest, readResponse, readScopedResponse, record, requestFailure,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
 export interface Repo { readonly owner:string; readonly name:string; readonly full_name:string }
@@ -40,7 +40,7 @@ export interface RepoIssuesApi {
   readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
-  readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<Verification>
+  readonly verify:(owner:string,repo:string,signal:AbortSignal,actor?:number)=>Promise<Verification>
   readonly createIssue:(repo:Repo,title:string,body:string,signal:AbortSignal,channel?:string,context?:IssueCreateContext|ChannelCreateContext)=>
     Promise<{readonly number:number;readonly html_url:string;readonly channelState?:CreatedChannelState}>
 }
@@ -110,12 +110,12 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
     return parseScopedRepository(body,target)
   }
   async function getIssues(owner:string,repo:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,
+    const {body,response}=await readScopedResponse(request,'project-issues:'+owner.toLowerCase()+'/'+repo.toLowerCase(),
       '/api/issues?'+new URLSearchParams({owner,repo}),signal)
     return withRepositoryAccess(parseIssues(body),repositoryAccess(response))
   }
   async function getReadyIssues(owner:string,repo:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,'/api/issues?'+new URLSearchParams({owner,repo,view:'ready'}),signal)
+    const {body,response}=await readScopedResponse(request,'project-issues:'+owner.toLowerCase()+'/'+repo.toLowerCase(),'/api/issues?'+new URLSearchParams({owner,repo,view:'ready'}),signal)
     const value=responseObject(body),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
     if(Object.keys(value).some(k=>!['issues','readiness'].includes(k)))throw requestFailure('Issue 列表响应无效',502)
     const items=parseIssues(value)
@@ -123,10 +123,8 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
     return Object.assign(withRepositoryAccess(items,readiness.repositoryAccess),{readiness})
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
-  async function verify(owner:string,repo:string,signal:AbortSignal){
-    const {body}=await readResponse(request,
-      '/api/github-verify?'+new URLSearchParams({owner,repo}),signal)
-    return parseVerification(body)
+  async function verify(owner:string,repo:string,signal:AbortSignal,actor?:number){
+    return parseVerification(await readRepositoryVerification(request,owner,repo,signal,actor))
   }
   async function createIssue(repo:Repo,title:string,content:string,signal:AbortSignal,channel?:string,context?:IssueCreateContext|ChannelCreateContext){
     if(!context||!Number.isSafeInteger(context.actorId)||context.actorId<=0)throw requestFailure('请重新核验当前 GitHub 账号',400,{state:'invalid_actor',outcomeUnknown:false})

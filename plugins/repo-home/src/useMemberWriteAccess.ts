@@ -13,12 +13,12 @@ const CHECKING: AccessSnapshot = { key: '', state: 'checking', capability: null,
 
 /** @summary Allow member-management links only after current repository, branch and session capability verify. */
 export function useMemberWriteAccess(api: RepoHomeApi, owner: string, repo: string,
-  branch: string, refresh = 0, enabled = true) {
+  branch: string, refresh = 0, enabled = true,actor?:number) {
   const [sessionRevision, setSessionRevision] = useState(0)
   const [attempt, setAttempt] = useState(0)
   const [snapshot, setSnapshot] = useState<AccessSnapshot>(CHECKING)
   useEffect(() => subscribeSessionChanged(() => setSessionRevision(value => value + 1)), [])
-  const key = JSON.stringify([owner, repo, branch, refresh, sessionRevision, attempt])
+  const key = JSON.stringify([owner, repo, branch, refresh, sessionRevision, attempt,actor])
   useEffect(() => {
     const abort = new AbortController()
     setSnapshot({ key, state: 'checking', capability: null, error: '' })
@@ -27,10 +27,10 @@ export function useMemberWriteAccess(api: RepoHomeApi, owner: string, repo: stri
       setSnapshot({ key, state: 'error', capability: null, error: '无效的仓库或分支' })
       return () => abort.abort()
     }
-    void api.getCapability(owner, repo, branch, abort.signal).then(value => {
+    void api.getCapability(owner, repo, branch, abort.signal,actor).then(value => {
       if (abort.signal.aborted) return
-      if (value.branch !== branch) {
-        setSnapshot({ key, state: 'error', capability: null, error: '登记权限与当前分支不匹配' })
+      if (value.branch !== branch||actor!==undefined&&value.user.id!==actor) {
+        setSnapshot({ key, state: 'error', capability: null, error: '登记权限与当前身份或分支不匹配' })
         return
       }
       setSnapshot({ key, state: 'allowed', capability: value, error: '' })
