@@ -987,7 +987,7 @@ test('formal resource routes perform one verified first read; anonymous or block
   await expectLoaded(view.host,/Combined comment 1/,'anonymous first comments')
   assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
   access='installed'
-  for(const [kind,matcher] of [['bad-evidence',/项目读取证据无法确认/],['throttled',/controlled throttling/],['not-found',/controlled issue not found/]]){
+  for(const [kind,matcher] of [['bad-evidence',/项目读取证据无法确认/],['not-found',/controlled issue not found/],['throttled',/controlled throttling/]]){
    failure=kind;await open('/sample/repo/issues/1',matcher)
    assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
    assert.doesNotMatch(view.host.textContent,/Combined issue title|Combined comment 1/)

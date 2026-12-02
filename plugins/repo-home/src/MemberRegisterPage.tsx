@@ -103,7 +103,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     if(!projectReady)return()=>controller.abort()
     if(!writes.canUseApp){setAuthStatus(writes.authenticated?403:401);if(writes.authenticated)setError(writes.sessionMessage);return()=>controller.abort()}
     if(!projectInstalled){setAuthStatus(403);setError('目标仓库尚未确认授权，请联系项目管理者或重新读取。');return()=>controller.abort()}
-    void api.getCapability(owner,repo,'',controller.signal).then(value=>{
+    void api.getCapability(owner,repo,'',controller.signal,writes.actor??undefined).then(value=>{
       if(controller.signal.aborted)return
       if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验，已拒绝提交');return}
       setCapability(value)

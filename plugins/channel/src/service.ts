@@ -25,7 +25,7 @@ export type ChannelSnapshot = ReadEvidence & {
   error?: string
 }
 
-import { browserRequest, readResponse, record, requestFailure, responseObject,
+import { browserRequest, readScopedResponse, record, requestFailure, responseObject,
   type RequestFn } from '../../shared/src/browser-http'
 export interface ChannelApi {
   readonly getReadyChannels?:(owner:string,repo:string,signal:AbortSignal)=>Promise<ChannelSnapshot & {readiness:ProjectReadEvidence}>
@@ -61,12 +61,12 @@ function parseChannels(value:unknown):ChannelSnapshot{
 export function createChannelApi(request:RequestFn=browserRequest):Readonly<ChannelApi>{
   async function getChannels(owner:string,repo:string,signal:AbortSignal){
     const params=new URLSearchParams({owner,repo})
-    const {body,response}=await readResponse(request,'/api/repo-channels?'+params,signal)
+    const {body,response}=await readScopedResponse(request,'project-channels:'+owner.toLowerCase()+'/'+repo.toLowerCase(),'/api/repo-channels?'+params,signal)
     return withRepositoryAccess(parseChannels(body),repositoryAccess(response))
   }
   async function getReadyChannels(owner:string,repo:string,signal:AbortSignal){
     const params=new URLSearchParams({owner,repo,view:'ready'})
-    const {body,response}=await readResponse(request,'/api/repo-channels?'+params,signal)
+    const {body,response}=await readScopedResponse(request,'project-channels:'+owner.toLowerCase()+'/'+repo.toLowerCase(),'/api/repo-channels?'+params,signal)
     const value=responseObject(body),snapshot=parseChannels(value),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
     if(!['ready','no_channels','snapshot_incomplete'].includes(snapshot.state)||snapshot.branch!==readiness.project.branch||
       snapshot.headSha!==readiness.project.headSha||

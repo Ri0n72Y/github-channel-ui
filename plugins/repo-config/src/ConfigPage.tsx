@@ -32,7 +32,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     setRecovery(false);setChecked(null);setLoading(true);setSnapshot(null);setImported(null);setConfirmed(false)
     if(writes.checking)return()=>abort.abort()
     if(!writes.canUseApp){setLoading(false);setError(writes.sessionMessage);return()=>abort.abort()}
-    void api.get(owner,repo,abort.signal).then(value=>{
+    void api.get(owner,repo,abort.signal,undefined,writes.actor??undefined).then(value=>{
       if(abort.signal.aborted)return
       if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
       setSnapshot(value)
@@ -68,7 +68,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     if(blocked||cap?.canInitialize!==true||importLoading||snapshot?.state!=='config_missing')return
     const abort=new AbortController();importAbort.current?.abort();importAbort.current=abort;setImportLoading(true);setChecked(null);setError('')
     try{
-      const next=await api.get(owner,repo,abort.signal,'import')
+      const next=await api.get(owner,repo,abort.signal,'import',writes.actor??undefined)
       if(abort.signal.aborted)return
       if(!next.importPreview||next.headSha!==snapshot.headSha||next.fileSha!==snapshot.fileSha||next.branch!==snapshot.branch||next.capability?.user?.id!==writes.actor)throw Error('迁移预览或身份已变化，请重新读取')
       setImported(next)

@@ -23,7 +23,7 @@ export type GithubVerification = {
       triage: boolean; pull: boolean }> | null }
 }
 
-import { browserRequest, readResponse, record, requestFailure, requestStatus,
+import { browserRequest, readResponse, readScopedResponse, record, requestFailure, requestStatus,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
 export type InitialIssueRead={issue:GithubIssue;first:ReadEvidence & {readonly items:readonly GithubComment[];readonly hasMore:boolean};readiness:ProjectReadEvidence}
@@ -121,11 +121,11 @@ function parseVerification(value:unknown):GithubVerification{
 /** @summary Expose stable Issue reads and a single user-confirmed OAuth comment POST. */
 export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<IssueDetailApi>{
   async function getIssue(owner:string,repo:string,number:number,signal:AbortSignal){
-    const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number),signal)
+    const {body,response}=await readScopedResponse(request,'issue-read:'+owner.toLowerCase()+'/'+repo.toLowerCase()+'/'+number,'/api/issue-detail'+query(owner,repo,number),signal)
     return withRepositoryAccess({...parseIssue(body),...(response.headers.get('X-LabourChain-Operations-Source')==='1'?{operationsSource:true}:{})},repositoryAccess(response))
   }
   async function getInitial(owner:string,repo:string,number:number,signal:AbortSignal):Promise<InitialIssueRead>{
-    const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number)+'&view=initial',signal)
+    const {body,response}=await readScopedResponse(request,'issue-read:'+owner.toLowerCase()+'/'+repo.toLowerCase()+'/'+number,'/api/issue-detail'+query(owner,repo,number)+'&view=initial',signal)
     const data=responseObject(body),readiness=parseProjectReadEvidence(data.readiness,owner,repo,response)
     const issue=parseIssue(data.issue),first=responseObject(data.firstComments)
     if(!validIssueForPage(issue)||issue.number!==number||issue.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+number).toLowerCase()||
@@ -147,7 +147,7 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     } catch {throw issueRequestError('Repository configuration cannot be decoded',422)}
   }
   async function getComments(owner:string,repo:string,number:number,page:number,signal:AbortSignal){
-    const {body,response}=await readResponse(request,
+    const {body,response}=await readScopedResponse(request,'issue-read:'+owner.toLowerCase()+'/'+repo.toLowerCase()+'/'+number,
       '/api/issue-comments'+query(owner,repo,number,page),signal)
     if(!Array.isArray(body))throw issueRequestError('Invalid comments page',502)
     return withRepositoryAccess({items:body.map(parseComment),

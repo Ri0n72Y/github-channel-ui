@@ -41,5 +41,5 @@ export function useRepositoryParticipation(api:ParticipationApi,owner:string,rep
     return ()=>controller.abort()
   },[api,owner,repo,scope,enabled,session,actor,channel])
   const current=enabled&&session==='authenticated'&&result?.scope===scope&&result.api===api?result:null
-  return {session,state:session==='anonymous'?'anonymous':session==='error'?'error':session==='blocked'?'denied':current?.state??'checking',admin:current?.admin===true,error:current?.error??''} as const
+  return {session,actor:current?actor:null,state:session==='anonymous'?'anonymous':session==='error'?'error':session==='blocked'?'denied':current?.state??'checking',admin:current?.admin===true,error:current?.error??''} as const
 }

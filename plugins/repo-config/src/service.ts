@@ -68,15 +68,15 @@ export type ConfigActionResult = {
   comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;url:string}
 }
 
-import { browserRequest, readResponse, record, requestFailure, requestState,
+import { browserRequest, readResponse, readScopedResponse, record, requestFailure, requestState,
   responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type ConfigViewKind='venture'|'import'|'capability'
 export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null}
 export type ModuleSummary=ReadEvidence&{branch:string;modules:Record<'venture'|'labourchain'|'topic',({implemented:boolean;state:string}&ReadFailureDetails)>}
 export interface RepoConfigApi {
-  readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind)=>Promise<ConfigSnapshot>
-  readonly getSummary:(owner:string,repo:string,signal:AbortSignal)=>Promise<ModuleSummary>
+  readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind,actor?:number)=>Promise<ConfigSnapshot>
+  readonly getSummary:(owner:string,repo:string,signal:AbortSignal,actor?:number)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
@@ -375,12 +375,14 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
 }
 function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
 export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
-  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture'){
-    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view}),signal)
+  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture',actor?:number){
+    const url='/api/repo-config?'+params(owner,repo,{view})
+    const {body,response}=await (actor!==undefined?readScopedResponse(request,'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor,url,signal):readResponse(request,url,signal))
     return withRepositoryAccess(parseSnapshot(body),repositoryAccess(response))
   }
-  async function getSummary(owner:string,repo:string,signal:AbortSignal):Promise<ModuleSummary>{
-    const {body,response}=await readResponse(request,'/api/repo-config?'+params(owner,repo,{view:'summary'}),signal)
+  async function getSummary(owner:string,repo:string,signal:AbortSignal,actor?:number):Promise<ModuleSummary>{
+    const url='/api/repo-config?'+params(owner,repo,{view:'summary'})
+    const {body,response}=await (actor!==undefined?readScopedResponse(request,'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor,url,signal):readResponse(request,url,signal))
     const data=responseObject(body),modules=responseObject(data.modules)
     if(!['ready','sync_branch_missing'].includes(String(data.state))||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
     const parsed={} as ModuleSummary['modules']

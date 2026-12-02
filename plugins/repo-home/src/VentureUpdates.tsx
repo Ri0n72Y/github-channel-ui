@@ -25,7 +25,7 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
    setCap(null)
    if(!ready||!writes.canUseApp)return
    const abort=new AbortController();capAbort.current=abort
-   void api.get(owner,repo,abort.signal,'capability').then(next=>{if(!abort.signal.aborted)setCap(next)})
+   void api.get(owner,repo,abort.signal,'capability',writes.actor??undefined).then(next=>{if(!abort.signal.aborted)setCap(next)})
     .catch(e=>{if(!abort.signal.aborted)setProblem(e instanceof Error?e.message:'运营权限无法确认')})
    return()=>abort.abort()
  },[api,owner,repo,ready,feed?.headSha,feed?.fileSha,feed?.issue?.number,writes.actor,writes.checking,writes.canUseApp,writes.revision])

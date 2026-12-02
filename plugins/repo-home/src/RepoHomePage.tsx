@@ -80,7 +80,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const readUncertain=Object.values(values).includes('unknown')
   const participation=useRepositoryParticipation(issueApi,owner,repo,scope,Boolean(data)&&readInstalled)
   const admin=Boolean(data)&&readInstalled&&participation.admin
-  const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin)
+  const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin,participation.actor??undefined)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const [layout, setLayout] = useState<ReturnType<typeof titleLayout>>('small')
   const titleCard = useRef<HTMLDivElement>(null)

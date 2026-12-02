@@ -37,7 +37,7 @@ export interface RepoHomeApi {
   readonly getFeed: (owner: string, repo: string, page: number, signal: AbortSignal,
     labelFilter?: readonly string[]) => Promise<RepoFeedPage>
   readonly getCapability: (owner: string, repo: string, branch: string,
-    signal: AbortSignal) => Promise<MemberCapability>
+    signal: AbortSignal, actor?:number) => Promise<MemberCapability>
   readonly register: (owner: string, repo: string, branch: string, member: Omit<Member,'id'>,
     signal: AbortSignal, actorId?:number, expectedLogin?:string) => Promise<MemberSubmitResult>
 }
@@ -186,13 +186,13 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
     return withRepositoryAccess(parsed,repositoryAccess(response))
   }
   async function getReadiness(owner:string,repo:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{view:'readiness'}),signal)
+    const {body,response}=await readScopedResponse(request,homeScope(owner,repo),'/api/repo-home?'+params(owner,repo,{view:'readiness'}),signal)
     const value=responseObject(body)
     if(Object.keys(value).some(k=>k!=='readiness'))throw repoHomeError('项目读取响应无效',502)
     return parseProjectReadEvidence(value.readiness,owner,repo,response)
   }
   async function getMembers(owner:string,repo:string,signal:AbortSignal):Promise<MemberReadData>{
-    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{view:'members'}),signal)
+    const {body,response}=await readScopedResponse(request,homeScope(owner,repo),'/api/repo-home?'+params(owner,repo,{view:'members'}),signal)
     const value=responseObject(body),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
     if(Object.keys(value).some(k=>!['readiness','team'].includes(k)))throw repoHomeError('成员读取响应无效',502)
     return withRepositoryAccess({venture:readiness.project,team:parseTeam(value.team)},readiness.repositoryAccess)
@@ -204,9 +204,9 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
     const {body,response}=await readScopedResponse(request,homeScope(owner,repo),'/api/repo-feed?'+params(owner,repo,query),signal)
     return withRepositoryAccess(parseFeed(body,owner,repo),repositoryAccess(response))
   }
-  async function getCapability(owner:string,repo:string,branch:string,signal:AbortSignal){
-    const {body}=await readResponse(request,
-      '/api/repo-member-permission?'+params(owner,repo,branch?{branch}:{}),signal)
+  async function getCapability(owner:string,repo:string,branch:string,signal:AbortSignal,actor?:number){
+    const url='/api/repo-member-permission?'+params(owner,repo,branch?{branch}:{})
+    const {body}=await (actor!==undefined?readScopedResponse(request,'member-capability:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor,url,signal):readResponse(request,url,signal))
     return parseCapability(body)
   }
   async function register(owner:string,repo:string,branch:string,member:Omit<Member,'id'>,

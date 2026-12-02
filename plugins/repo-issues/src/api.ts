@@ -1,7 +1,7 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import {parseProjectReadEvidence,type ProjectReadEvidence} from '../../repo-home/src/project-read-evidence'
 import { officialActionUrl, readSessionStatus,readAppSession,readRepositoryVerification,type AppSession } from '../../github-access/src/access'
-import { browserRequest, readResponse, record, requestFailure,
+import { browserRequest, readResponse, readScopedResponse, record, requestFailure,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
 export interface Repo { readonly owner:string; readonly name:string; readonly full_name:string }
@@ -110,12 +110,12 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
     return parseScopedRepository(body,target)
   }
   async function getIssues(owner:string,repo:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,
+    const {body,response}=await readScopedResponse(request,'project-issues:'+owner.toLowerCase()+'/'+repo.toLowerCase(),
       '/api/issues?'+new URLSearchParams({owner,repo}),signal)
     return withRepositoryAccess(parseIssues(body),repositoryAccess(response))
   }
   async function getReadyIssues(owner:string,repo:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,'/api/issues?'+new URLSearchParams({owner,repo,view:'ready'}),signal)
+    const {body,response}=await readScopedResponse(request,'project-issues:'+owner.toLowerCase()+'/'+repo.toLowerCase(),'/api/issues?'+new URLSearchParams({owner,repo,view:'ready'}),signal)
     const value=responseObject(body),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
     if(Object.keys(value).some(k=>!['issues','readiness'].includes(k)))throw requestFailure('Issue 列表响应无效',502)
     const items=parseIssues(value)
