@@ -1,3 +1,4 @@
+import {parseReadFailureDetails,record,type ReadFailureDetails} from '../../shared/src/browser-http'
 import {retainSessionSnapshot} from '../../github-access/src/access'
 import { repoIssuesApi } from '../../repo-issues/src/api'
 import { useRepositoryParticipation, type ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
@@ -61,6 +62,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const branch = readDisplayBranch(owner,repo,creationReceipt?.defaultBranch??'')
   const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
   const [homeError, setHomeError] = useState('')
+  const [homeFailure,setHomeFailure]=useState<ReadFailureDetails|null>(null)
   const [preferenceError,setPreferenceError]=useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [loadedFeed,setFeed]=useState<{scope:string;revision:number;value:RepoFeedPage}|null>(null)
@@ -94,13 +96,13 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }, [projectReady])
   useEffect(() => {
     const controller = new AbortController()
-    setHomeLoading(true); setHomeError('')
+    setHomeLoading(true); setHomeError('');setHomeFailure(null)
     if (valid(owner, repo)) {
       void api.getHome(owner, repo, branch, controller.signal).then(result => {
         if (controller.signal.aborted) return
         observe('home',result.repositoryAccess)
         setLoaded({scope,data:result})
-      }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e))setHomeError(errorText(e)) } })
+      }).catch(e => { if (!controller.signal.aborted) { observe('home',undefined); if(!report(e)){setHomeError(errorText(e));setHomeFailure(parseReadFailureDetails(record(e)??{}))} } })
         .finally(() => { if (!controller.signal.aborted) setHomeLoading(false) })
     } else { setHomeLoading(false); setHomeError('仓库 URL 参数无效') }
     return () => controller.abort()
@@ -149,7 +151,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {showCreationReceipt&&creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
-      {!data&&homeError&&<p role="alert">暂时无法打开此项目。 <button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
+      {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
       {data&&!projectReady&&<div className={styles.readingProject}>
         <header className={styles.readingHeading}><h1>{data.repository.name}</h1>{admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}</header>
         <div className={styles.readingBody}>

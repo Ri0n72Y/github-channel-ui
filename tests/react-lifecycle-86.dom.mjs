@@ -3242,7 +3242,9 @@ test('project home exposes actual default branch failure independently of README
   assert.doesNotMatch(app.host.textContent,/分支 main 不存在/)
   mode='display_missing';const before=calls.length,clock=Date.now
   await act(async()=>buttonWith(app.host,'重新读取').click());await flush();assert.equal(calls.length,before,'known rate limit must stop premature read')
-  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>buttonWith(app.host,'重新读取').click());await flush()}finally{Date.now=clock}
+  assert.match(app.host.textContent,/GitHub API 已限流/)
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>buttonWith(app.host,'重试').click());await flush()}finally{Date.now=clock}
+  assert.equal(calls.length,before+1)
   assert.match(app.host.textContent,/暂无项目说明/)
  }finally{localStorage.removeItem(key);await app.close()}
 })
