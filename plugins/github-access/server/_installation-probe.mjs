@@ -193,7 +193,7 @@ async function resolvePublicRepository({ owner, repo, env = process.env, fetcher
   }
   const installation = checkedInstallation(result.data, target.owner.login)
   if (installation.suspended_at) throw new ProbeError('Repository App installation is suspended', 403, 'installation_suspended')
-  return { installationId: installation.id, repositoryId: target.id, jwt }
+  return { installationId: installation.id, repositoryId: target.id, jwt, ...(allowUnconfirmed?{repository:target}:{}) }
 }
 
 /** Resolve for a strict operation; never treat an absent installation as authorization. */

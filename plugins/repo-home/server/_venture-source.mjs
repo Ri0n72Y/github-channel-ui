@@ -58,7 +58,7 @@ export function readComment(value,owner,repo,number){
     author:user?.login??null,url:value.html_url}
 }
 /** Read bounded full comment snapshot, never fall back to repository-wide issues. */
-export async function readVentureUpdates(access,owner,repo,source,{read=readRepo,maxPages=10}={}){
+export async function readVentureUpdates(access,owner,repo,source,{read=readRepo,maxPages=10,reuseVerifiedIssue=false}={}){
   if(!Number.isSafeInteger(maxPages)||maxPages<1||maxPages>10)throw Error('Invalid Venture pagination bound')
   if(source?.state!=='ready')return {state:source?.state??'invalid_config',items:[]}
   const number=source.config.updates
@@ -69,7 +69,8 @@ export async function readVentureUpdates(access,owner,repo,source,{read=readRepo
     const result=await read(access,base,true)
     return result?sourceIssue(result.data,owner,repo,number):null
   }
-  const issue=await inspect()
+  // Only callers that just ran requireProjectReady within this GET may reuse its first observation.
+  const issue=reuseVerifiedIssue&&source.sourceIssue?.number===number?source.sourceIssue:await inspect()
   if(!issue)return {state:'source_invalid',items:[],url}
   if(!issue.locked)return {state:'source_unlocked',items:[],issue,url}
   const items=[],seen=new Set()

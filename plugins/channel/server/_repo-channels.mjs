@@ -1,5 +1,6 @@
 import { IssueAccessError } from '../../github-access/server/_issue-access.mjs'
 import { paramsFor, publicAccessFor, pathFor, readRepo, reply, issueError } from '../../github-access/server/_repository-access.mjs'
+import {projectReadView,projectReadEvidence} from '../../repo-home/server/_project-read-evidence.mjs'
 import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
 import { selectChannelIssues } from '../src/domain.mjs'
 
@@ -18,14 +19,16 @@ export function createRepoChannelsHandler({
       if (request.method !== 'GET') return reply({ error: 'Method not allowed' }, 405)
       try {
         const {owner,repo}=paramsFor(request)
+        const view=projectReadView(request,'repo-channels',['ready'],['owner','repo'])
         if(new URL(request.url).searchParams.has('branch'))throw new IssueAccessError('Channel 只使用仓库实际默认分支',400)
         const base=pathFor(owner,repo),access=await accessFactory(owner,repo)
         const config=await requireProjectReady(access,owner,repo,{read})
         const {branch,headSha,fileSha}=config
+        const evidence=view?{readiness:projectReadEvidence(access,owner,repo,config)}:{}
         if(config.sourceChannelConflict)throw new IssueAccessError('运营讨论存在频道标签冲突，请管理员核查',409,'source_invalid')
         if (!Array.isArray(config.namespaces.channel) ||
             config.namespaces.channel.length === 0) return reply({
-          state: 'no_channels', channels: [], branch, headSha,fileSha,
+          state: 'no_channels', channels: [], branch, headSha,fileSha,...evidence,
         }, 200, access)
 
         const labels=new Set(),exactLabels=new Set()
@@ -54,14 +57,14 @@ export function createRepoChannelsHandler({
               channels = selectChannelIssues(config,candidates).map(item=>({...item,labelReady:exactLabels.has(item.label)}))
             }
             catch { throw new IssueAccessError('GitHub Channel Issue 数据无效或重复', 502) }
-            return reply({ state: 'ready', branch, headSha,fileSha,
+            return reply({ state: 'ready', branch, headSha,fileSha,...evidence,
               channels, scannedIssues: issues.length, pages: page }, 200, access)
           }
           if (result.data.length === 0) throw new IssueAccessError(
             'GitHub 分页标识指向空页', 502)
         }
         // Never publish a potentially incorrect "newest" Channel from partial pages.
-        return reply({ state: 'snapshot_incomplete', channels: [], branch,
+        return reply({ state: 'snapshot_incomplete', channels: [], branch,...evidence,
           headSha, scannedIssues: issues.length, pages: maxPages,
           error: 'Open Issues 分页超过有界读取上限，无法确定最新频道 Issue' }, 200, access)
       } catch (error) { return issueError(error) }
