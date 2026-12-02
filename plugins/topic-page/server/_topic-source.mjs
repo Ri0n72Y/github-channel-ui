@@ -82,7 +82,7 @@ async function readSource(owner,repo,fetcher,logger,participation=false) {
   if (!SHA.test(headSha || '')) throw fail('仓库 HEAD 无效',502,'config')
   const root = await tree(owner,repo,branchData?.commit?.commit?.tree?.sha,fetcher,'config')
   const readmeEntry = root.get('README.md')
-  if (!readmeEntry) throw fail('README.md 不存在',404,'readme')
+  if (!readmeEntry||participation&&!regular(readmeEntry)) throw fail('README.md 不存在',404,'readme')
   const configEntry = root.get('topics.config.yaml')
   const readme = participation?'':await rawText(owner,repo,headSha,'README.md',readmeEntry,MAX_README,fetcher,'readme')
   let configText = null,config = null
@@ -120,7 +120,7 @@ async function readSource(owner,repo,fetcher,logger,participation=false) {
     names.push(...results.filter(Boolean))
   }
   const full = repository.full_name
-  return {repository:{owner,name:repo,full_name:full,html_url:'https://github.com/'+full,...(participation?{id:repository.id}:{})},
+  return {repository:{owner,name:repo,full_name:full,html_url:'https://github.com/'+full,...(Number.isSafeInteger(repository.id)&&repository.id>0?{id:repository.id}:{})},
     readme,coverUrl:config?.cover ?? null,
     config,configState:config?'ready':'missing',configText,configSha:configEntry?.sha ?? null,
     headSha,defaultBranch:branch,allowedRepositories:[...new Set(names)]}

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { oauthConfig, readSession, seal, unseal, oauthHeaders } from '../../github-access/server/_oauth.mjs'
 import { writeRequestBody } from '../../github-access/server/_issue-interaction.mjs'
-import { inspectPersonalInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
+import { inspectPersonalInstallation, inspectInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
 import { readParticipationSource } from './_topic-source.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 
@@ -19,7 +19,7 @@ function reply(body,status=200,extra={}){
   return Response.json(body,{status,headers})
 }
 class Denied extends Error{
-  constructor(message,status=403,state='rejected',headers={}){super(message);this.status=status;this.state=state;this.headers=headers}
+  constructor(message,status=403,state='rejected',headers={},actionUrl){super(message);this.status=status;this.state=state;this.headers=headers;this.actionUrl=actionUrl}
 }
 const deny=(...args)=>{throw new Denied(...args)}
 function parseTopics(value,response){
@@ -100,7 +100,17 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     if(!identity(data,actor,p.targetOwner,p.targetRepo,p.targetId)||data.name?.toLowerCase()!==p.targetRepo.toLowerCase()||
       data.id===source.repository.id||data.full_name.toLowerCase()===source.repository.full_name.toLowerCase())
       deny('请选择你拥有且可管理的公开项目',403,'target_ineligible')
-    const resolved=await resolveInstalledRepository({owner:p.targetOwner,repo:p.targetRepo,fetcher})
+    let resolved
+    try{resolved=await resolveInstalledRepository({owner:p.targetOwner,repo:p.targetRepo,fetcher})}
+    catch(error){
+      if(error instanceof ProbeError&&error.state==='repo_access_required'){
+        const access=await inspectInstallation({owner:p.targetOwner,repo:p.targetRepo,fetcher})
+        const expected='https://github.com/settings/installations/'+installation
+        if(access.state==='needs_repository_authorization'&&(access.action_url===expected||access.action_url===expected+'/'))
+          deny('当前项目尚未授权访问',403,'target_authorization_required',{},expected)
+      }
+      throw error
+    }
     if(resolved.repositoryId!==data.id||resolved.installationId!==installation)
       deny('项目授权已变化',403,'target_ineligible')
     let visible=false
@@ -132,7 +142,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       }else if(request.method==='POST'){
         strictQuery(params,['__lc_route'])
         const parsed=await writeRequestBody(request)
-        if(parsed.error)return parsed.error
+        if(parsed.error){const detail=await parsed.error.json();return reply({...detail,state:'rejected',outcomeUnknown:false},parsed.error.status)}
         p=parsed.body;view='join_topic'
         if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['action',...sourceFields,...targetFields,'proof','confirmed'].includes(k))||
           p.action!=='join_topic'||p.confirmed!==true||typeof p.proof!=='string'||p.proof.length>10000)deny('请明确确认参与',400)
@@ -210,7 +220,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       if(issued)return reply({state:'unknown',error:'参与结果待确认。请先核查项目主题，避免重复提交。',outcomeUnknown:true},502)
       const status=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:502
       return reply({state:error instanceof Denied||error instanceof ProbeError?error.state||'rejected':'rejected',
-        error:error instanceof Denied?error.message:'暂时无法核实参与条件，请重试',outcomeUnknown:false},status,error.headers||error.rateLimitHeaders||{})
+        error:error instanceof Denied?error.message:'暂时无法核实参与条件，请重试',outcomeUnknown:false,...(error instanceof Denied&&error.actionUrl?{actionUrl:error.actionUrl}:{})},status,error.headers||error.rateLimitHeaders||{})
     }
   }})
 }
