@@ -24,7 +24,7 @@ export type ConfigCapability = ReadFailureDetails & {
   missingAppPermissions?: readonly string[]
   error?: string
 }
-export type ConfigSnapshot = ReadEvidence & {
+export type ConfigSnapshot = ReadEvidence & ReadFailureDetails & {
   state: string
   branch?: string
   headSha?: string
@@ -68,7 +68,7 @@ export type ConfigActionResult = {
   comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;url:string}
 }
 
-import { browserRequest, readResponse, readScopedResponse, record, requestFailure, requestState,
+import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestState,
   responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type ConfigViewKind='venture'|'import'|'capability'
@@ -167,7 +167,7 @@ function parseSnapshot(value:unknown):ConfigSnapshot{
   const imported=s.importPreview===undefined?null:responseObject(s.importPreview)
   if(imported&&(!record(imported.data)||typeof imported.importId!=='string'||!/^[a-f0-9]{64}$/.test(imported.importId)||typeof imported.source!=='string'))throw configError('Venture 迁移预览无效',502)
   return {
-    state:s.state,
+    state:s.state,...parseReadFailureDetails(s),
     ...(optionalString(s.branch,'branch')===undefined?{}:{branch:s.branch as string}),
     ...(s.headSha===null||optionalString(s.headSha,'headSha')===undefined?{}:{headSha:s.headSha as string}),
     ...(s.fileSha===null?{fileSha:null}:optionalString(s.fileSha,'fileSha')===undefined?
@@ -375,14 +375,17 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
 }
 function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
 export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
+  const scope=(owner:string,repo:string,actor:number)=>'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor
   async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture',actor?:number){
     const url='/api/repo-config?'+params(owner,repo,{view})
-    const {body,response}=await (actor!==undefined?readScopedResponse(request,'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor,url,signal):readResponse(request,url,signal))
-    return withRepositoryAccess(parseSnapshot(body),repositoryAccess(response))
+    const {body,response}=await (actor!==undefined?readScopedResponse(request,scope(owner,repo,actor),url,signal):readResponse(request,url,signal))
+    const snapshot=parseSnapshot(body)
+    if(actor!==undefined){noteReadRateLimit(request,scope(owner,repo,actor),snapshot);if(snapshot.capability)noteReadRateLimit(request,scope(owner,repo,actor),snapshot.capability)}
+    return withRepositoryAccess(snapshot,repositoryAccess(response))
   }
   async function getSummary(owner:string,repo:string,signal:AbortSignal,actor?:number):Promise<ModuleSummary>{
     const url='/api/repo-config?'+params(owner,repo,{view:'summary'})
-    const {body,response}=await (actor!==undefined?readScopedResponse(request,'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor,url,signal):readResponse(request,url,signal))
+    const {body,response}=await (actor!==undefined?readScopedResponse(request,scope(owner,repo,actor),url,signal):readResponse(request,url,signal))
     const data=responseObject(body),modules=responseObject(data.modules)
     if(!['ready','sync_branch_missing'].includes(String(data.state))||typeof data.branch!=='string')throw Error('模块配置状态响应无效')
     const parsed={} as ModuleSummary['modules']
@@ -391,6 +394,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
       if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error','sync_branch_missing'].includes(String(item.state)))throw Error('模块配置状态响应无效')
       parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...parseReadFailureDetails(item)}
     }
+    if(actor!==undefined)for(const module of Object.values(parsed))noteReadRateLimit(request,scope(owner,repo,actor),module)
     return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
   }
   async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|Pick<VentureWriteContext,'actorId'|'branch'>|undefined,fields:Record<string,unknown>,signal:AbortSignal){

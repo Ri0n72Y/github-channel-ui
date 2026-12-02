@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
 import { oauthConfig, readSession, oauthHeaders, seal, unseal } from '../../github-access/server/_oauth.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
-import { resolveInstalledRepository, ProbeError, requirePersonalInstallation, personalInstallationRejection } from '../../github-access/server/_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, requirePersonalInstallation, personalInstallationRejection, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
 
 const GH = 'https://api.github.com'
 const MAX_BYTES = 128 * 1024
 const REPORT_TTL_MS = 10 * 60 * 1000
 const SECRET_CONTENT = /(?:\bauthorization\s*:|\bcookie\s*:|\bBearer\s+\S+|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{10,}|__Host-lc-(?:oauth|session)|GITHUB_(?:APP_PRIVATE_KEY|APP_CLIENT_SECRET|OAUTH_COOKIE_KEY))/i
 
-function reply(body, status = 200) {
-  return Response.json(body, { status, headers: oauthHeaders() })
+function reply(body, status = 200, hints = {}) {
+  return Response.json(body, { status, headers: {...Object.fromEntries(new Headers(oauthHeaders())),...hints} })
 }
 function targetPath(owner, repo) {
   return '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
@@ -20,9 +20,9 @@ function loginFingerprint(token) {
 function validationError(message, status = 400) {
   return reply({ error: message, state: 'rejected' }, status)
 }
-function githubFailure(response, stage) {
+async function githubFailure(response, stage, readOnly=false) {
   const code = response.status
-  const limited = code === 429 || code === 403 && (
+  const limited = readOnly?await isGitHubRateLimited(response):code === 429 || code === 403 && (
     response.headers.get('x-ratelimit-remaining') === '0' ||
     response.headers.has('retry-after'))
   const retryAfter = response.headers.get('retry-after')
@@ -40,7 +40,7 @@ function githubFailure(response, stage) {
   return reply({ state: 'rejected', stage, error: message,
     outcomeUnknown: stage === 'create_issue' && code >= 500,
     ...(retryAfter && /^\d{1,6}$/.test(retryAfter) ? { retryAfter } : {}),
-  }, limited ? 429 : [401, 403, 404, 410, 422].includes(code) ? code : 502)
+  }, limited ? 429 : [401, 403, 404, 410, 422].includes(code) ? code : 502,readOnly&&limited?rateLimitHeaders(response):{})
 }
 async function userGithub(fetcher, path, token, init = {}) {
   return fetcher(GH + path, {
@@ -56,7 +56,7 @@ async function userGithub(fetcher, path, token, init = {}) {
   })
 }
 /** @summary Verify the exact public target is accessible to this App and this OAuth user. */
-async function allowedInstallation({ fetcher, token, owner, repo, installationResolver }) {
+async function allowedInstallation({ fetcher, token, owner, repo, installationResolver, readOnly=false }) {
   let installation
   try {
     // The resolver uses the current App JWT solely to verify installation access.
@@ -71,7 +71,7 @@ async function allowedInstallation({ fetcher, token, owner, repo, installationRe
       error: error instanceof ProbeError && error.status === 429 ?
         'GitHub App 安装权限核查遇到限流，请稍后重试' :
         'GitHub App 安装权限核查暂不可用，无法安全创建 Issue' },
-      error instanceof ProbeError && error.status === 429 ? 429 : 502) }
+      error instanceof ProbeError && error.status === 429 ? 429 : 502,readOnly&&error instanceof ProbeError&&error.status===429?error.rateLimitHeaders:{}) }
   }
   if (!Number.isSafeInteger(installation?.installationId) ||
       installation.installationId <= 0 ||
@@ -103,7 +103,7 @@ async function allowedInstallation({ fetcher, token, owner, repo, installationRe
     if (appResponse.status === 404) {
       return { error: validationError('当前 GitHub App 安装不可访问', 403) }
     }
-    return { error: githubFailure(appResponse, 'installation') }
+    return { error: await githubFailure(appResponse, 'installation',readOnly) }
   }
   let appDetails
   try { appDetails = await appResponse.json() } catch {
@@ -135,7 +135,7 @@ async function allowedInstallation({ fetcher, token, owner, repo, installationRe
       return { error: reply({ state: 'rejected', stage: 'installation',
         error: '当前用户无权通过此 App 访问目标仓库；可在 GitHub 手动提交' }, 403) }
     }
-    if (!response.ok) return { error: githubFailure(response, 'installation') }
+    if (!response.ok) return { error: await githubFailure(response, 'installation',readOnly) }
     let data
     try { data = await response.json() } catch {
       return { error: validationError('GitHub 安装仓库列表响应不可解析', 502) }
@@ -156,12 +156,12 @@ async function allowedInstallation({ fetcher, token, owner, repo, installationRe
   return { error: validationError('GitHub 安装仓库列表超出安全核验上限', 502) }
 }
 
-async function allowedRepository({ fetcher, token, owner, repo }) {
+async function allowedRepository({ fetcher, token, owner, repo,readOnly=false }) {
   let response
   try { response = await userGithub(fetcher, targetPath(owner, repo), token) }
   catch { return { error: reply({ state: 'rejected', stage: 'permission',
     error: 'GitHub 仓库权限检查未能完成，请稍后再试' }, 502) } }
-  if (!response.ok) return { error: githubFailure(response, 'permission') }
+  if (!response.ok) return { error: await githubFailure(response, 'permission',readOnly) }
   let data
   try { data = await response.json() } catch {
     return { error: validationError('GitHub 仓库权限响应无效', 502) }
@@ -290,10 +290,10 @@ export function createTopicReportEndpoint({
       }
       catch(error){return personalInstallationRejection(error)}
       const installed = await allowedInstallation({
-        fetcher, token: session.token, owner, repo, installationResolver,
+        fetcher, token: session.token, owner, repo, installationResolver,readOnly:request.method==='GET',
       })
       if (installed.error) return installed.error
-      const access = await allowedRepository({ fetcher, token: session.token, owner, repo })
+      const access = await allowedRepository({ fetcher, token: session.token, owner, repo,readOnly:request.method==='GET' })
       if (access.error) return access.error
       if (request.method === 'GET') {
         const proof = seal({

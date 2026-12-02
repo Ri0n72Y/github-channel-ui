@@ -49,7 +49,7 @@ export default function RepoAccessNotice({owner,repo,reason,onRetry,request,retr
   const value:AccessResult=result?.key===key?result.value:{state:reason}
   return <section className={styles.notice} aria-label="仓库访问授权">
     <h2>暂时无法访问项目</h2>
-    <p role="status">{labels[value.state]}</p>
+    <p role="status">{labels[value.state]}{value.retryAfter?'；请至少等待 '+value.retryAfter+' 秒后重试':value.rateLimitReset?'；限流解除时间 '+new Date(Number(value.rateLimitReset)*1000).toLocaleString():''}</p>
     {value.state==='login_required'&&<a href={loginHref(returnPath)}>登录 GitHub</a>}
     {value.actionUrl&&<a href={value.actionUrl} target="_blank" rel="noopener noreferrer">前往 GitHub 安装或管理授权</a>}
     {target && <a href={target.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看原仓库</a>}

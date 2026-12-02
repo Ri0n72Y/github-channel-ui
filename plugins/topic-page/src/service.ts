@@ -63,14 +63,19 @@ async function read(request:RequestFn,url:string,signal:AbortSignal,scope?:strin
   signal.throwIfAborted()
   const response=await request(url,{cache:'no-store',signal,credentials:'same-origin'})
   signal.throwIfAborted()
-  const hints=readRateLimitDetails(response)
-  if(scope&&response.status===429)noteReadRateLimit(request,scope,{status:429,...hints})
+  let hints=readRateLimitDetails(response)
   let body:unknown
   try{body=await response.json()}
-  catch{signal.throwIfAborted();if(response.status===429)throw Object.assign(topicError('GitHub API 已限流',429),hints);throw topicError('TopicPage API 响应无效',502)}
+  catch{signal.throwIfAborted();if(response.status===429){if(scope)noteReadRateLimit(request,scope,{status:429,...hints});throw Object.assign(topicError('GitHub API 已限流',429),hints)};throw topicError('TopicPage API 响应无效',502)}
   signal.throwIfAborted()
   if(!response.ok){
     const result=record(body)
+    if(response.status===429){
+      const numeric=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,12}$/.test(v)
+      const longest=(a:string|undefined,b:unknown)=>numeric(b)&&(!a||Number(b)>Number(a))?b:a
+      hints={retryAfter:longest(hints.retryAfter,result?.retryAfter),rateLimitReset:longest(hints.rateLimitReset,result?.rateLimitReset)}
+      if(scope)noteReadRateLimit(request,scope,{status:429,...hints})
+    }
     const error=topicError(typeof result?.error==='string'?result.error:
       'HTTP '+response.status,response.status,
       typeof result?.stage==='string'?result.stage:'source')

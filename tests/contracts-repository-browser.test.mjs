@@ -333,3 +333,156 @@ test('recovery discovery never probes for anonymous or blocked personal installa
  release(Response.json({state:'connected',repository:'sample/repo'}))
  assert.deepEqual(await Promise.all([one,two]),[{state:'connected'},{state:'connected'}])
 })
+
+
+// Run the actual production read handlers with signed fixture cookies, real App JWT
+// generation, and controlled upstream HTTP. The browser ports receive their actual Responses.
+test('B2 real verify/recovery/config/Topic GETs preserve upstream deadlines and stop scoped retry transport',async()=>{
+ const {generateKeyPairSync,randomBytes}=await import('node:crypto')
+ const {sessionCookie}=await import('../api/_oauth.mjs')
+ const verify=(await import('../api/github-verify.mjs')).default
+ const recovery=(await import('../api/_github-installation-probe.mjs')).default
+ const {createVentureConfigHandler}=await import('../plugins/repo-config/server/_venture-config.mjs')
+ const {createTopicConfigEndpoint}=await import('../api/_topic-config.mjs')
+ const {createTopicReportEndpoint}=await import('../api/_topic-report.mjs')
+ const {createTopicPageEndpoint}=await import('../api/_topic-page.mjs')
+ const {createTopicProjectsEndpoint}=await import('../api/_topic-projects.mjs')
+ const {createTopicSourceStore}=await import('../plugins/topic-page/server/_topic-source.mjs')
+ const {topicReadFixture}=await import('./helpers/topic-read-fixture.mjs')
+ const {ventureFile,operationsIssue,projectHead}=await import('./helpers/project-wire-fixture.mjs')
+ const {createRepoConfigApi}=await vite.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {inspectRepoAccess}=await vite.ssrLoadModule('/plugins/github-access/src/access.ts')
+ const origin='https://labour.test',route={owner:'sample',repo:'repo'},base='/repos/sample/repo'
+ const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048}),key=randomBytes(32)
+ const env={GITHUB_APP_ID:'1234',GITHUB_APP_PRIVATE_KEY:privateKey.export({type:'pkcs8',format:'pem'}),
+  GITHUB_APP_CLIENT_ID:'Iv1234.fixture',GITHUB_APP_CLIENT_SECRET:'fixture-secret',
+  GITHUB_OAUTH_CALLBACK_URL:origin+'/api/github-callback',GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url')}
+ const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]])),originalFetch=globalThis.fetch,clock=Date.now
+ const cookie=sessionCookie('fixture-user-token',3600,key).split(';')[0]
+ const target={id:50,private:false,full_name:'sample/repo',default_branch:'main',owner:{login:'sample',type:'User'},permissions:{admin:true,push:true}}
+ const install={id:77,account:{login:'sample'},suspended_at:null,permissions:{contents:'write',issues:'write',pull_requests:'write'}}
+ const upstream=[],wire=[]
+ let limitPath='',limitStatus=429,now=clock(),limitMessage='secondary rate limit'
+ const retrySeconds='5',reset=()=>String(Math.floor(now/1000)+9)
+ const limited=()=>Response.json({message:limitMessage},{status:limitStatus,headers:{'Retry-After':retrySeconds,'X-RateLimit-Reset':reset(),'X-RateLimit-Remaining':'100'}})
+ const fetcher=async(address,init={})=>{
+  const u=new URL(address),p=u.pathname,method=init.method||'GET'
+  upstream.push({p,method,query:u.search})
+  if(p===limitPath)return limited()
+  if(p==='/user')return Response.json({id:42,login:'worker',type:'User'})
+  if(p==='/users/worker/installation')return Response.json({id:71,account:{id:42,login:'worker',type:'User'},suspended_at:null})
+  if(p===base)return Response.json(target)
+  if(p===base+'/installation'||p==='/app/installations/77')return Response.json(install)
+  if(p==='/user/installations/77/repositories')return Response.json({repositories:[target],total_count:1})
+  if(p==='/app/installations/77/access_tokens'){assert.equal(method,'POST');return Response.json({token:'fixture-read-token'},{status:201})}
+  assert.equal(method,'GET')
+  if(p===base+'/branches/main')return Response.json({name:'main',commit:{sha:projectHead},protected:false})
+  if(p===base+'/contents/venture.config.yaml')return Response.json(ventureFile())
+  if(p===base+'/contents/labourchain.config.yaml')return Response.json({}, {status:404})
+  if(p===base+'/contents/topics.config.yaml')return Response.json({type:'file',path:'topics.config.yaml',encoding:'base64',size:18,sha:'c'.repeat(40),content:Buffer.from('topic: labourchain\n').toString('base64')})
+  if(p===base+'/issues/12')return Response.json(operationsIssue('sample','repo'))
+  if(p===base+'/rules/branches/main')return Response.json([])
+  throw Error('Unexpected upstream '+p)
+ }
+ function transport(handlers){
+  return async(url,init={})=>{
+   const u=new URL(url,origin);wire.push(u.pathname+u.search)
+   assert.equal(init.method||'GET','GET')
+   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:42,login:'worker'},accountInstallation:{state:'installed'}})
+   const handler=handlers[u.pathname];assert.ok(handler,'unexpected browser '+u.pathname)
+   return handler.fetch(new Request(u,{headers:{cookie},signal:init.signal}))
+  }
+ }
+ function advance(ms){now+=ms}
+ const assertWait=async(call)=>{
+  await assert.rejects(call(),{status:429,retryAfter:retrySeconds,rateLimitReset:reset()})
+  const n=wire.length,m=upstream.length
+  advance(6000) // Retry-After elapsed, but reset is still in the future.
+  await assert.rejects(call(),{status:429})
+  assert.equal(wire.length,n);assert.equal(upstream.length,m)
+  advance(5000)
+ }
+ try{
+  Object.assign(process.env,env);globalThis.fetch=fetcher;Date.now=()=>now
+  for(const [path,status] of [[base+'/installation',429],['/user/installations/77/repositories',429],['/user/installations/77/repositories',403]]){
+   limitPath=path;limitStatus=status
+   const api=createRepoIssuesApi(transport({'/api/github-verify':verify}))
+   const call=()=>api.verify('sample','repo',signal(),42)
+   await assertWait(call);limitPath='';assert.equal((await call()).repository.accessible,true)
+  }
+  // Ordinary permission failure must remain a 403 and must not become a deadline.
+  const ordinary=async(address,init)=>new URL(address).pathname==='/user/installations/77/repositories'?Response.json({message:'Forbidden'},{status:403}):fetcher(address,init)
+  globalThis.fetch=ordinary
+  const normal=createRepoIssuesApi(transport({'/api/github-verify':verify}))
+  await assert.rejects(normal.verify('sample','repo',signal(),42),{status:403})
+  globalThis.fetch=fetcher
+  limitPath=base+'/installation';limitStatus=403
+  const recoveryRequest=transport({'/api/github-installation-probe':recovery})
+  const recover=()=>inspectRepoAccess('sample','repo',signal(),recoveryRequest)
+  assert.deepEqual(await recover(),{state:'rate_limited',retryAfter:retrySeconds,rateLimitReset:reset()})
+  let n=wire.filter(x=>x.startsWith('/api/github-installation-probe')).length,m=upstream.length
+  advance(6000);assert.equal((await recover()).state,'rate_limited')
+  assert.equal(wire.filter(x=>x.startsWith('/api/github-installation-probe')).length,n);assert.equal(upstream.length,m)
+  advance(5000);limitPath='';assert.equal((await recover()).state,'connected')
+
+  // Actual config summary has three already-started file reads, no follow-up
+  // Venture source read after the sibling 429. Preserve independent module results.
+  const config=createRepoConfigApi(transport({'/api/repo-config':createVentureConfigHandler({fetcher})}))
+  limitPath=base+'/contents/topics.config.yaml';limitStatus=403
+  let start=upstream.length
+  const summary=await config.getSummary('sample','repo',signal(),42)
+  assert.equal(summary.modules.topic.status,429)
+  assert.equal(summary.modules.topic.retryAfter,retrySeconds)
+  assert.equal(summary.modules.topic.rateLimitReset,reset())
+  assert.equal(summary.modules.labourchain.state,'config_missing')
+  assert.equal(summary.modules.venture.state,'error')
+  const partial=upstream.slice(start)
+  assert.equal(partial.filter(c=>c.p===base+'/contents/venture.config.yaml').length,1)
+  assert.ok(!partial.some(c=>c.p===base+'/issues/12'))
+  n=wire.length;m=upstream.length
+  await assert.rejects(config.get('sample','repo',signal(),'capability',42),{status:429})
+  advance(6000)
+  await assert.rejects(config.getSummary('sample','repo',signal(),42),{status:429})
+  assert.equal(wire.length,n);assert.equal(upstream.length,m)
+  advance(5000);limitPath=base+'/rules/branches/main';limitStatus=429
+  const snapshot=await config.get('sample','repo',signal(),'capability',42)
+  assert.equal(snapshot.capability.status,429);assert.equal(snapshot.capability.canSaveConfig,false)
+  assert.equal(snapshot.capability.retryAfter,retrySeconds);assert.equal(snapshot.capability.rateLimitReset,reset())
+  n=wire.length;m=upstream.length
+  await assert.rejects(config.getSummary('sample','repo',signal(),42),{status:429})
+  assert.equal(wire.length,n);assert.equal(upstream.length,m)
+  advance(11000);limitPath='';assert.equal((await config.getSummary('sample','repo',signal(),42)).modules.venture.state,'ready')
+
+  // Public REST and Raw, then Search: real source/store and actual browser scope.
+  let sourceFailure='repository',searchFailure=false
+  const mock=topicReadFixture({projects:null,config:'topic: labourchain\nwhitelist: false\n',
+   intercept:u=>sourceFailure==='repository'&&u.pathname===base||sourceFailure==='raw'&&u.hostname==='raw.githubusercontent.com'?limited():undefined,
+   search:()=>searchFailure?limited():{total_count:0,incomplete_results:false,items:[]}})
+  const store=createTopicSourceStore({fetcher:mock.fetcher})
+  const topic=createTopicPageApi(transport({'/api/topic-page':createTopicPageEndpoint({fetcher:mock.fetcher,store}),
+   '/api/topic-projects':createTopicProjectsEndpoint({fetcher:mock.fetcher,store}),
+   '/api/topic-config':createTopicConfigEndpoint({fetcher}),
+   '/api/topic-report':createTopicReportEndpoint({fetcher})}))
+  for(const mode of ['repository','raw']){
+   sourceFailure=mode;limitStatus=403
+   await assertWait(()=>topic.getSnapshot(route,signal(),true))
+  }
+  sourceFailure='';const source=await topic.getSnapshot(route,signal(),true)
+  searchFailure=true;limitStatus=429
+  await assertWait(()=>topic.getProjects(route,1,signal(),0,source.headSha))
+  searchFailure=false;assert.deepEqual((await topic.getProjects(route,1,signal(),0,source.headSha)).items,[])
+  limitPath=base+'/contents/topics.config.yaml';limitStatus=403
+  await assertWait(()=>topic.getConfigCapability(route,signal(),42))
+  limitPath='';assert.equal((await topic.getConfigCapability(route,signal(),42)).canSave,true)
+  for(const path of [base+'/installation','/app/installations/77','/user/installations/77/repositories']){
+   limitPath=path;limitStatus=403
+   await assertWait(()=>topic.getReportTarget(route,signal(),42))
+   limitPath='';assert.ok(await topic.getReportTarget(route,signal(),42))
+  }
+  assert.ok(upstream.every(c=>c.method==='GET'||c.p==='/app/installations/77/access_tokens'))
+ }finally{
+  Date.now=clock;globalThis.fetch=originalFetch
+  for(const [k,v] of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v}
+ }
+})

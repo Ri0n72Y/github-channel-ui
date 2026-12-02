@@ -1,6 +1,6 @@
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 
-import { browserRequest, readResponse, readScopedResponse, requestState, requestStatus, responseObject, record, type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest, readResponse, readScopedResponse, requestState, requestStatus, responseObject, record, type RequestFailure, type RequestFn } from '../../shared/src/browser-http'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 
 const accessStates = ['repo_access_required','repository_unavailable','installation_suspended',
@@ -18,7 +18,7 @@ export function officialActionUrl(value:unknown):string|undefined {
 export function loginHref(path:string) {
   return '/api/github-login?'+new URLSearchParams({return_to:validLoginReturnPath(path)})
 }
-export type AccessResult = {state:RepoAccessReason|'connected'|'login_required'|'account_installation_required'|'account_installation_suspended'|'account_installation_unknown'|'rate_limited'|'probe_error'; actionUrl?:string}
+export type AccessResult = {state:RepoAccessReason|'connected'|'login_required'|'account_installation_required'|'account_installation_suspended'|'account_installation_unknown'|'rate_limited'|'probe_error'; actionUrl?:string;retryAfter?:string;rateLimitReset?:string}
 export async function inspectRepoAccess(owner:string,repo:string,signal:AbortSignal,request:RequestFn=browserRequest):Promise<AccessResult> {
   try {
     const app=await readAppSession(signal,request)
@@ -37,7 +37,8 @@ export async function inspectRepoAccess(owner:string,repo:string,signal:AbortSig
     return {state:'probe_error'}
   }catch(error){
     if(signal.aborted)throw error
-    return {state:requestStatus(error)===401?'login_required':requestStatus(error)===429?'rate_limited':'probe_error'}
+    if(requestStatus(error)===429){const limited=error as RequestFailure;return {state:'rate_limited',...(limited.retryAfter?{retryAfter:limited.retryAfter}:{}),...(limited.rateLimitReset?{rateLimitReset:limited.rateLimitReset}:{})}}
+    return {state:requestStatus(error)===401?'login_required':'probe_error'}
   }
 }
 type PendingSession = { controller:AbortController; promise:Promise<unknown>; users:number }

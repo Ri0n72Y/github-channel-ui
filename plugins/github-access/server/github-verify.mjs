@@ -1,9 +1,9 @@
 import { readSession, oauthHeaders } from './_oauth.mjs'
-import { resolveInstalledRepository, ProbeError, validRepository, requirePersonalInstallation, personalInstallationRejection } from './_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, validRepository, requirePersonalInstallation, personalInstallationRejection, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 import { github, githubError, repoPath } from './_issue-interaction.mjs'
 
-function json(body, status = 200) {
-  return Response.json(body, { status, headers: oauthHeaders() })
+function json(body, status = 200, hints = {}) {
+  return Response.json(body, { status, headers: {...Object.fromEntries(new Headers(oauthHeaders())),...hints} })
 }
 
 /** @summary Confirm the OAuth user's identity and membership in this repository's current App installation. */
@@ -30,7 +30,10 @@ export default {
         const response = await github('/user/installations/' + resolved.installationId +
           '/repositories?per_page=100&page=' + page, session.token)
         if (response.status === 404) break
-        if (!response.ok) return githubError(response)
+        if (!response.ok) {
+          if(await isGitHubRateLimited(response))return json({error:'GitHub API 请求受限，请稍后重试',state:'rate_limited'},429,rateLimitHeaders(response))
+          return githubError(response)
+        }
         const data = await response.json()
         if (!Array.isArray(data.repositories)) return json({ error: 'GitHub repository response invalid' }, 502)
         found = data.repositories.find(item => item.full_name?.toLowerCase() === fullName &&
@@ -46,7 +49,7 @@ export default {
       return json({ user: { id, login },
         repository: { full_name: owner + '/' + repo, accessible: Boolean(found), permissions } })
     } catch (error) {
-      if (error instanceof ProbeError) return json({ error: error.message, ...(error.state?{state:error.state}:{}) }, error.status)
+      if (error instanceof ProbeError) return json({ error: error.message, ...(error.state?{state:error.state}:{}) }, error.status,error.status===429?error.rateLimitHeaders:{})
       return json({ error: 'GitHub verification service unavailable' }, 502)
     }
   },
