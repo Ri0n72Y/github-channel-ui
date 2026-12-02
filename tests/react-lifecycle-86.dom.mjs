@@ -1582,15 +1582,16 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
  const page=(n,items,more)=>({page:n,offset:0,perPage:100,totalCount:11,hasNext:more,
   nextPage:more?2:null,nextOffset:more?0:null,windowExhausted:false,items})
  const pending=deferred()
- let page2Calls=0
+ let page2Calls=0,actor=null,adminReads=0
  const requests=[]
  const api=createTopicPageApi(observeHttp(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
   assert.equal(init.method||'GET','GET')
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:false})
+  if(url.pathname==='/api/github-session')return Response.json(actor?{authenticated:true,user:{id:actor,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false})
   assert.equal(url.searchParams.get('owner'),'sample')
   assert.equal(url.searchParams.get('repo'),'repo')
   if(url.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(url.pathname==='/api/topic-config'){adminReads++;assert.equal(Number(url.searchParams.get('actorId')),actor);return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'commit',canSave:true})}
   assert.equal(url.pathname,'/api/topic-projects')
   assert.equal(url.searchParams.get('head'),snapshot.headSha)
   const n=Number(url.searchParams.get('page'))
@@ -1606,6 +1607,9 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
  const cards=()=>app.host.querySelectorAll('[data-topic-masonry-item]')
  try{
   assert.equal(cards().length,10)
+  assert.equal(adminReads,0)
+  actor=1;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(adminReads,1);assert.ok(app.host.querySelector('a[aria-label="活动设置"]'))
   assert.ok(app.host.querySelector('a[href="https://github.com/api/project-1"]'))
   assert.equal(app.host.querySelector('a[href="/api/project-1"]'),null)
   assert.equal(app.host.querySelector('a[href="/member/project-2"],a[href="https://github.com/other/project-2"]'),null)
@@ -1628,7 +1632,9 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   assert.equal(projectLink.parentElement.querySelector('a[href="https://github.com/member/project-10"]').textContent,'GitHub 来源')
   assert.equal(button('加载更多项目'),undefined)
   assert.match(app.host.textContent,/1000 条可访问上限/)
-  assert.deepEqual(requests,[1,2,2])
+  assert.deepEqual(requests,[1,2,2]);assert.equal(adminReads,1)
+  await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click());await flush()
+  assert.equal(adminReads,2);assert.deepEqual(requests,[1,2,2,1]);assert.ok(app.host.querySelector('a[aria-label="活动设置"]'))
  }finally{await app.close()}
 })
 

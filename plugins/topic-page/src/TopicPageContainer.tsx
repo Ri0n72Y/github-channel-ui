@@ -42,6 +42,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const route: TopicRoute = { owner, repo }
   useEffect(()=>retainSessionSnapshot(),[owner,repo])
   const [revision, setRevision] = useState(0)
+  const snapshotRevision=useRef(-1)
   const [state, setState] = useState<ReadState>({
     snapshot: null, projects: [], loading: true, loadingMore: false,
     error: null, moreError: null, cursor: null, windowExhausted: false,
@@ -152,7 +153,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   async function checkConfigCapability(discovery=false){
     const snapshot=state.snapshot
     if(!sessionCurrent.current||!authenticated||!stableActor(actorId)||actor.current!==actorId||!snapshot||state.loading||checkingCapability||savingConfig||capabilityAbort.current||!api.getConfigCapability)return
-    if(discovery?configOnly||!resourcePath(owner,repo,'config/topic')||!!state.error:!configOnly||!configReady||!configScope)return
+    if(discovery?configOnly||snapshotRevision.current!==revision||!resourcePath(owner,repo,'config/topic')||!!state.error:!configOnly||!configReady||!configScope)return
     const abort=new AbortController();capabilityAbort.current=abort
     setCapability(null);setCheckingCapability(true);setConfigPermissionError('')
     try{
@@ -160,13 +161,13 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
       if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
       setCapability({scope:capabilityScope,value})
-    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery)setConfigPermissionError(asError(error,'permission').message);if(requestState(error)==='actor_changed'||requestState(error).startsWith('account_installation_'))emitSessionChanged()}}
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery){setConfigPermissionError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}}
     finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
   }
   useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>{capabilityAbort.current?.abort();capabilityAbort.current=null}},[capabilityScope])
   const discoveredScope=useRef('')
   useEffect(()=>{
-    if(configOnly||!canUseApp||!stableActor(actorId)||!state.snapshot||state.loading||state.error||!api.getConfigCapability||
+    if(configOnly||!canUseApp||!stableActor(actorId)||!state.snapshot||snapshotRevision.current!==revision||state.loading||state.error||!api.getConfigCapability||
       discoveredScope.current===capabilityScope||!resourcePath(owner,repo,'config/topic'))return
     discoveredScope.current=capabilityScope
     void checkConfigCapability(true)
@@ -190,6 +191,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       try {
         meta = await api.getSnapshot({ owner, repo }, abort.signal, revision > 0)
         if (abort.signal.aborted) return
+        snapshotRevision.current=revision
         setState(prev => ({ ...prev, snapshot: meta }))
         const incomingConfigText = meta.configText
         setDraft(previous => reconcileTopicDraft(previous,incomingConfigText,draftDirty.current))
