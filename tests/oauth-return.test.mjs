@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
-import { FLOW_COOKIE, newFlow, readFlow, validLoginReturnPath } from '../api/_oauth.mjs'
+import { randomBytes, createHash } from 'node:crypto'
+import { FLOW_COOKIE, SESSION_COOKIE, newFlow, readFlow, validLoginReturnPath, sessionCookie, seal, readSession, oauthCredentials } from '../api/_oauth.mjs'
 
 test('OAuth return targets are explicitly allowlisted', () => {
   assert.equal(validLoginReturnPath('/installation-probe.html'), '/')
@@ -37,13 +37,13 @@ test('OAuth flow seals a validated return target and rejects mismatched state', 
     ['/OwNeR/RePo/ISSUES/28', '/OwNeR/RePo/issues/28'],
     ['https://evil.example', '/'],
   ]) {
-    const flow = newFlow(key, input)
+    const flow = newFlow(key, input,'https://example.test')
     const request = new Request('https://example.test/api/github-callback', {
       headers: { cookie: FLOW_COOKIE + '=' + flow.cookie },
     })
-    assert.equal(readFlow(request, key, flow.state)?.returnPath, expected, input)
-    assert.equal(readFlow(request, key, 'invalid'), null)
-    assert.equal(readFlow(request, randomBytes(32), flow.state), null)
+    assert.equal(readFlow(request, key, flow.state,'https://example.test')?.returnPath, expected, input)
+    assert.equal(readFlow(request, key, 'invalid','https://example.test'), null)
+    assert.equal(readFlow(request, randomBytes(32), flow.state,'https://example.test'), null)
   }
 })
 
@@ -92,8 +92,175 @@ test('#115 OAuth canonicalizes only static route segments and preserves reposito
 test('activity creation OAuth return accepts only the canonical three-parameter route',()=>{
  const path='/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo'
  assert.equal(validLoginReturnPath(path),path)
- const key=randomBytes(32),flow=newFlow(key,path)
- assert.equal(readFlow(new Request('https://example.test/api/github-callback',{headers:{cookie:FLOW_COOKIE+'='+flow.cookie}}),key,flow.state)?.returnPath,path)
+ const key=randomBytes(32),flow=newFlow(key,path,'https://example.test')
+ assert.equal(readFlow(new Request('https://example.test/api/github-callback',{headers:{cookie:FLOW_COOKIE+'='+flow.cookie}}),key,flow.state,'https://example.test')?.returnPath,path)
  for(const value of [path+'&next=evil',path+'&topic=other',path.replace('topic=','Topic='),path.replace('labourchain','LabourChain'),path.replace('repo','%72epo'),path+'#x',path+'\n',path.replace('sourceRepo=repo','sourceRepo=..'),'/repository-create?sourceOwner=sample&sourceRepo=repo&topic=labourchain'])
   assert.equal(validLoginReturnPath(value),'/')
+})
+
+
+test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted production origin',async()=>{
+ const login=(await import('../api/github-login.mjs')).default
+ const callback=(await import('../api/github-callback.mjs')).default
+ const session=(await import('../api/github-session.mjs')).default
+ const logout=(await import('../api/_github-logout.mjs')).default
+ const {writeRequestBody}=await import('../api/_issue-interaction.mjs')
+ const verify=(await import('../api/github-verify.mjs')).default
+ const recovery=(await import('../api/_github-installation-probe.mjs')).default
+ const grouped=(await import('../api/repo-access.mjs')).default
+ const key=randomBytes(32)
+ const a='https://first.example.test',b='https://second.example.test',unregistered='https://third.example.test'
+ const path='/sample/repo/issues/new?channel=ideas'
+ const env={GITHUB_APP_CLIENT_ID:'Iv123.fixture',GITHUB_APP_CLIENT_SECRET:'test-secret',
+   GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url'),VERCEL:'1',VERCEL_ENV:'production'}
+ const names=[...Object.keys(env),'GITHUB_OAUTH_CALLBACK_URL']
+ const previous=Object.fromEntries(names.map(name=>[name,process.env[name]]))
+ const originalFetch=globalThis.fetch,clock=Date.now
+ const calls=[],flows=new Map(),cookies=new Map()
+ function request(origin,pathname,{headers={},...init}={}){
+  const host=new URL(origin).host
+  const merged=new Headers({host,'x-forwarded-host':host,'x-forwarded-proto':'https'})
+  for(const [name,value] of Object.entries(headers)){if(value===null)merged.delete(name);else merged.set(name,value)}
+  return new Request(origin+pathname,{...init,headers:merged})
+ }
+ const csrf=origin=>({origin,'x-labourchain-write':'1','sec-fetch-site':'same-origin','content-type':'application/json'})
+ const cookiePart=(response,name)=>response.headers.getSetCookie().find(c=>c.startsWith(name+'='))?.split(';')[0]
+ function checkCookies(response){
+  for(const value of response.headers.getSetCookie()){
+   assert.match(value,/; Path=\//);assert.match(value,/; HttpOnly/);assert.match(value,/; Secure/);assert.match(value,/; SameSite=Lax/)
+   assert.doesNotMatch(value,/; Domain=/i)
+  }
+  assert.equal(response.headers.get('cache-control'),'no-store')
+ }
+ async function start(origin,returnPath=path,headers={}){
+  const result=await login.fetch(request(origin,'/api/github-login?return_to='+encodeURIComponent(returnPath),{headers}))
+  assert.equal(result.status,302)
+  checkCookies(result)
+  const auth=new URL(result.headers.get('location'))
+  assert.equal(auth.origin,'https://github.com');assert.equal(auth.pathname,'/login/oauth/authorize')
+  const params=auth.searchParams
+  assert.equal(params.get('redirect_uri'),origin+'/api/github-callback')
+  assert.equal(params.get('client_id'),env.GITHUB_APP_CLIENT_ID)
+  assert.equal(params.get('code_challenge_method'),'S256')
+  assert.match(params.get('state'),/^[A-Za-z0-9_-]{43}$/)
+  assert.match(params.get('code_challenge'),/^[A-Za-z0-9_-]{43}$/)
+  const flow={cookie:cookiePart(result,FLOW_COOKIE),state:params.get('state'),challenge:params.get('code_challenge')}
+  assert.ok(flow.cookie)
+  flows.set(origin,flow)
+  return flow
+ }
+ function finish(origin,flow,code='good-code',headers={}){
+  return callback.fetch(request(origin,'/api/github-callback?code='+code+'&state='+encodeURIComponent(flow.state),{headers:{cookie:flow.cookie,...headers}}))
+ }
+ const noExchange=async(promise,status=400)=>{
+  const n=calls.length,result=await promise
+  assert.equal(result.status,status);assert.equal(calls.length,n)
+  assert.equal(cookiePart(result,SESSION_COOKIE),undefined)
+  return result
+ }
+ try{
+  Object.assign(process.env,env);delete process.env.GITHUB_OAUTH_CALLBACK_URL
+  assert.equal(oauthCredentials().clientId,env.GITHUB_APP_CLIENT_ID)
+  globalThis.fetch=async(address,init)=>{
+   calls.push({address,method:init?.method||'GET'})
+   if(address==='https://github.com/login/oauth/access_token'){
+    assert.equal(init.method,'POST');assert.equal(init.redirect,'error')
+    const body=init.body,uri=body.get('redirect_uri'),origin=new URL(uri).origin
+    assert.equal(uri,origin+'/api/github-callback')
+    assert.equal(body.get('client_id'),env.GITHUB_APP_CLIENT_ID);assert.equal(body.get('client_secret'),env.GITHUB_APP_CLIENT_SECRET)
+    assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'),flows.get(origin).challenge)
+    if(origin===unregistered)return Response.json({error:'redirect_uri_mismatch'})
+    assert.ok(origin===a||origin===b)
+    return Response.json({access_token:'private-'+(origin===a?'a':'b'),token_type:'bearer',expires_in:3600})
+   }
+   if(address==='https://api.github.com/user'){
+    // An actor without installation evidence is safe for Session display only.
+    assert.match(init.headers.Authorization,/^Bearer private-[ab]$/)
+    return Response.json({id:42,login:'worker'})
+   }
+   assert.fail('Unexpected upstream '+address)
+  }
+  for(const origin of [a,b]){
+   const flow=await start(origin)
+   const result=await finish(origin,flow)
+   assert.equal(result.status,303);assert.equal(result.headers.get('location'),path)
+   checkCookies(result);assert.match(result.headers.getSetCookie().find(c=>c.startsWith(FLOW_COOKIE+'=')),/Max-Age=0/)
+   const cookie=cookiePart(result,SESSION_COOKIE);assert.ok(cookie);assert.doesNotMatch(cookie,/private-[ab]/)
+   cookies.set(origin,cookie)
+   const res=await session.fetch(request(origin,'/api/github-session',{headers:{cookie}}))
+   assert.equal(res.status,200);const data=await res.json();assert.equal(data.authenticated,true);assert.equal(data.user.id,42)
+   assert.doesNotMatch(JSON.stringify(data),/private-[ab]/)
+   const accepted=await writeRequestBody(request(origin,'/api/github-issue-create',{method:'POST',headers:{...csrf(origin),cookie},body:'{"owner":"sample","repo":"repo"}'}))
+   assert.deepEqual(accepted,{body:{owner:'sample',repo:'repo'}})
+   // Actual logout dispatcher target, secure local cookies only.
+   const out=await logout.fetch(request(origin,'/api/github-logout',{method:'POST',headers:{...csrf(origin),cookie}}))
+   assert.equal(out.status,200);checkCookies(out);assert.equal(out.headers.getSetCookie().length,2)
+   assert.ok(out.headers.getSetCookie().every(c=>c.includes('Max-Age=0')))
+  }
+  assert.notEqual(flows.get(a).state,flows.get(b).state)
+  assert.notEqual(flows.get(a).challenge,flows.get(b).challenge)
+  const flow=flows.get(a),cookie=cookies.get(a)
+  await noExchange(finish(b,flow))
+  await noExchange(finish(a,{...flow,state:'wrong-state'}))
+  await noExchange(finish(a,{...flow,cookie:FLOW_COOKIE+'=tampered'}))
+  const original=Date.now
+  try{const expired=original()+601000;Date.now=()=>expired;await noExchange(finish(a,flow))}finally{Date.now=original}
+  const legacyFlow=seal({state:flow.state,verifier:'a'.repeat(43),returnPath:path,exp:clock()+600000},'oauth',key)
+  await noExchange(finish(a,{...flow,cookie:FLOW_COOKIE+'='+legacyFlow}))
+  const count=calls.length
+  assert.deepEqual(await (await session.fetch(request(b,'/api/github-session',{headers:{cookie}}))).json(),{authenticated:false})
+  assert.equal((await verify.fetch(request(b,'/api/github-verify?owner=sample&repo=repo',{headers:{cookie}}))).status,401)
+  assert.equal((await recovery.fetch(request(b,'/api/github-installation-probe?owner=sample&repo=repo',{headers:{cookie}}))).status,401)
+  for(const query of ['topic-config&capability=1&actorId=42','topic-report&actorId=42','topic-projects&view=participation_candidates&actorId=42&page=1']){
+   const response=await grouped.fetch(request(b,'/api/repo-access?owner=sample&repo=repo&__lc_route='+query,{headers:{cookie}}))
+   assert.equal(response.status,401,query)
+  }
+  assert.equal(calls.length,count,'copied session cannot trigger upstream reads')
+  for(const headers of [{host:'evil.invalid'},{'x-forwarded-host':'evil.invalid'},{host:'evil.invalid','x-forwarded-host':'evil.invalid'},
+    {'x-forwarded-host':null},{host:null},{'x-forwarded-proto':'http'},{'x-forwarded-proto':'https,http'},
+    {'x-forwarded-host':'first.example.test, evil.invalid'}, {'x-forwarded-host':'first.example.test@evil.invalid'}]){
+   const n=calls.length
+   assert.equal((await login.fetch(request(a,'/api/github-login',{headers}))).status,400)
+   await noExchange(finish(a,flow,'good-code',headers))
+   assert.equal((await logout.fetch(request(a,'/api/github-logout',{method:'POST',headers:{...csrf(a),...headers,cookie}}))).status,403)
+   assert.equal((await writeRequestBody(request(a,'/api/github-issue-create',{method:'POST',headers:{...csrf(a),...headers,cookie},body:'{}'}))).error.status,403)
+   assert.equal(calls.length,n)
+  }
+  for(const origin of ['http://first.example.test','https://localhost','https://127.0.0.1','https://first.example.test:8443']){
+   assert.equal((await login.fetch(request(origin,'/api/github-login'))).status,400,origin)
+  }
+  // Origin/Referer/Forwarded are never used to select a callback.
+  await start(a,'https://evil.invalid',{origin:'https://evil.invalid',referer:'https://evil.invalid/',forwarded:'host=evil.invalid;proto=https'})
+  assert.equal((await finish(a,flows.get(a))).headers.get('location'),'/')
+  for(const headers of [{...csrf(b)},{...csrf(a),origin:null},{...csrf(a),'sec-fetch-site':'cross-site'},{...csrf(a),'x-labourchain-write':null}]){
+   const n=calls.length
+   assert.equal((await logout.fetch(request(a,'/api/github-logout',{method:'POST',headers:{...headers,cookie}}))).status,403)
+   assert.equal((await writeRequestBody(request(a,'/api/github-issue-create',{method:'POST',headers:{...headers,cookie},body:'{}'}))).error.status,403)
+   assert.equal(calls.length,n)
+  }
+  const notRegistered=await start(unregistered)
+  // The provider denies the unregistered callback, never creates a Session.
+  await noExchange(callback.fetch(request(unregistered,'/api/github-callback?error=redirect_uri_mismatch&state='+notRegistered.state,{headers:{cookie:notRegistered.cookie}})))
+  const denied=await finish(unregistered,notRegistered)
+  assert.equal(denied.status,502);assert.equal(cookiePart(denied,SESSION_COOKIE),undefined)
+  for(const [vercel,environment] of [['1','preview'],['1','development'],[undefined,'production']]){
+   if(vercel===undefined)delete process.env.VERCEL;else process.env.VERCEL=vercel
+   process.env.VERCEL_ENV=environment
+   assert.equal((await login.fetch(request(a,'/api/github-login'))).status,503)
+  }
+  Object.assign(process.env,env)
+  const oldCookie=sessionCookie('old-token',3600,key).split(';')[0]
+  assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:oldCookie}})),null)
+  // Explicit legacy value restores the prior single-origin behavior, including
+  // old unbound Session cookies. Existing bound sessions stay origin checked.
+  process.env.GITHUB_OAUTH_CALLBACK_URL=a+'/api/github-callback'
+  assert.equal((await login.fetch(new Request(a+'/api/github-login'))).status,302)
+  assert.equal((await login.fetch(request(b,'/api/github-login'))).status,400)
+  assert.equal(readSession(new Request(a+'/api/github-session',{headers:{cookie:oldCookie}})).token,'old-token')
+  assert.equal(readSession(request(b,'/api/github-session',{headers:{cookie:oldCookie}})),null)
+  assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:cookies.get(b)}})),null)
+ }finally{
+  globalThis.fetch=originalFetch;Date.now=clock
+  for(const [name,value] of Object.entries(previous)){if(value===undefined)delete process.env[name];else process.env[name]=value}
+ }
 })

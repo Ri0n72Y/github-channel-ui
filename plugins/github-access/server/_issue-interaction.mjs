@@ -50,7 +50,7 @@ const MAX_WRITE_BYTES = 128 * 1024
 export async function writeRequestBody(request) {
   if (request.method !== 'POST') return { error: json({ error: 'Method not allowed' }, 405) }
   let config
-  try { config = oauthConfig() } catch { return { error: json({ error: 'GitHub 登录尚未配置' }, 503) } }
+  try { config = oauthConfig(request) } catch { return { error: json({ error: 'GitHub 登录尚未配置' }, 503) } }
   if (new URL(request.url).origin !== config.origin ||
       request.headers.get('origin') !== config.origin ||
       request.headers.get('x-labourchain-write') !== '1' ||

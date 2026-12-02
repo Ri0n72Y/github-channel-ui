@@ -10,7 +10,7 @@ export default {
   async fetch(request) {
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
     let config
-    try { config = oauthConfig() }
+    try { config = oauthConfig(request) }
     catch { return json({ error: 'GitHub OAuth is not configured' }, 503) }
     if (!validOrigin(request, config.origin)) return json({ error: 'Invalid request origin' }, 400)
     if (!readSession(request)) return json({ error: 'GitHub login required', relogin: true }, 401)

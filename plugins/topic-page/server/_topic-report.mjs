@@ -203,7 +203,7 @@ export function createTopicReportEndpoint({
     async fetch(request) {
       if (!['GET', 'POST'].includes(request.method)) return validationError('Method not allowed', 405)
       let config
-      try { config = configReader() } catch {
+      try { config = configReader(request) } catch {
         return validationError('GitHub 登录尚未配置', 503)
       }
       if (new URL(request.url).origin !== config.origin ||

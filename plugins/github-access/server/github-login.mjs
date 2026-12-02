@@ -7,7 +7,7 @@ export default {
     if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 })
     let config
     try {
-      config = oauthConfig()
+      config = oauthConfig(request)
     } catch {
       return new Response('GitHub login is not configured', { status: 503,
         headers: oauthHeaders() })
@@ -18,7 +18,7 @@ export default {
     }
 
     const returnPath = new URL(request.url).searchParams.get('return_to')
-    const { state, challenge, cookie } = newFlow(config.key, returnPath)
+    const { state, challenge, cookie } = newFlow(config.key, returnPath, config.origin)
     const authorize = new URL('https://github.com/login/oauth/authorize')
     authorize.search = new URLSearchParams({
       client_id: config.clientId,
