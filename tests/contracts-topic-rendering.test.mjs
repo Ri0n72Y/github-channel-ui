@@ -49,6 +49,7 @@ test('B1-1 incomplete GitHub Search renders retryable failure, never an empty re
   assert.doesNotMatch(html, /aria-label="刷新项目"/)
   assert.doesNotMatch(html, /暂无项目/)
   assert.doesNotMatch(html, /1000 条可访问上限/)
+  assert.doesNotMatch(render({snapshot:meta,windowExhausted:true}),/暂无项目/)
 })
 
 

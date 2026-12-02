@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SafeMarkdown } from '../../shared/src/SafeMarkdown'
 import { readmeFields, safeTopicCoverUrl } from './domain.mjs'
 import type { TopicSnapshot } from './service'
@@ -12,11 +12,12 @@ export default function TopicPageHead({ snapshot,participation }: { snapshot: To
   const cover = safeTopicCoverUrl(snapshot.config?.cover)
   const showCover = cover !== null && failedUrl !== cover
   const descriptionRef=useRef<HTMLDivElement>(null)
+  const descriptionId=useId()
   const [overflow,setOverflow]=useState(true)
   useEffect(()=>{
     setExpanded(false)
   },[description])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const node=descriptionRef.current
     if(!node||expanded)return
     const measure=()=>setOverflow(node.scrollHeight>node.clientHeight+1)
@@ -34,13 +35,13 @@ export default function TopicPageHead({ snapshot,participation }: { snapshot: To
     <div className={styles.headCopy}>
       <span className={styles.eyebrow}>活动 / {snapshot.config?.topic || '尚未初始化'}</span>
       <h1>{title}</h1>
-      {description && <div ref={descriptionRef} className={styles.description} data-collapsed={!expanded}>
+      {description && <div ref={descriptionRef} id={descriptionId} role="region" aria-label="活动简介" className={styles.description} data-collapsed={!expanded}>
         <SafeMarkdown body={description} compact={!expanded} interactive={expanded||!overflow} preserveHardBreaks/>
       </div>}
       <div className={styles.headActions}>
         {participation}
         {(overflow||expanded) && <button type="button" className={styles.readmeToggle}
-          aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+          aria-expanded={expanded} aria-controls={descriptionId} onClick={() => setExpanded(open => !open)}>
           {expanded ? '收起活动简介' : '展开完整活动简介'}
         </button>}
         <a href={snapshot.repository.html_url} target="_blank" rel="noopener noreferrer">查看官方仓库</a>

@@ -80,6 +80,7 @@
       "feat/topic-masonry-20261123": false,
       "feat/topic-read-budget-20261124": false,
       "fix/topic-visual-cover-20261124": false,
+      "fix/topic-display-management-20261203": false,
       "fix/topic-description-five-lines-20261124": false,
       "fix/repo-home-visual-20261125": false,
       "fix/issue-detail-central-20261125": false,
@@ -117,8 +118,7 @@
       "feat/request-governance-phase1-20261202": false,
       "feat/request-governance-phase2-20261202": false,
       "feat/oauth-multi-origin-20261202": false,
-      "fix/remove-oauth-callback-env-20261203": false,
-      "fix/topic-display-management-20261203": false
+      "fix/remove-oauth-callback-env-20261203": false
     }
   }
 }

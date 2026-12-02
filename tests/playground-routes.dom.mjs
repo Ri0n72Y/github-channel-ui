@@ -276,8 +276,8 @@ test('Config registered route isolates draft and late write result between repos
     assert.deepEqual(unexpected,[])
   }finally{await view?.close();await runtime.dispose()}
 })
-test('Topic registered public source route hides management and aborts previous metadata on repository change',async()=>{
-  const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
+test('Topic registered settings route clears old draft and aborts previous metadata on repository change',async()=>{
+  const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
   const snapshot=repo=>({repository:{owner:'sample',name:repo,full_name:'sample/'+repo,html_url:'https://github.com/sample/'+repo},
     readme:'# '+repo+' activity',coverUrl:null,config:{topic:repo,whitelist:false},configState:'ready',
     configText:'topic: '+repo+'\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
@@ -292,26 +292,82 @@ test('Topic registered public source route hides management and aborts previous 
       return Promise.resolve(snapshot(route.repo))
     },getProjects:async(route,page,signal,offset)=>({page,offset,perPage:100,totalCount:0,
       hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})}
-  const runtime=await pluginRuntime(createTopicPagePlugin(api))
-  const Controls=navigationControls('/topic/sample/beta')
+  const runtime=await pluginRuntime(createRepoConfigPlugin(undefined,{topicApi:api}))
+  const Controls=navigationControls('/sample/beta/config/topic')
   let view
   try{
-    view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/alpha']},h(Controls),h(App,{ui:runtime.ui})))
-    await expectLoaded(view.host,/暂无项目/,'alpha loaded')
-    assert.doesNotMatch(view.host.textContent,/检查活动管理权限|活动配置预览|Topic 配置|活动管理 · 项目配置/)
+    view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/topic']},h(Controls),h(App,{ui:runtime.ui})))
+    await expectLoaded(view.host,/检查活动管理权限/,'alpha loaded')
+    const authorize=async()=>{await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())}
     assert.equal(view.host.querySelector('textarea'),null)
-    await act(async()=>view.host.querySelector('[aria-label="刷新项目"]').click())
+    await authorize()
+    const field=view.host.querySelector('textarea')
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'topic: local-alpha\n')
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    await act(async()=>view.host.querySelector('[aria-label="重新读取活动配置"]').click())
     assert.ok(oldSignal)
     await act(async()=>view.host.querySelector('#target-nav').click())
-    await expectLoaded(view.host,/beta activity/,'beta loaded')
+    await expectLoaded(view.host,/检查活动管理权限/,'beta loaded')
     assert.equal(oldSignal.aborted,true)
     assert.equal(view.host.querySelector('textarea'),null)
     assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
     await act(async()=>resolveOld(snapshot('alpha')))
-    assert.doesNotMatch(view.host.textContent,/alpha activity/)
+    assert.doesNotMatch(view.host.textContent,/local-alpha/)
     assert.equal(view.host.querySelector('textarea'),null)
     assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
+    await authorize()
+    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
   }finally{await view?.close();await runtime.dispose()}
+})
+
+test('public Topic introduction uses measured overflow, safe Markdown and no implicit management or media read',async()=>{
+ const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
+ const media='https://example.test/intro.png'
+ const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
+  readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
+  coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\n',
+  headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ let checks=0
+ const api={reportAvailable:false,getSession:async()=>true,getSessionActor:async()=>appSession(true),
+  getConfigCapability:async()=>{checks++;throw Error('unexpected capability')},
+  getSnapshot:async()=>snapshot,getProjects:async()=>({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})}
+ const runtime=await pluginRuntime(createTopicPagePlugin(api))
+ const view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/repo']},h(App,{ui:runtime.ui})))
+ try{
+  await expectLoaded(view.host,/暂无项目/,'public introduction')
+  assert.equal(checks,0)
+  assert.doesNotMatch(view.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限|展示符合活动条件/)
+  const intro=view.host.querySelector('[aria-label="活动简介"]')
+  assert.ok(intro)
+  assert.match(intro.textContent,/First soft line\nhard break/)
+  assert.equal(intro.querySelector('strong').textContent,'First')
+  assert.equal(intro.querySelector('a[href^="javascript:"]'),null)
+  assert.equal(intro.querySelector('img'),null)
+  assert.match(view.host.textContent,/邮箱：team@example.test/)
+  const toggle=()=>[...view.host.querySelectorAll('button')].find(b=>/活动简介/.test(b.textContent))
+  // jsdom cannot lay out text: control the observable browser measurement, not CSS internals.
+  Object.defineProperties(intro,{scrollHeight:{configurable:true,value:120},clientHeight:{configurable:true,value:60}})
+  await act(async()=>window.dispatchEvent(new Event('resize')))
+  assert.equal(toggle().getAttribute('aria-expanded'),'false')
+  assert.equal(intro.querySelector('a'),null)
+  assert.equal(intro.querySelector('img'),null)
+  await act(async()=>toggle().click())
+  assert.equal(toggle().getAttribute('aria-expanded'),'true')
+  assert.ok(intro.querySelector('a[href="https://example.test/details"]'))
+  assert.equal(intro.querySelector('a[href^="javascript:"]'),null)
+  assert.equal(intro.querySelector('img').getAttribute('src'),media)
+  await act(async()=>toggle().click())
+  assert.equal(toggle().getAttribute('aria-expanded'),'false')
+  assert.equal(intro.querySelector('a'),null)
+  assert.equal(intro.querySelector('img'),null)
+  Object.defineProperty(intro,'scrollHeight',{configurable:true,value:60})
+  await act(async()=>window.dispatchEvent(new Event('resize')))
+  assert.equal(toggle(),undefined)
+  assert.ok(intro.querySelector('a[href="https://example.test/details"]'))
+  assert.equal(checks,0)
+ }finally{await view.close();await runtime.dispose()}
 })
 
 test('production registers source route only; direct slug is confined to Playground', async () => {
