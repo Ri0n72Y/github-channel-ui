@@ -992,8 +992,12 @@ test('formal resource routes perform one verified first read; anonymous or block
    assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
    assert.doesNotMatch(view.host.textContent,/Combined issue title|Combined comment 1/)
   }
-  failure='unavailable';await open('/sample/repo/issues/1',/项目主页|暂无项目说明|repo/)
-  await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
+  failure='unavailable';await open('/sample/repo/issues/1',/controlled throttling/)
+  assert.deepEqual(business(),[],'known issue deadline blocks repeated transport reads')
+  const clock=Date.now
+  try{const later=clock()+11000;Date.now=()=>later;await open('/sample/repo/issues/1',/项目主页|暂无项目说明|repo/)
+   await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
+  }finally{Date.now=clock}
   assert.ok(business().some(x=>x.startsWith('/api/repo-home?')&&!x.includes('view=')))
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
