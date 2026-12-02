@@ -153,7 +153,6 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     const snapshot=state.snapshot
     if(!sessionCurrent.current||!authenticated||!stableActor(actorId)||actor.current!==actorId||!snapshot||state.loading||checkingCapability||savingConfig||capabilityAbort.current||!api.getConfigCapability)return
     if(discovery?configOnly||!resourcePath(owner,repo,'config/topic')||!!state.error:!configOnly||!configReady||!configScope)return
-    capabilityAbort.current?.abort()
     const abort=new AbortController();capabilityAbort.current=abort
     setCapability(null);setCheckingCapability(true);setConfigPermissionError('')
     try{
