@@ -181,18 +181,36 @@ test('Repo A -> B: StrictMode remount hides old cards and preserves per-repo bra
   assert.ok(calls.some(x=>x==='sample/beta:feature'))
  } finally {await app.close()}
 })
-test('RepoHome renders the acquired README directly in unopened read-only mode without another read or unsafe links',async()=>{
- let reads=0,feedReads=0
+test('RepoHome unopened compact card defers full README and keeps exact admin initialization gate without another read',async()=>{
+ let reads=0,feedReads=0,actor=null,admin=false,verifies=0,state='config_missing'
  const content='# Project\n\nIntro paragraph. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n## Participation\n\n[Safe source](https://example.com/path) [Unsafe](javascript:bad) [Relative](./guide.md)\n\n![Unsafe image](data:image/png;base64,AA)\n\nLAST README CONTENT'
- const api={getHome:async(o,r,b)=>{reads++;return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b||'main',team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
+ const api={getHome:async(o,r,b)=>{reads++;return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b||'main',venture:{state,branch:'main'},team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
   getFeed:async()=>{feedReads++;throw Error('unopened project must not read feed')},getCapability:async()=>{throw Error('not authorized')}}
- const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('anonymous verify')}}})
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>!!actor,getAppSession:async()=>appSession(!!actor,actor),verify:async(o,r)=>{verifies++;const value=verifiedRepo(o,r);return {...value,user:{...value.user,id:actor},repository:{...value.repository,permissions:{...value.repository.permissions,admin}}}}}})
  try{
+  const init=()=>app.host.querySelector('a[href="/sample/repo/config/venture"]')
+  const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
+  assert.match(app.host.textContent,/Intro paragraph/)
+  assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
+  assert.equal(app.host.querySelector('img'),null)
+  assert.equal(init(),null);assert.equal(verifies,0)
+  const before=reads
+  const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整 README')
+  await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'))});await flush()
   assert.match(app.host.textContent,/LAST README CONTENT/)
   assert.ok(app.host.querySelector('a[href="https://example.com/path"]'))
+  assert.equal(reads,before)
   assert.equal(app.host.querySelector('a[href^="javascript:"],a[href*="guide.md"],img[src^="data:"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"],a[href="/sample/repo/channels"],#team-heading'),null)
   assert.ok(reads>0)
+  actor=1;await change();assert.equal(init(),null);assert.equal(verifies,1)
+  admin=true;await change();assert.ok(init());assert.equal(init().querySelector('h2').textContent,'开通项目互动');assert.equal(init().querySelector('button,a'),null)
+  assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
+  assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/channels"],#team-heading'),null)
+  state='invalid_config';await change();assert.equal(init(),null);assert.match(app.host.textContent,/项目互动设置需要修复/)
+  state='error';await change();assert.equal(init(),null)
+  state='config_missing';actor=null;await change();assert.equal(init(),null)
   assert.equal(feedReads,0)
  }finally{await app.close()}
 })
@@ -3280,7 +3298,7 @@ test('project home exposes actual default branch failure independently of README
  })
  const app=await mount('/sample/branch-test','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('unexpected verify')}}})
  try{
-  assert.match(app.host.textContent,/实际默认分支 main 不存在/);assert.match(app.host.textContent,/Existing README/)
+  assert.match(app.host.textContent,/实际默认分支 main 不存在/);const readme=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整 README');await act(async()=>{readme.open=true;readme.dispatchEvent(new Event('toggle'))});await flush();assert.match(app.host.textContent,/Existing README/)
   assert.equal(app.host.querySelector('a[href="/sample/branch-test/config"],a[href="/sample/branch-test/channels"],#team-heading'),null)
   assert.equal(buttonWith(app.host,'使用默认分支'),undefined);assert.equal(localStorage.getItem(key),'feature')
   mode='display_missing';await act(async()=>buttonWith(app.host,'重新读取').click());await flush()

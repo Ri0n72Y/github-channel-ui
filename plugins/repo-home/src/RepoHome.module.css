@@ -559,3 +559,16 @@
 .homePage .readingBody{max-width:80ch;width:100%;min-width:0;line-height:1.65;margin:16px 0;overflow-wrap:anywhere}
 .homePage .readingBody :is(pre,table){max-width:100%;overflow-x:auto}
 .homePage .readingBody img{max-width:100%}
+
+.homePage .unopenedCard .titleContent{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 16px}
+.homePage .unopenedCard .titleIdentity{flex:1 1 240px}
+.homePage .unopenedCard .titleActions{flex:0 1 auto}
+.homePage .unopenedReading{padding:0 14px 12px;min-width:0}
+.homePage .unopenedReading>p{margin:4px 0}
+.homePage .unopenedReading summary{display:flex;align-items:center;min-height:44px;color:var(--lc-link);cursor:pointer}
+.homePage .unopenedReading summary:focus-visible,.homePage .initializeCard:focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
+.homePage .initializeCard{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:64px;margin-top:12px;padding:14px 16px;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);background:var(--lc-surface);color:var(--lc-text);text-decoration:none;min-width:0}
+.homePage .initializeCard:hover{background:var(--lc-surface-raised);border-color:var(--lc-focus)}
+.initializeCard h2{font-size:18px;margin:0 0 4px}
+.initializeCard p{font-size:14px;color:var(--lc-text-secondary);margin:0}
+.initializeCard svg{flex:none;color:var(--lc-link)}

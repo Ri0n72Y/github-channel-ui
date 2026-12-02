@@ -8,8 +8,8 @@ import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import type {ModuleSummary,RepoConfigApi} from './service'
 import styles from './ConfigPage.module.css'
 import DisplayBranchPreference from './DisplayBranchPreference'
-const modules=[{key:'venture',name:'项目互动',module:'Venture',description:'介绍、团队、频道与运营动态'},{key:'labourchain',name:'劳动协作',module:'LabourChain',description:'保留已有配置和劳动协作数据'},{key:'topic',name:'活动设置',module:'Topic',description:'活动与项目来源'}] as const
-const moduleIcons={venture:'M3 17l6-6 4 4 8-10M15 5h6v6',labourchain:'M4 7h16v13H4zM9 7V4h6v3M4 12h16',topic:'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4'} as const
+const modules=[{key:'venture',name:'项目互动',module:'Venture',description:'介绍、团队、频道与运营动态'},{key:'topic',name:'活动设置',module:'Topic',description:'活动与项目来源'}] as const
+const moduleIcons={venture:'M3 17l6-6 4 4 8-10M15 5h6v6',topic:'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4'} as const
 const states:Record<string,string>={ready:'已配置',config_missing:'尚未开通',invalid_config:'设置有误',error:'读取失败',sync_branch_missing:'默认分支不存在'}
 export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api:RepoConfigApi;owner:string;repo:string;labourchain?:boolean}){
  const base='/'+owner+'/'+repo
@@ -23,7 +23,7 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
   </nav>
   <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}{summary?' · 默认分支 '+summary.branch:''}</p><h1>{labourchain?'劳动协作设置':'项目设置'}</h1></header>
   <section className={styles.panel} aria-labelledby="module-status-heading">
-    <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'功能模块'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={emitSessionChanged}><span aria-hidden="true">↻</span></button></div>
+    <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'功能模块'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={emitSessionChanged}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
     {error&&<><p role="alert">{error}</p>{recovery!=='read'&&<p>仓库授权不等于项目管理资格。</p>}{recovery==='login'?<a href={loginHref(base+'/config'+(labourchain?'/labourchain':''))}>登录 GitHub 后重新核验</a>:recovery==='access'?<RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>setRevision(n=>n+1)}/>:recovery==='external'?<a href={'https://github.com/'+owner+'/'+repo} target="_blank" rel="noreferrer">在 GitHub 检查仓库授权</a>:null}</>}{!summary&&!error&&<p role="status">正在读取模块状态…</p>}
     {summary&&summary.repositoryAccess!=='installed'&&<p role="status">尚未确认仓库访问授权，模块状态仅供参考。</p>}
     {summary?.modules.venture.state==='sync_branch_missing'&&<p role="alert">实际默认分支 {summary.branch} 不存在。请 <a href={'https://github.com/'+owner+'/'+repo+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。</p>}
@@ -31,8 +31,8 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
       <div className={styles.moduleList}>{modules.map(m=><div className={styles.moduleRow} key={m.key}>
         <span className={styles.moduleIcon} aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d={moduleIcons[m.key]}/></svg></span>
         <div className={styles.moduleText}><h3>{m.name}</h3><small>{m.module} · {m.description}</small>{summary?.modules[m.key].error&&<p>{summary.modules[m.key].error}{summary.modules[m.key].retryAfter&&' 请至少等待 '+summary.modules[m.key].retryAfter+' 秒后重试。'}</p>}</div>
-        <p className={styles.moduleState}>{m.key==='labourchain'?'功能暂未开放 · ':''}{summary?states[summary.modules[m.key].state]??summary.modules[m.key].state:'未确认'}</p>
-        <Link className={styles.iconAction} to={base+'/config/'+m.key} aria-label={'查看'+m.name} title={'查看'+m.name}><span aria-hidden="true">→</span></Link>
+        <p className={styles.moduleState}>{summary?states[summary.modules[m.key].state]??summary.modules[m.key].state:'未确认'}</p>
+        <Link className={styles.iconAction} to={base+'/config/'+m.key} aria-label={'查看'+m.name} title={'查看'+m.name}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></Link>
       </div>)}</div>)}
   </section>
   {summary&&!labourchain&&<details className={styles.secondaryDetails}><summary>本机阅读设置</summary><DisplayBranchPreference owner={owner} repo={repo} base={base}/></details>}
