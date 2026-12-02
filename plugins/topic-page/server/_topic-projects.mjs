@@ -56,7 +56,7 @@ export function createTopicProjectsEndpoint({ fetcher = fetch,
   return Object.freeze({
     async fetch(request) {
       const params=new URL(request.url).searchParams
-      if(params.has('view')||request.method==='POST')return participation.fetch(request)
+      if(params.has('view')||request.method==='POST'&&/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')||''))return participation.fetch(request)
       if (request.method !== 'GET') return reply({ error: 'Method not allowed' }, 405)
       try {
         const query = new URL(request.url).searchParams

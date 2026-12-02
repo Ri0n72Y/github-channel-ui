@@ -300,3 +300,16 @@ a.cardSource:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px
 .configOnlyPage .configPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
 .configOnlyPage :is(a,button,textarea):focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
 @media(max-width:600px){.configOnlyPage{width:calc(100% - 24px);padding-top:10px}.configReadPanel,.configOnlyPage .configPanel{padding:14px 12px}}
+
+.participateButton{min-height:44px;border:1px solid var(--lc-stroke-strong);border-radius:10px;background:var(--lc-primary);color:var(--lc-on-primary);padding:0 16px;font:inherit;font-weight:700;cursor:pointer}
+.participateButton:focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
+.participationDialog{box-sizing:border-box;max-width:100%;min-width:0;overflow-wrap:anywhere}
+.participationDialog h2,.participationDialog p{margin:0}
+.participationDialog fieldset{border:1px solid var(--lc-stroke);border-radius:10px;min-width:0;padding:10px;display:grid;gap:8px;max-height:36dvh;overflow:auto}
+.participationDialog .projectChoice{display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 8px;background:var(--lc-surface-input);border-radius:8px;overflow-wrap:anywhere}
+.participationDialog .projectChoice input{width:auto;flex:none;min-width:20px;min-height:20px}
+.participationDialog .errorActions{flex-wrap:wrap}
+.participationDialog button,.participationDialog .errorActions a{min-height:44px}
+.participationDialog .errorActions a{display:inline-flex;align-items:center}
+@media(max-width:700px){.participationBackdrop{padding:12px}.participationDialog{padding:14px;max-height:calc(100dvh - 24px)}}
+@media(max-width:375px){.participationDialog .errorActions{display:grid;grid-template-columns:minmax(0,1fr)}}

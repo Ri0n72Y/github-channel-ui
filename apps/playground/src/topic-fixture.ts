@@ -17,12 +17,21 @@ const wait = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
 /** @summary Exercise Topic pagination, whitelist, search-window and report failures entirely in memory. */
 export function createTopicFixtureService(query: URLSearchParams,isAuthenticated=()=>query.get('fixtureAuth')==='1'): TopicPageApi {
   const mode = query.get('topicCase') || 'ready'
+  const joinProject={id:9001,owner:'member',repo:'project-1',full_name:'member/project-1',html_url:'https://github.com/member/project-1'}
+  let joined=false
 
   const routeCheck = (route: TopicRoute) => {
     if (route.owner !== 'sample' || route.repo !== 'repo') throw Object.assign(
       new Error('Fixture repository not found'), { status: 404, stage: 'repository' })
   }
   return {
+    participation:{fixture:true,
+      async session(signal){await wait(signal);return {authenticated:isAuthenticated(),actor:isAuthenticated()?1:null,installation:isAuthenticated()?'installed':'unknown'}},
+      async candidates(route,actor,page,signal){await wait(signal);routeCheck(route);if(!isAuthenticated()||actor!==1)throw Error('请先登录');return {items:page===1?[joinProject]:[],page,hasNext:false,windowExhausted:false}},
+      async preview(route,actor,target,signal){await wait(signal);routeCheck(route);if(!isAuthenticated()||actor!==1||target.id!==joinProject.id)throw Error('项目权限无效');return {state:joined?'already_associated':'ready',sourceId:9000,topic:'labourchain',target:joinProject,registered:true,names:joined?['original','labourchain']:['original'],sourceHead:'b'.repeat(40),proof:'fixture-join-proof'}},
+      async join(route,actor,preview,signal){await wait(signal);routeCheck(route);if(!isAuthenticated()||actor!==1||preview.proof!=='fixture-join-proof')throw Error('确认无效');joined=true;if(mode==='participation-unknown')throw Object.assign(Error('参与结果待确认'),{outcomeUnknown:true});return {state:'associated',sourceId:9000,topic:'labourchain',target:joinProject,registered:true,names:['original','labourchain']}},
+      async check(route,actor,target,sourceId,topic,signal){await wait(signal);routeCheck(route);if(!isAuthenticated()||actor!==1||target.id!==joinProject.id||sourceId!==9000||topic!=='labourchain')throw Error('原项目身份无效');return {state:joined?'already_associated':'not_found',sourceId,topic,target:joinProject,registered:true,names:joined?['original','labourchain']:['original']}}
+    },
     reportAvailable: true, // Matches the production adapter; server App×User checks still govern writes.
     async getSnapshot(route, signal): Promise<TopicSnapshot> {
       await wait(signal); routeCheck(route)
@@ -32,7 +41,7 @@ export function createTopicFixtureService(query: URLSearchParams,isAuthenticated
       if (mode === 'bad-config') throw Object.assign(
         new Error('Fixture Topic Config 无效'), { status: 422, stage: 'config' })
       return {
-        repository: { owner: 'sample', name: 'repo',
+        repository: { id:9000,owner: 'sample', name: 'repo',
           full_name: 'sample/repo', html_url: 'https://github.com/sample/repo' },
         readme: '封面说明（必须排除）\n# Topic 样例活动\n第一段简介\n第二段简介\nemail: team@example.org\ndatetime: 2026-11-12\n',
         coverUrl: null,
