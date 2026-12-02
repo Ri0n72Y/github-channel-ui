@@ -123,7 +123,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
-  const cover=projectReady&&data?safeRepoTitleCover(data.venture?.cover??coverUrl,owner,repo):null
+  const cover=projectReady&&data?safeRepoTitleCover(data.venture?.banner??coverUrl,owner,repo):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
   const retryButton=<button type="button" onClick={retryHome}>重新读取</button>
   function readFailure(detail:{error?:string;status?:number;retryAfter?:string}){

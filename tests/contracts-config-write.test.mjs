@@ -357,6 +357,9 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
   assert.equal(mock.getMainContent(),CONFIG)
   assert.equal(mock.getMainHead(),HEAD)
  }
+ const v2=mockFetcher({content:CONFIG.replace('version: 1','version: 2')})
+ const downgrade=await submit(v2,savePayload)
+ assert.equal(downgrade.status,422);assert.equal((await downgrade.json()).state,'invalid_config');assert.deepEqual(writes(v2.calls),[])
  const mock=mockFetcher()
  const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest(
   'https://example.test/api/repo-config?owner=octocat&repo=demo&branch=feature'))
@@ -500,7 +503,7 @@ test('Venture initialization imports explicit main sources, creates and locks on
  assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
  checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
  const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
- assert.equal(parsed.state,'ready');assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
+ assert.equal(parsed.state,'ready');assert.equal(parsed.config.version,2);assert.equal(parsed.config.banner,undefined);assert.equal(parsed.config.cover,undefined);assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
  assert.ok(!mock.getMainContent().includes('status:'))
 })
 test('Venture lock or unknown create interruption resumes only the verified original Issue, never creates a second Issue',async()=>{

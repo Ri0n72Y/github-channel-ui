@@ -240,3 +240,10 @@
 }
 @container (max-width:350px){.initSteps li{grid-template-columns:1fr}}
 @container (min-width:760px){.configGrid{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}}
+
+.imageFields{display:grid;gap:12px;margin:12px 0;min-width:0}
+.imageField{display:grid;gap:6px;min-width:0}
+.imageField input{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:8px;color:var(--lc-text);background:var(--lc-surface-input);border:1px solid var(--lc-stroke-strong);border-radius:8px;font:inherit}
+.imageActions{display:flex;flex-wrap:wrap;gap:8px}
+.imagePreview{display:block;width:100%;max-height:240px;object-fit:contain;border-radius:8px;background:var(--lc-surface-input)}
+.imageField p,.imageFields>p{margin:0}

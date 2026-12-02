@@ -1,6 +1,7 @@
 import {paramsFor,publicAccessFor,pathFor,readRepo,readText,teamFromVenture,reply,issueError,readFailureDetails} from './_repo-home-access.mjs'
 import {projectReadView,projectReadEvidence} from './_project-read-evidence.mjs'
 import {readProjectState,requireProjectReady,validVentureBranch,readBranchHead} from './_venture-source.mjs'
+import {ventureImages} from '../src/venture-domain.mjs'
 /** Public project identity/README are independent of Venture initialization. */
 export default {async fetch(request){
   if(request.method!=='GET')return reply({error:'Method not allowed'},405)
@@ -37,7 +38,7 @@ export default {async fetch(request){
     const sourcePromise=readProjectState(access,owner,repo,{metadata:info,read}).catch(error=>({state:'error',branch:info.default_branch,...readFailureDetails(error)}))
     const [readme,source]=await Promise.all([readmePromise,sourcePromise])
     const venture={state:source.state,branch:source.branch,headSha:source.headSha,fileSha:source.fileSha,
-      ...(source.state==='ready'?{cover:source.config.cover,description:source.config.description,updates:source.config.updates}:{}),error:source.error,status:source.status,retryAfter:source.retryAfter,rateLimitReset:source.rateLimitReset}
+      ...(source.state==='ready'?{version:source.config.version,...ventureImages(source.config),description:source.config.description,updates:source.config.updates}:{}),error:source.error,status:source.status,retryAfter:source.retryAfter,rateLimitReset:source.rateLimitReset}
     return reply({repository:{full_name:info.full_name,name:info.name,description:source.state==='ready'?info.description:null,html_url:info.html_url,default_branch:info.default_branch},
       branch,readme,venture,team:teamFromVenture(source)},200,access)
   }catch(error){return issueError(error)}

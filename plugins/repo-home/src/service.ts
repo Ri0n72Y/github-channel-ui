@@ -15,7 +15,7 @@ export type RepoHomeData = ReadEvidence & {
   readonly readme: ReadFailureDetails & { readonly state: 'ready' | 'missing' | 'branch_missing' | 'error';
     readonly content?: string; readonly path?: string }
   readonly team: Team
-  readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;cover?:string;updates?:number;error?:string}
+  readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;version?:1|2;banner?:string;cover?:string;updates?:number;error?:string}
 }
 export type RepoFeedIssue = { readonly id: number; readonly number: number; readonly state: string;
   readonly title: string; readonly body: string | null; readonly html_url: string;
@@ -98,7 +98,11 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
     ...(v.state!=='sync_branch_missing'&&typeof v.headSha==='string'&&/^[a-f0-9]{40}$/i.test(v.headSha)?{headSha:v.headSha}:{})}
   if(v.state==='ready'){
     if(typeof v.headSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.headSha)||typeof v.fileSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.fileSha)||typeof v.updates!=='number'||!Number.isSafeInteger(v.updates)||v.updates<1)throw repoHomeError('Venture 版本无效',502)
-    Object.assign(venture,{headSha:v.headSha,fileSha:v.fileSha,updates:v.updates,description:typeof v.description==='string'?v.description:undefined,cover:safeVentureCover(v.cover,owner,name)??undefined})
+    if(v.version!==undefined&&v.version!==1&&v.version!==2)throw repoHomeError('Venture 版本无效',502)
+    Object.assign(venture,{headSha:v.headSha,fileSha:v.fileSha,updates:v.updates,version:v.version??1,
+      description:typeof v.description==='string'?v.description:undefined,
+      banner:safeVentureCover(v.banner??(v.version===undefined?v.cover:undefined),owner,name)??undefined,
+      cover:v.version===2?safeVentureCover(v.cover,owner,name)??undefined:undefined})
   }
   if (!['ready','missing','branch_missing','error'].includes(String(readme.state))) {
     throw repoHomeError('README 状态无效', 502)
