@@ -103,6 +103,7 @@
       "fix/bfcache-runtime-20261130": false,
       "feat/repository-create-20261130": false,
       "feat/venture-module-20261201": false,
+      "feat/venture-banner-cover-20261203": false,
       "fix/config-v3-navigation-20261201": false,
       "fix/repository-create-v5-20261201": false,
       "feat/venture-post-create-experience-20261201": false,
@@ -117,8 +118,7 @@
       "feat/request-governance-phase1-20261202": false,
       "feat/request-governance-phase2-20261202": false,
       "feat/oauth-multi-origin-20261202": false,
-      "fix/remove-oauth-callback-env-20261203": false,
-      "feat/venture-banner-cover-20261203": false
+      "fix/remove-oauth-callback-env-20261203": false
     }
   }
 }

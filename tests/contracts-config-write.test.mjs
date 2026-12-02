@@ -260,10 +260,12 @@ test('Config saves exactly the reviewed bytes to unprotected actual default bran
 })
 
 test('Config protected actual default branch receives only a reviewed PR with the exact maintenance branch and content', async () => {
+  const image='https://raw.githubusercontent.com/'+OWNER+'/'+REPO+'/'+'a'.repeat(40)+'/'
+  const next=NEXT_CONFIG.replace('version: 1','version: 2')+'banner: '+image+'banner.png\ncover: '+image+'portrait.webp\n'
   const mock=mockFetcher()
   const handler=createRepoConfigHandler({fetcher:mock.fetcher})
   const response=await handler.fetch(http.post('/api/repo-config',{
-    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:NEXT_CONFIG,
+    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:next,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
   }))
   const data=await response.json()
@@ -280,7 +282,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
   const update=JSON.parse(put.body)
   assert.equal(update.branch,data.branch)
   assert.equal(update.sha,FILE_SHA)
-  assert.equal(Buffer.from(update.content,'base64').toString('utf8'),NEXT_CONFIG)
+  assert.equal(Buffer.from(update.content,'base64').toString('utf8'),next)
   assert.deepEqual([pr.method,pr.path],['POST',BASE+'/pulls'])
   const opened=JSON.parse(pr.body)
   assert.equal(opened.head,data.branch)
@@ -289,7 +291,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
   assert.match(opened.body,/@fixture-operator/)
   assert.equal(mock.getMainContent(),CONFIG)
   assert.equal(mock.getMainHead(),HEAD)
-  assert.deepEqual(mock.getBranch(data.branch),{content:NEXT_CONFIG,fileSha:NEW_FILE_SHA,head:COMMIT_SHA})
+  assert.deepEqual(mock.getBranch(data.branch),{content:next,fileSha:NEW_FILE_SHA,head:COMMIT_SHA})
   const verification=mock.calls.slice(mock.calls.indexOf(put)+1,mock.calls.indexOf(pr))
   assert.ok(verification.some(call=>call.method==='GET'&&call.path===BASE+'/branches/'+data.branch))
 })

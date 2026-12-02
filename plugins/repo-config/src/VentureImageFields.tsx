@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import {safeVentureCover} from '../../repo-home/src/venture-domain.mjs'
 import styles from './ConfigPage.module.css'
 type Images={version:1|2;banner?:string;cover?:string}
@@ -6,6 +6,7 @@ type Field='banner'|'cover'
 const fields=[{key:'banner',label:'项目横幅（Banner）',help:'项目主页头部横图，参考比例 3:1–4:1。'},{key:'cover',label:'项目封面（Cover，可选）',help:'纵图，参考比例 3:4；当前活动项目列表仍使用 GitHub 仓库预览图。'}] as const
 function ImageField({field,label,help,value,owner,repo,onChange}:{field:Field;label:string;help:string;value:string;owner:string;repo:string;onChange:(field:Field,value:string)=>void}){
  const [preview,setPreview]=useState(''),[failed,setFailed]=useState('')
+ useEffect(()=>{setPreview('');setFailed('')},[value])
  const url=safeVentureCover(value,owner,repo)
  const id='venture-image-'+field
  return <div className={styles.imageField}>
