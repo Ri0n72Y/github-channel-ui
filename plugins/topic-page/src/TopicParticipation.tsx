@@ -41,8 +41,8 @@ function scopeFor(owner:string,repo:string,actor:number,receipt:ParticipationRec
   return {actor,owner,repo,kind:'topic-participation',fixture,sourceId:receipt.sourceId,targetId:receipt.target.id,
     topic:receipt.topic,targetOwner:receipt.target.owner,targetRepo:receipt.target.repo}
 }
-export default function TopicParticipation({owner,repo,api,snapshot,projects,onRefresh}:{
-  owner:string;repo:string;api:ParticipationApi;snapshot:TopicSnapshot|null;projects:TopicRepository[];onRefresh():void
+export default function TopicParticipation({owner,repo,api,snapshot,projects,listError,onRefresh}:{
+  owner:string;repo:string;api:ParticipationApi;snapshot:TopicSnapshot|null;projects:TopicRepository[];listError?:boolean;onRefresh():void
 }){
   const route={owner,repo},path='/topic/'+owner.toLowerCase()+'/'+repo.toLowerCase()
   const valid=!!snapshot?.config&&snapshot.configState==='ready'&&stableActor(snapshot.repository.id)
@@ -60,7 +60,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
   const returnIntent=useRef<ReturnIntent|null>(null),restoreChecked=useRef(false),installIntent=useRef<number|null>(null)
   const openRef=useRef(false),busyRef=useRef(false),sourceRef=useRef(snapshot);sourceRef.current=snapshot
   const previewDeadline=useRef(0),sourceKey=useRef('')
-  const closeRef=useRef(()=>{})
+  const closeRef=useRef(()=>{}),suppressCandidates=useRef(false)
   function resetSelection(){
     setItems([]);setPage(0);setMore(false);setExhausted(false);setSelected(null);setPreview(null);setSearch('')
     setResult(null);setOriginal(null);setLast(null);setCheckedAbsent(false);setActionUrl('');setStorageFailed(false)
@@ -81,18 +81,18 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
     remember(actor);window.location.assign(url)
   }
   function close(){
-    if(busyRef.current&&gate.current.isCurrent((read.current??new AbortController())))return
-    abortAll();clearIntent();returnIntent.current=null;installIntent.current=null
+    // Stop waiting; the already-persisted pending record survives.
+    abortAll();if(!api.fixture)clearIntent();returnIntent.current=null;installIntent.current=null
     openRef.current=false;setOpen(false);setMessage('')
   }
   closeRef.current=close
   function openDialog(){
     if(!valid||openRef.current)return
-    clearIntent();returnIntent.current=null
+    if(!api.fixture)clearIntent();returnIntent.current=null
     openRef.current=true;setOpen(true);setRevision(n=>n+1);setMessage('')
   }
   useEffect(()=>{
-    if(!valid||restoreChecked.current)return
+    if(api.fixture||!valid||restoreChecked.current)return
     restoreChecked.current=true
     const intent=readIntent(path,snapshot)
     if(intent&&!openRef.current){
@@ -101,7 +101,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
     }
   },[valid,snapshot,path])
   useEffect(()=>subscribeSessionChanged(()=>{
-    const intent=readIntent(path,sourceRef.current)
+    const intent=api.fixture?null:readIntent(path,sourceRef.current)
     if(intent){returnIntent.current=intent;if(!openRef.current){openRef.current=true;setOpen(true)}}
     abortAll();setMessage('')
     if(openRef.current)setRevision(n=>n+1)
@@ -112,8 +112,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
     const key=JSON.stringify([snapshot.repository.id,snapshot.headSha,snapshot.config.topic])
     if(sourceKey.current&&sourceKey.current!==key){
       // Never turn an old source confirmation into a new intent.
-      read.current?.abort();read.current=null;gate.current.dispose();gate.current=createWriteGate()
-      busyRef.current=false;setBusy(false);setPreview(null);setSelected(null);setActionUrl('');previewDeadline.current=0
+      abortAll()
       if(openRef.current){setMessage('活动信息已更新，请重新核验');setRevision(n=>n+1)}
     }
     sourceKey.current=key
@@ -130,7 +129,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
     const value=e as ParticipationError
     setMessage(errorText(e)+(value?.retryAfter?'；请至少等待 '+value.retryAfter+' 秒后重试':''))
     if(value?.actionUrl&&requestState(e)==='target_authorization_required')setActionUrl(value.actionUrl)
-    if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_'))emitSessionChanged()
+    if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_')){suppressCandidates.current=true;emitSessionChanged()}
   }
   function findOriginal(actor:number){
     const scopes=topicParticipationScopes(owner,repo,actor,!!api.fixture)
@@ -171,7 +170,8 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
           let pending:Original|null
           try{pending=findOriginal(value.actor)}catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
           if(pending){setOriginal(pending);return}
-          if(value.installation==='installed')await fetchPage(c,value.actor,1)
+          if(value.installation==='installed'&&!suppressCandidates.current)await fetchPage(c,value.actor,1)
+          suppressCandidates.current=false
         }
       }catch(e){failure(e,c)}finally{finish(c)}
     })()
@@ -278,7 +278,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
   function acknowledge(){
     if(!original||!checkedAbsent||!installed||actor!==original.scope.actor||busyRef.current)return
     try{clearWriteCheck(original.scope)}catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
-    gate.current.unlock();setOriginal(null);setCheckedAbsent(false);setSelected(null);setPreview(null);void load(1)
+    gate.current.unlock();setOriginal(null);setCheckedAbsent(false);setSelected(null);setPreview(null);setRevision(n=>n+1)
   }
   const displayed=items.filter(p=>p.full_name.toLowerCase().includes(search.trim().toLowerCase()))
   const title=result?'参与结果':preview?'确认参与':original?'核查上次参与':installed?'选择你的项目':'参与主题'
@@ -293,7 +293,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,onR
         {storageFailed&&<p role="alert">{WRITE_CHECK_ERROR}</p>}
         {result?<><p>项目：<a href={result.target.html_url} target="_blank" rel="noopener noreferrer">{result.target.full_name}</a></p>
           <p role="status">{result.state==='already_associated'?'项目已关联此主题，无需重复操作。':'项目已关联此主题。'}</p>
-          <p>{!result.registered?'尚未满足活动登记条件，请联系活动管理者。':found?'已在当前公开项目列表中找到。':'公开收录待确认；当前列表尚未显示。'}</p>
+          <p>{!result.registered?'尚未满足活动登记条件，请联系活动管理者。':found?'已在当前公开项目列表中找到。':listError?'项目已关联，暂时无法更新公开列表。':'公开收录待确认；当前列表尚未显示。'}</p>
           <p>主题关联不代表已获得参赛资格。</p>
         </>:original?<><p>参与结果待确认：<a href={original.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(original.scope).full_name}</a></p>
           <p>请先核查原项目。关闭弹窗不会解除待核查记录。</p>

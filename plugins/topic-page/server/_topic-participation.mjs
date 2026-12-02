@@ -29,11 +29,14 @@ function parseTopics(value,response){
     deny('无法确认完整项目主题，请重新核查',502,'topics_unverified')
   return names
 }
-function identity(item,actor,owner,repo,id){
-  return validId(item?.id)&&(!id||item.id===id)&&item.private===false&&item.archived===false&&item.disabled!==true&&
+function ownedPublic(item,actor,owner,repo,id){
+  return validId(item?.id)&&(!id||item.id===id)&&item.private===false&&
     item.owner?.type==='User'&&item.owner.id===actor.id&&item.owner.login?.toLowerCase()===actor.login.toLowerCase()&&
     validTopicRepository(owner,repo)&&owner.toLowerCase()===actor.login.toLowerCase()&&
-    item.full_name?.toLowerCase()===full(owner,repo)&&item.permissions?.admin===true
+    item.full_name?.toLowerCase()===full(owner,repo)
+}
+function identity(item,actor,owner,repo,id){
+  return ownedPublic(item,actor,owner,repo,id)&&item.archived===false&&item.disabled!==true&&item.permissions?.admin===true
 }
 function project(item){
   return {id:item.id,owner:item.owner.login,repo:item.name,full_name:item.full_name,html_url:'https://github.com/'+item.full_name}
@@ -131,18 +134,27 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
   return Object.freeze({async fetch(request){
     let issued=false
     try{
-      const url=new URL(request.url),params=url.searchParams,config=oauthConfig()
+      const url=new URL(request.url),params=url.searchParams
+      let config;try{config=oauthConfig()}catch{deny('GitHub 登录尚未配置',503)}
+      if(params.has('__lc_route')&&params.get('__lc_route')!=='topic-projects')deny('参与请求路由无效',400)
       if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site')deny('来源校验失败',403)
       let p,view
       if(request.method==='GET'){
         view=params.get('view')
         if(!['participation_candidates','participation_preview','participation_check'].includes(view))deny('参与请求参数无效',400)
         strictQuery(params,['view','__lc_route',...sourceFields,...(view==='participation_candidates'?['page']:targetFields),...(view==='participation_check'?['sourceId','expectedTopic']:[])])
-        p=Object.fromEntries(params);p.actorId=Number(p.actorId);p.targetId=Number(p.targetId)
+        p=Object.fromEntries(params)
+        if(!/^[1-9]\d*$/.test(p.actorId||'')||view!=='participation_candidates'&&!/^[1-9]\d*$/.test(p.targetId||''))deny('参与身份参数无效',400)
+        p.actorId=Number(p.actorId);p.targetId=Number(p.targetId)
       }else if(request.method==='POST'){
         strictQuery(params,['__lc_route'])
+        const copy=request.clone()
         const parsed=await writeRequestBody(request)
-        if(parsed.error){const detail=await parsed.error.json();return reply({...detail,state:'rejected',outcomeUnknown:false},parsed.error.status)}
+        if(parsed.error){void copy.body?.cancel();const detail=await parsed.error.json();return reply({...detail,state:'rejected',outcomeUnknown:false},parsed.error.status)}
+        // JSON.parse alone silently accepts duplicate object keys.
+        const tokens=(await copy.text()).match(/"(?:[^"\\]|\\.)*"|[{}:,]/gs)||[]
+        const keys=tokens.flatMap((v,i)=>v.startsWith('"')&&tokens[i+1]===':'?[JSON.parse(v)]:[])
+        if(new Set(keys).size!==keys.length)deny('参与请求字段重复',400)
         p=parsed.body;view='join_topic'
         if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['action',...sourceFields,...targetFields,'proof','confirmed'].includes(k))||
           p.action!=='join_topic'||p.confirmed!==true||typeof p.proof!=='string'||p.proof.length>10000)deny('请明确确认参与',400)
@@ -163,23 +175,24 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         const s=await fresh(p)
         if(Number(p.sourceId)!==s.repository.id||p.expectedTopic!==s.config.topic)deny('原活动主题已变化，请在 GitHub 核查',409,'source_changed')
         const path=repoPath(p.targetOwner,p.targetRepo)
-        const {data}=await get(path,token)
-        // Read-only exception: same actor, exact public owned target; no installation required.
-        if(!identity(data,actor,p.targetOwner,p.targetRepo,p.targetId)||data.id===s.repository.id||
+        // Current UAT proves the actor; public-only evidence survives installation removal.
+        const {data}=await get(path)
+        if(!ownedPublic(data,actor,p.targetOwner,p.targetRepo,p.targetId)||data.id===s.repository.id||
           data.name?.toLowerCase()!==p.targetRepo.toLowerCase())deny('无法确认原项目身份',403,'target_ineligible')
-        const names=await readTopics(path,token)
+        const names=await readTopics(path)
         return reply(receipt(s,project(data),names.includes(s.config.topic)?'already_associated':'not_found',names))
       }
       const installation=await personal(actor)
       if(view==='participation_candidates'){
+        if(p.page!==undefined&&!/^[1-5]$/.test(p.page))deny('项目分页超出范围',400)
         const page=Number(p.page||1)
         if(!Number.isInteger(page)||page<1||page>5)deny('项目分页超出范围',400)
         // Cached public source is display evidence only; preview and POST use fresh source.
         const s=await store.snapshot(p.owner,p.repo)
-        if(!s.config||!store.isCurrent(p.owner,p.repo,s))deny('活动参与条件无法确认',409,'source_changed')
+        if(!s.config||!validId(s.repository.id)||!store.isCurrent(p.owner,p.repo,s))deny('活动参与条件无法确认',409,'source_changed')
         const list=await pageList(installation,token,page)
         const items=[...new Map(list.repositories.filter(item=>identity(item,actor,item?.owner?.login,item?.name)&&
-          item.full_name.toLowerCase()!==s.repository.full_name.toLowerCase()).map(item=>[item.id,project(item)])).values()]
+          item.id!==s.repository.id&&item.full_name.toLowerCase()!==s.repository.full_name.toLowerCase()).map(item=>[item.id,project(item)])).values()]
         return reply({state:'candidates',items,page,hasNext:page<5&&page*100<list.total_count,windowExhausted:page===5&&page*100<list.total_count})
       }
       let proof

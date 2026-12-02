@@ -64,7 +64,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     </main>
   }
   return <div className={styles.page}>
-    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} onRefresh={props.onRetry}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
+    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">
       <div className={styles.sectionHeading}>
         <div className={styles.feedTitle}><h2 id="topic-projects-heading">参与项目</h2></div>

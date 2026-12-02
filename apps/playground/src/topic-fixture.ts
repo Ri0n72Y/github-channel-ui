@@ -17,7 +17,7 @@ const wait = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
 /** @summary Exercise Topic pagination, whitelist, search-window and report failures entirely in memory. */
 export function createTopicFixtureService(query: URLSearchParams,isAuthenticated=()=>query.get('fixtureAuth')==='1'): TopicPageApi {
   const mode = query.get('topicCase') || 'ready'
-  const joinProject={id:9001,owner:'member',repo:'project-1',full_name:'member/project-1',html_url:'https://github.com/member/project-1'}
+  const joinProject={id:project('member/project-1').id,owner:'member',repo:'project-1',full_name:'member/project-1',html_url:'https://github.com/member/project-1'}
   let joined=false
 
   const routeCheck = (route: TopicRoute) => {
