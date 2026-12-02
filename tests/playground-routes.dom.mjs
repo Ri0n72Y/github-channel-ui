@@ -9,6 +9,7 @@ import { MemoryRouter, matchRoutes, useNavigate } from 'react-router'
 import { PLAYGROUND_PLUGINS } from '../apps/playground/src/playground-paths.mjs'
 
 const projectData=(owner,repo)=>({repository:{full_name:owner+'/'+repo,name:repo,description:null,html_url:'https://github.com/'+owner+'/'+repo,default_branch:'main'},branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'empty',members:[]}})
+const readyEvidence=(owner,repo,access='installed')=>({repository:{id:50,full_name:owner+'/'+repo,default_branch:'main'},project:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40)},repositoryAccess:access})
 const fixtureProjectApi={getHome:async(o,r)=>({...projectData(o,r),repositoryAccess:'installed'})}
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'https://local.test/playground',
@@ -431,7 +432,7 @@ test('real Public runtime deep link and back navigation survive repeated cached 
   assert.notEqual(init?.method,'POST')
   if(path==='/api/github-session')return Response.json({authenticated:false})
   if(path==='/api/repo-home?owner=sample&repo=repo')return Response.json(projectData('sample','repo'),{headers:{'X-LabourChain-Repository-Access':'installed'}})
-  if(path==='/api/issues?owner=sample&repo=repo')return Response.json({issues:[
+  if(path==='/api/issues?owner=sample&repo=repo&view=ready')return Response.json({readiness:readyEvidence('sample','repo'),issues:[
     {number:1,title:'Real runtime controlled read',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   throw Error('Unexpected request '+path)
  }
@@ -451,7 +452,8 @@ test('real Public runtime deep link and back navigation survive repeated cached 
   })
   await act(async()=>view.host.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
   await expectLoaded(view.host,/Real runtime controlled read/,'resource from real root')
-  assert.ok(requests.includes('/api/issues?owner=sample&repo=repo'))
+  assert.ok(requests.includes('/api/issues?owner=sample&repo=repo&view=ready'))
+  assert.ok(!requests.some(url=>url.startsWith('/api/repo-home?')),'formal discussion list must not read the full homepage')
   assert.ok(!requests.some(url=>url.includes('installation-probe')))
   for(let i=0;i<2;i++){
    await act(async()=>{
@@ -907,3 +909,79 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
  }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:member/demo')}
 }))
+
+test('formal resource routes perform one verified first read; anonymous or blocked users do not fan out write-specific requests',async()=>{
+ const {startRuntime}=await vite.ssrLoadModule('/apps/playground/src/runtime.tsx')
+ const previous=globalThis.fetch,requests=[]
+ let status='anonymous',access='installed',failure='',runtime,view
+ const owner='sample',repo='repo'
+ const reply=(body,http=200,headers={})=>Response.json(body,{status:http,headers:{'X-LabourChain-Repository-Access':access,...headers}})
+ const issue={number:1,title:'Combined issue title',body:'Body',state:'open',labels:[],comments:2,html_url:'https://github.com/sample/repo/issues/1',user:{login:'writer'}}
+ const comment=id=>({id,body:'Combined comment '+id,html_url:'https://github.com/sample/repo/issues/1#issuecomment-'+id,created_at:'2026-11-17T00:00:00Z',user:{login:'writer'}})
+ globalThis.fetch=async(address,init={})=>{
+  const url=new URL(String(address),'https://local.test'),path=url.pathname
+  requests.push(path+url.search)
+  assert.equal(init.method??'GET','GET')
+  if(path==='/api/github-session')return Response.json(status==='anonymous'?{authenticated:false}:{...sessionWire(true,42,'member'),accountInstallation:{state:status}})
+  const readiness=readyEvidence(owner,repo,access)
+  assert.equal(url.searchParams.get('owner'),owner);assert.equal(url.searchParams.get('repo'),repo)
+  if(path==='/api/issue-detail'&&url.searchParams.get('view')==='initial'){
+   if(failure==='unavailable')return reply({state:'project_unavailable',error:'not ready'},409)
+   if(failure==='throttled')return reply({state:'rate_limited',error:'controlled throttling'},429,{'Retry-After':'10'})
+   if(failure==='not-found')return reply({error:'controlled issue not found'},404)
+   return reply({readiness:failure==='bad-evidence'?{...readiness,repository:{...readiness.repository,id:0}}:readiness,issue,operationsSource:false,firstComments:{items:[comment(1)],page:1,hasMore:true}})
+  }
+  if(path==='/api/issue-comments'&&url.searchParams.get('page')==='2')return reply([comment(2)])
+  if(path==='/api/issues'&&url.searchParams.get('view')==='ready')return reply({readiness,issues:[{number:1,title:'Combined issue title',comments:2,html_url:issue.html_url}]})
+  if(path==='/api/repo-channels'&&url.searchParams.get('view')==='ready')return reply({readiness,state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),channels:[{label:'channel:review',name:'review',labelReady:true,issue:{number:1,title:'Combined issue title',createdAt:'2026-11-17T00:00:00Z',comments:2,author:'writer'}}]})
+  if(path==='/api/repo-home'&&url.searchParams.get('view')==='readiness')return reply({readiness})
+  if(path==='/api/repo-home'&&url.searchParams.get('view')==='members')return reply({readiness,team:{state:'ready',members:[{id:'member-1',name:'Narrow team member'}]}})
+  if(path==='/api/repo-home'&&!url.searchParams.has('view'))return reply({...projectData(owner,repo),venture:{...projectData(owner,repo).venture,state:'config_missing'}})
+  throw Error('Unexpected business request '+path+url.search)
+ }
+ const business=()=>requests.filter(x=>!x.startsWith('/api/github-session'))
+ async function open(path,matcher){
+  await view?.close();requests.length=0
+  view=await mounted(h(MemoryRouter,{initialEntries:[path]},h(App,{ui:runtime.ui})))
+  await expectLoaded(view.host,matcher,path)
+ }
+ try{
+  runtime=await startRuntime()
+  for(const identity of ['anonymous','not_installed','suspended','unknown']){
+   status=identity;access='installed'
+   await open('/sample/repo/issues/1',/Combined issue title/)
+   await expectLoaded(view.host,/Combined comment 1/,'first comments')
+   assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
+   assert.equal(view.host.querySelector('textarea'),null)
+   if(identity==='anonymous'){
+    const next=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='加载下一页评论')
+    assert.ok(next);await act(async()=>next.click());await expectLoaded(view.host,/Combined comment 2/,'second page')
+    assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial','/api/issue-comments?owner=sample&repo=repo&number=1&page=2'])
+   }
+  }
+  status='anonymous'
+  await open('/sample/repo/issues',/Combined issue title/)
+  assert.deepEqual(business(),['/api/issues?owner=sample&repo=repo&view=ready'])
+  await open('/sample/repo/channels',/Combined issue title/)
+  assert.deepEqual(business(),['/api/repo-channels?owner=sample&repo=repo&view=ready'])
+  await open('/sample/repo/members',/Narrow team member/)
+  assert.deepEqual(business(),['/api/repo-home?owner=sample&repo=repo&view=members'])
+  for(const path of ['/sample/repo/issues/new','/sample/repo/members/register']){
+   await open(path,/登录 GitHub 后/)
+   assert.deepEqual(business(),['/api/repo-home?owner=sample&repo=repo&view=readiness'])
+  }
+  access='unconfirmed'
+  await open('/sample/repo/issues/1',/Combined issue title/)
+  await expectLoaded(view.host,/Combined comment 1/,'anonymous first comments')
+  assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
+  access='installed'
+  for(const [kind,matcher] of [['bad-evidence',/项目读取证据无法确认/],['throttled',/controlled throttling/],['not-found',/controlled issue not found/]]){
+   failure=kind;await open('/sample/repo/issues/1',matcher)
+   assert.deepEqual(business(),['/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'])
+   assert.doesNotMatch(view.host.textContent,/Combined issue title|Combined comment 1/)
+  }
+  failure='unavailable';await open('/sample/repo/issues/1',/项目主页|暂无项目说明|repo/)
+  await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
+  assert.ok(business().some(x=>x.startsWith('/api/repo-home?')&&!x.includes('view=')))
+ }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
+})

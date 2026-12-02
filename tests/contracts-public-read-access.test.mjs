@@ -10,6 +10,8 @@ import repoFeed from '../api/_repo-feed.mjs'
 import issueDetail from '../api/_issue-detail.mjs'
 import legacyIssue from '../api/github-issue.mjs'
 import issueComments from '../api/_issue-comments.mjs'
+import issueReadDispatcher from '../api/issue-read.mjs'
+import repoAccessDispatcher from '../api/repo-access.mjs'
 import issueConfig from '../api/_issue-config.mjs'
 import { createRepoConfigHandler } from '../api/_repo-config.mjs'
 import repoChannels from '../api/_repo-channels.mjs'
@@ -34,6 +36,7 @@ const reply = (status, data, headers = {}) =>
 
 function fakeGitHub(options = {}) {
   const calls = []
+  let sourceReads=0
   const fetcher = observeHttp(async (url, init = {}) => {
     const path = new URL(url).pathname
     const method = init.method || 'GET'
@@ -76,7 +79,7 @@ function fakeGitHub(options = {}) {
       return reply(404)
     if (path === '/repos/collective/ledger/contents/labourchain.config.yaml' && method === 'GET')
       return options.configResponse?.clone() || reply(404)
-    if(path==='/repos/collective/ledger/issues/12'&&method==='GET')return reply(200,operationsIssue('collective','ledger',options.source))
+    if(path==='/repos/collective/ledger/issues/12'&&method==='GET')return reply(200,operationsIssue('collective','ledger',options.sourceSequence?.[sourceReads++]??options.source))
     if(path==='/repos/collective/ledger/issues/12/comments'&&method==='GET')return reply(200,[])
     if (path === '/repos/collective/ledger/issues/2' && method === 'GET')
       return options.issueResponse || reply(200, { id: 2, number: 2, title: 'A normal Issue', body: '',
@@ -382,4 +385,105 @@ test('home keeps branch read failures distinct from missing branches and preserv
    assert.ok(!mock.calls.some(c=>c.path===prefix+'/readme'||c.path.startsWith(prefix+'/contents/')||c.path.startsWith(prefix+'/issues')))
   })
  }
+})
+
+test('phase-one controlled HTTP budgets: exact repository readiness, combined issue first read, and independent home/feed',async()=>{
+ const channelConfig=ventureFile('version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [review]\n')
+ const next='<https://api.github.com/repos/collective/ledger/issues/2/comments?per_page=100&page=2>; rel="next"'
+ for(const [options,evidence,overhead,tokens] of [
+  [{},'installed',3,1],
+  [{missingInstallation:true},'unconfirmed',2,0],
+  [{installation:{permissions:{metadata:'read'}}},'installed',3,0]
+ ]){
+  const mock=fakeGitHub({...options,ventureResponse:reply(200,channelConfig),commentsResponse:reply(200,[{id:5,body:'raw preserved',extra:true}],{Link:next})})
+  await visitor(mock,async()=>{
+   const measure=async(handler,path,businessReads)=>{
+    const before=mock.calls.length,res=await get(handler,path)
+    assert.equal(res.status,200,path+': '+await res.clone().text())
+    const calls=mock.calls.slice(before)
+    assert.equal(calls.filter(c=>c.method==='GET').length,overhead+businessReads,path)
+    assert.equal(calls.filter(c=>c.method==='POST'&&c.path.endsWith('/access_tokens')).length,tokens,path)
+    assert.ok(calls.every(c=>c.method==='GET'||c.path.endsWith('/access_tokens')))
+    assert.equal(calls.filter(c=>c.path===prefix).length,1,'exact verified root must be read once')
+    assert.equal(res.headers.get('X-LabourChain-Repository-Access'),evidence)
+    return {body:await res.json(),calls}
+   }
+   const ready={repository:{id:50,full_name:'collective/ledger',default_branch:'main'},
+    project:{state:'ready',branch:'main',headSha:projectHead,fileSha:projectFileSha},repositoryAccess:evidence}
+   const initial=await measure(issueReadDispatcher,'/api/issue-read'+target+'&number=2&view=initial&__lc_route=issue-detail',5)
+   assert.deepEqual(initial.body.readiness,ready)
+   assert.equal(initial.body.issue.number,2);assert.equal(initial.body.operationsSource,false)
+   assert.deepEqual(initial.body.firstComments,{items:[{id:5,body:'raw preserved',extra:true}],page:1,hasMore:true})
+   assert.deepEqual(initial.calls.slice(-2).map(c=>c.path),[prefix+'/issues/2',prefix+'/issues/2/comments'])
+   const issues=await measure(createIssuesHandler(),'/api/issues'+target+'&view=ready',4)
+   assert.deepEqual(issues.body.readiness,ready);assert.equal(issues.body.issues.length,1)
+   const channel=await measure(repoAccessDispatcher,'/api/repo-access'+target+'&view=ready&__lc_route=repo-channels',5)
+   assert.deepEqual(channel.body.readiness,ready);assert.equal(channel.body.state,'ready')
+   const readiness=await measure(repoAccessDispatcher,'/api/repo-access'+target+'&view=readiness&__lc_route=repo-home',3)
+   assert.deepEqual(readiness.body,{readiness:ready})
+   const members=await measure(repoHome,'/api/repo-home'+target+'&view=members',3)
+   assert.deepEqual(members.body,{readiness:ready,team:{state:'empty',members:[],sha:projectFileSha}})
+   const home=await measure(repoHome,'/api/repo-home'+target,4)
+   assert.equal(home.body.venture.state,'ready');assert.equal(home.body.readme.state,'missing')
+   const feed=await measure(repoFeed,'/api/repo-feed'+target,5)
+   assert.equal(feed.body.state,'ready')
+   assert.deepEqual(feed.calls.filter(c=>c.path.startsWith(prefix+'/issues/12')).map(c=>c.path),
+    [prefix+'/issues/12',prefix+'/issues/12/comments',prefix+'/issues/12'])
+  })
+ }
+})
+test('opt-in readiness rejects ambiguous queries, unavailable project, invalid detail and throttled comments without losing status',async()=>{
+ const mock=fakeGitHub()
+ await visitor(mock,async()=>{
+  for(const [handler,path] of [
+   [issueDetail,'/api/issue-detail'+target+'&number=2&view=initial&view=initial'],
+   [issueDetail,'/api/issue-detail'+target+'&number=2&view=initial&page=2'],
+   [issueReadDispatcher,'/api/issue-read'+target+'&number=2&view=initial&__lc_route=issue-detail&__lc_route=issue-detail'],
+   [createIssuesHandler(),'/api/issues'+target+'&view=unexpected'],
+   [repoChannels,'/api/repo-channels'+target+'&view=ready&branch=main'],
+   [repoHome,'/api/repo-home'+target+'&view=readiness&owner=collective']
+  ]){
+   assert.equal((await get(handler,path)).status,400,path)
+   assert.deepEqual(mock.calls,[])
+  }
+ })
+ for(const options of [
+  {ventureResponse:reply(404)},
+  {source:{locked:false}},
+  {source:{pull_request:{}}}
+ ]){
+  const unavailable=fakeGitHub(options)
+  await visitor(unavailable,async()=>{
+   for(const [handler,path] of [[issueDetail,'/api/issue-detail'+target+'&number=2&view=initial'],
+    [repoHome,'/api/repo-home'+target+'&view=readiness'],[repoHome,'/api/repo-home'+target+'&view=members'],
+    [createIssuesHandler(),'/api/issues'+target+'&view=ready'],[repoChannels,'/api/repo-channels'+target+'&view=ready']]){
+    const res=await get(handler,path);assert.equal(res.status,409);assert.equal((await res.json()).state,'project_unavailable')
+   }
+   assert.ok(unavailable.calls.every(c=>![prefix+'/readme',prefix+'/issues/2',prefix+'/issues/2/comments',prefix+'/labels',prefix+'/issues'].includes(c.path)))
+  })
+ }
+ for(const [options,status] of [
+  [{issueResponse:reply(404,{})},404],
+  [{issueResponse:reply(200,{number:2,html_url:'https://github.com/other/repo/issues/2'})},502],
+  [{issueResponse:reply(200,{number:2,pull_request:{},html_url:'https://github.com/collective/ledger/issues/2'})},404]
+ ]){
+  const invalid=fakeGitHub(options)
+  await visitor(invalid,async()=>{
+   const res=await get(issueDetail,'/api/issue-detail'+target+'&number=2&view=initial');assert.equal(res.status,status)
+   assert.ok(!invalid.calls.some(c=>c.path.endsWith('/comments')))
+  })
+ }
+ const limited=fakeGitHub({commentsResponse:reply(429,{message:'limited'},{'Retry-After':'15','X-RateLimit-Reset':'1800000000'})})
+ await visitor(limited,async()=>{
+  const res=await get(issueDetail,'/api/issue-detail'+target+'&number=2&view=initial')
+  assert.equal(res.status,429);assert.equal(res.headers.get('retry-after'),'15')
+  const body=await res.json();assert.equal(Object.hasOwn(body,'firstComments'),false)
+  assert.equal(limited.calls.at(-1).path,prefix+'/issues/2/comments')
+ })
+ const changed=fakeGitHub({sourceSequence:[{}, {locked:false}]})
+ await visitor(changed,async()=>{
+  const res=await get(repoFeed,'/api/repo-feed'+target)
+  assert.equal(res.status,200);assert.equal((await res.json()).state,'snapshot_incomplete')
+  assert.equal(changed.calls.filter(c=>c.path===prefix+'/issues/12').length,2)
+ })
 })

@@ -88,7 +88,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     return ()=>{verifyRevision.current++;verifyAbort.current?.abort()}
   },[session,s.availability,s.loading,s.selected,verifyUserAndRepo])
 
-  useEffect(()=>{verifyRevision.current++;verifyAbort.current?.abort();setVerification({status:'idle'});setInputError('');if(owner&&repo&&routePath) {const url='https://github.com/'+owner+'/'+repo;setRepositoryUrl(url);void store.connect(url);setRouteStarted(owner+'/'+repo)} return ()=>{store.cancel();verifyRevision.current++;verifyAbort.current?.abort()}},[store,owner,repo,routePath])
+  useEffect(()=>{verifyRevision.current++;verifyAbort.current?.abort();setVerification({status:'idle'});setInputError('');if(owner&&repo&&routePath) {const url='https://github.com/'+owner+'/'+repo;setRepositoryUrl(url);void store.connect(url,store.readyRead===true);setRouteStarted(owner+'/'+repo)} return ()=>{store.cancel();verifyRevision.current++;verifyAbort.current?.abort()}},[store,owner,repo,routePath])
   useEffect(()=>{
     const controller=new AbortController()
     setSession('checking')

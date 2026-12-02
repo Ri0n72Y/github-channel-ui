@@ -16,7 +16,7 @@ export interface RepoIssueStore {
   readonly readyRead?:boolean
   readonly getSnapshot:()=>RepoIssueState
   readonly subscribe:(listener:()=>void)=>(()=>void)
-  readonly connect:(url:string)=>Promise<void>
+  readonly connect:(url:string,resetPrevious?:boolean)=>Promise<void>
   readonly select:(fullName:string)=>Promise<void>
   readonly refresh:()=>Promise<void>
   readonly cancel:()=>void
@@ -48,7 +48,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,
   function current(request:{revision:number;signal:AbortSignal}){
     return request.revision===revision&&!request.signal.aborted
   }
-  async function connect(url:string){
+  async function connect(url:string,resetPrevious=false){
     const request=begin()
     const target=parseGitHubRepositoryUrl(url)
     if(!target){
@@ -57,7 +57,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,
         availability:'invalid_target',actionUrl:null,targetUrl:''})
       return
     }
-    const sameTarget=snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
+    const sameTarget=!resetPrevious&&snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
     publish({...snapshot,...(sameTarget?{}:{repos:[],selected:'',issues:[]}),loading:true,error:'',
       availability:'checking',actionUrl:null,targetUrl:target.url})
     try{
