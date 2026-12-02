@@ -28,14 +28,37 @@ const project=(value:unknown):ParticipationProject=>{
 const fields=(p:ParticipationProject)=>({targetOwner:p.owner,targetRepo:p.repo,targetId:String(p.id)})
 function parseReceipt(value:unknown,target:ParticipationProject,states:string[]):ParticipationReceipt{
   const p=responseObject(value),actual=project(p.target)
-  if(!states.includes(String(p.state))||!stableActor(p.sourceId)||p.sourceId===actual.id||actual.id!==target.id||
+  if(typeof p.state!=='string'||!states.includes(p.state)||
+    Object.keys(p).some(k=>!['state','sourceId','topic','target','registered','names',...(p.state==='ready'?['proof','sourceHead']:[])].includes(k))||!stableActor(p.sourceId)||p.sourceId===actual.id||actual.id!==target.id||
     actual.full_name.toLowerCase()!==target.full_name.toLowerCase()||!topicName(p.topic)||typeof p.registered!=='boolean'||
     !Array.isArray(p.names)||p.names.length>20||!p.names.every(topicName)||new Set(p.names).size!==p.names.length||
     (p.state==='ready'||p.state==='not_found')===p.names.includes(p.topic)||
+    (p.state==='ready'||p.state==='associated')&&p.registered!==true||
     p.state==='ready'&&(typeof p.proof!=='string'||!p.proof||typeof p.sourceHead!=='string'||!(/^[a-f0-9]{40}$/i.test(p.sourceHead))))
     throw Error('参与结果无法确认')
   return {state:p.state as ParticipationReceipt['state'],sourceId:p.sourceId,topic:p.topic,target:actual,
     registered:p.registered,names:p.names as string[],...(typeof p.proof==='string'?{proof:p.proof}:{}),...(typeof p.sourceHead==='string'?{sourceHead:p.sourceHead}:{})}
+}
+// Only explicit, consistent endpoint rejection envelopes prove the write was not accepted.
+const rejectedStatuses:Readonly<Record<string,readonly number[]>>=Object.freeze({
+  rejected:[400,401,403,404,409,413,415,422,429,502,503],
+  unauthenticated:[401],actor_changed:[403],administration_required:[403],
+  account_installation_required:[403],account_installation_suspended:[403],
+  account_installation_unknown:[401,403,429,502,503],
+  target_ineligible:[403],target_authorization_required:[403],
+  repository_unavailable:[404],repo_access_required:[403],installation_suspended:[403],
+  invalid_proof:[403],source_changed:[409],topics_unverified:[502],
+  not_registered:[403],topic_limit:[409],topics_changed:[409],rate_limited:[429]
+})
+function definitiveRejection(p:Record<string,unknown>|null,status:number):boolean{
+  if(!p||typeof p.state!=='string'||!Object.hasOwn(rejectedStatuses,p.state)||
+    !rejectedStatuses[p.state].includes(status)||p.outcomeUnknown!==false||
+    typeof p.error!=='string'||!p.error.trim())return false
+  if(p.state==='target_authorization_required'){
+    const url=officialActionUrl(p.actionUrl)
+    if(!url||!/^https:\/\/github\.com\/settings\/installations\/\d+\/?$/i.test(url))return false
+  }
+  return Object.keys(p).every(k=>['state','error','outcomeUnknown',...(p.state==='target_authorization_required'?['actionUrl']:[])].includes(k))
 }
 export function createParticipationApi(request:RequestFn=browserRequest):ParticipationApi{
   async function call(url:string,signal:AbortSignal,body?:object){
@@ -48,9 +71,10 @@ export function createParticipationApi(request:RequestFn=browserRequest):Partici
     if(!response.ok){
       const p=record(data),actionUrl=officialActionUrl(p?.actionUrl),retryAfter=response.headers.get('retry-after')
       throw Object.assign(requestFailure(typeof p?.error==='string'?p.error:'暂时无法确认参与条件',response.status,
-        {state:typeof p?.state==='string'?p.state:undefined,outcomeUnknown:write&&p?.outcomeUnknown!==false}),
+        {state:typeof p?.state==='string'?p.state:undefined,outcomeUnknown:write&&!definitiveRejection(p,response.status)}),
         {...(actionUrl&&p?.state==='target_authorization_required'?{actionUrl}:{}),...(retryAfter&&/^\d{1,12}$/.test(retryAfter)?{retryAfter}:{})})
     }
+    if(response.status!==200)throw requestFailure('参与结果无法确认',502,{outcomeUnknown:write})
     return data
   }
   const get=(route:TopicRoute,actor:number,view:string,extra:Record<string,string>,signal:AbortSignal)=>

@@ -53,6 +53,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const [more,setMore]=useState(false),[exhausted,setExhausted]=useState(false),[search,setSearch]=useState('')
   const [selected,setSelected]=useState<ParticipationProject|null>(null),[preview,setPreview]=useState<ParticipationReceipt|null>(null)
   const [result,setResult]=useState<ParticipationReceipt|null>(null),[original,setOriginal]=useState<Original|null>(null)
+  const [shelved,setShelved]=useState<Original|null>(null)
   const [last,setLast]=useState<Original|null>(null),[checkedAbsent,setCheckedAbsent]=useState(false)
   const [actionUrl,setActionUrl]=useState(''),[storageFailed,setStorageFailed]=useState(false)
   const button=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLElement>(null),heading=useRef<HTMLHeadingElement>(null)
@@ -63,7 +64,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const closeRef=useRef(()=>{}),suppressCandidates=useRef(false)
   function resetSelection(){
     setItems([]);setPage(0);setMore(false);setExhausted(false);setSelected(null);setPreview(null);setSearch('')
-    setResult(null);setOriginal(null);setLast(null);setCheckedAbsent(false);setActionUrl('');setStorageFailed(false)
+    setResult(null);setOriginal(null);setShelved(null);setLast(null);setCheckedAbsent(false);setActionUrl('');setStorageFailed(false)
   }
   function abortAll(){
     read.current?.abort();read.current=null
@@ -131,9 +132,15 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
     if(value?.actionUrl&&requestState(e)==='target_authorization_required')setActionUrl(value.actionUrl)
     if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_')){suppressCandidates.current=true;emitSessionChanged()}
   }
-  function findOriginal(actor:number){
+  function recordsFor(actor:number){
     const scopes=topicParticipationScopes(owner,repo,actor,!!api.fixture,sourceRef.current?.repository.id)
-    const records=scopes.map(scope=>({scope,record:readWriteCheck(scope)})).filter((v):v is Original=>v.record!==null)
+    return scopes.map(scope=>({scope,record:readWriteCheck(scope)})).filter((v):v is Original=>v.record!==null)
+  }
+  function pendingFor(actor:number,sourceId:number,targetId:number,topic:string){
+    return recordsFor(actor).find(v=>v.record.state==='pending'&&v.scope.sourceId===sourceId&&v.scope.targetId===targetId&&v.scope.topic===topic)??null
+  }
+  function findOriginal(actor:number){
+    const records=recordsFor(actor)
     setLast(records.filter(v=>v.record.state==='confirmed').at(-1)??null)
     return records.find(v=>v.record.state==='pending')??null
   }
@@ -212,20 +219,45 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   function acceptReceipt(value:ParticipationReceipt,scope:WriteCheckScope,priorTopics:string[]){
     try{putWriteCheck(scope,{state:'confirmed',source:value.target.html_url,priorTopics})}
     catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR)}
-    setOriginal(null);setCheckedAbsent(false);setPreview(null);setResult(value)
+    setOriginal(null);setShelved(prev=>prev&&prev.scope.actor===scope.actor&&prev.scope.sourceId===scope.sourceId&&prev.scope.targetId===scope.targetId&&prev.scope.topic===scope.topic?null:prev);setCheckedAbsent(false);setPreview(null);setResult(value)
     gate.current.unlock()
+  }
+  function showOriginal(item:Original){
+    setOriginal(item);setCheckedAbsent(false);setPreview(null);setSelected(null)
+    setActionUrl('');setMessage('')
+  }
+  async function chooseOther(){
+    if(!original||!installed||!stableActor(actor)||actor!==original.scope.actor||busyRef.current||storageFailed||!valid)return
+    try{
+      // Keep the exact persisted operation locked; a different operation gets a fresh gate.
+      const record=readWriteCheck(original.scope)
+      if(record?.state!=='pending')throw Error(WRITE_CHECK_ERROR)
+      setShelved({scope:original.scope,record})
+    }catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
+    gate.current.dispose();gate.current=createWriteGate()
+    setOriginal(null);setCheckedAbsent(false);setSelected(null);setPreview(null);setSearch('')
+    const c=start();if(!c)return
+    try{await fetchPage(c,actor,1)}catch(e){failure(e,c)}finally{finish(c)}
   }
   async function prepare(authorization=false){
     if(!selected||!installed||!stableActor(actor)||original||storageFailed||!valid)return
     const c=start();if(!c)return
     setPreview(null)
     try{
+      const s=sourceRef.current
+      if(!s?.config||!stableActor(s.repository.id))return
+      let blocked:Original|null
+      try{blocked=pendingFor(actor,s.repository.id,selected.id,s.config.topic)}
+      catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
+      if(blocked){showOriginal(blocked);return}
       const value=await api.preview(route,actor,selected,c.signal)
       if(!current(c)||verified.current?.actor!==actor)return
       if(!scopeMatches(value)){setMessage('活动信息已更新，请刷新后重新选择');return}
       const scope=scopeFor(owner,repo,actor,value,!!api.fixture)
-      const existing=readWriteCheck(scope)
-      if(existing?.state==='pending'){setOriginal({scope,record:existing});return}
+      let existing:Original|null
+      try{existing=pendingFor(actor,value.sourceId,value.target.id,value.topic)}
+      catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
+      if(existing){showOriginal(existing);return}
       if(value.state==='already_associated'){acceptReceipt(value,scope,value.names);return}
       previewDeadline.current=Date.now()+9*60*1000;setPreview(value)
     }catch(e){
@@ -239,6 +271,10 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   async function submit(){
     if(!preview||!preview.proof||!scopeMatches(preview)||Date.now()>=previewDeadline.current||
       !installed||!stableActor(actor)||verified.current?.actor!==actor||original||storageFailed||busyRef.current)return
+    try{
+      const blocked=pendingFor(actor,preview.sourceId,preview.target.id,preview.topic)
+      if(blocked){showOriginal(blocked);return}
+    }catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
     const c=gate.current.begin();if(!c)return
     const scope=scopeFor(owner,repo,actor,preview,!!api.fixture)
     const pending:WriteCheck={state:'pending',source:preview.target.html_url,priorTopics:[...preview.names]}
@@ -279,7 +315,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   function acknowledge(){
     if(!original||!checkedAbsent||!installed||actor!==original.scope.actor||busyRef.current)return
     try{clearWriteCheck(original.scope)}catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
-    gate.current.unlock();setOriginal(null);setCheckedAbsent(false);setSelected(null);setPreview(null);setRevision(n=>n+1)
+    gate.current.unlock();setOriginal(null);setShelved(null);setCheckedAbsent(false);setSelected(null);setPreview(null);setRevision(n=>n+1)
   }
   const displayed=items.filter(p=>p.full_name.toLowerCase().includes(search.trim().toLowerCase()))
   const title=result?'参与结果':preview?'确认参与':original?'核查上次参与':installed?'选择你的项目':'参与主题'
@@ -297,9 +333,10 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
           <p>{!result.registered?'尚未满足活动登记条件，请联系活动管理者。':found?'已在当前公开项目列表中找到。':listError?'项目已关联，暂时无法更新公开列表。':'公开收录待确认；当前列表尚未显示。'}</p>
           <p>主题关联不代表已获得参赛资格。</p>
         </>:original?<><p>参与结果待确认：<a href={original.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(original.scope).full_name}</a></p>
-          <p>请先核查原项目。关闭弹窗不会解除待核查记录。</p>
+          <p>原主题：{original.scope.topic}。此操作仍需核查；关闭或选择其他项目不会解除待核查记录。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>void check(original)}>核查原参与结果</button>
-          {checkedAbsent&&<button type="button" disabled={busy||!installed} onClick={acknowledge}>已人工核查，重新选择并确认</button>}</div>
+          {checkedAbsent&&<button type="button" disabled={busy||!installed} onClick={acknowledge}>已人工核查，重新选择并确认</button>}
+          {installed&&valid&&<button type="button" disabled={busy||storageFailed} onClick={()=>void chooseOther()}>选择其他独立操作</button>}</div>
         </>:!session?<>{!busy&&<button type="button" onClick={()=>emitSessionChanged()}>重新核验</button>}</>
         :!session.authenticated?<><p>登录 GitHub 后选择你的项目。</p><a href={loginHref(path)} onClick={e=>{if(api.fixture){e.preventDefault();setMessage('Fixture：登录导航未执行')}else remember(null)}}>登录 GitHub</a></>
         :!installed?<><p>{appSessionMessage(session)}</p><button type="button" disabled={busy} onClick={()=>{installIntent.current=session.installation==='not_installed'&&stableActor(actor)?actor:null;emitSessionChanged()}}>{session.installation==='not_installed'?'核验并安装 APP':'重新核验'}</button></>
@@ -307,7 +344,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
           <p>本次操作会保留读取到的现有主题；若期间检测到主题变化，需要重新确认。GitHub 不支持此操作的原子追加，外部并发仍可能产生冲突。</p>
           <p>{snapshot?.config?.whitelist?'已满足活动登记条件。':''}关联成功后，公开项目列表可能需要一些时间更新。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>setPreview(null)}>返回修改</button><button type="button" disabled={busy||storageFailed||!valid} onClick={()=>void submit()}>确认参与</button></div></>
-        :<>{last&&<p>上次已确认关联：<a href={last.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(last.scope).full_name}</a> <button type="button" disabled={busy} onClick={()=>void check(last)}>核查当前状态</button></p>}
+        :<>{shelved&&<p>原操作仍待核查：<a href={shelved.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(shelved.scope).full_name}</a> · {shelved.scope.topic} <button type="button" disabled={busy} onClick={()=>showOriginal(shelved)}>返回核查原操作</button></p>}{last&&<p>上次已确认关联：<a href={last.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(last.scope).full_name}</a> <button type="button" disabled={busy} onClick={()=>void check(last)}>核查当前状态</button></p>}
           <label>查找项目<input value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}} placeholder="在已加载项目中查找"/></label>
           <fieldset><legend>选择一个项目</legend>{displayed.map(p=><label className={styles.projectChoice} key={p.id}><input type="radio" name="participation-project" checked={selected?.id===p.id} disabled={busy} onChange={()=>{setSelected(p);setActionUrl('');setMessage('')}}/>{p.full_name}</label>)}
             {!busy&&!displayed.length&&<p>{page===0?'暂未读取可参与项目。':items.length?'已加载项目中没有匹配结果。':'当前已加载授权范围内暂无可参与项目。'}</p>}

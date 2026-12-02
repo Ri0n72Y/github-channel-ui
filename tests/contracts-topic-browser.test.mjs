@@ -212,3 +212,34 @@ test('Topic Config verifies the actual write outcome and invalidates only the co
  assert.deepEqual(calls.slice(-3),['write','snapshot:repo','projects:repo'])
  assert.deepEqual(writeBodies,Array(5).fill(expectedBody))
 })
+
+test('participation browser transport accepts only exact receipt and definite rejection contracts',async()=>{
+ const {createParticipationApi}=await vite.ssrLoadModule('/plugins/topic-page/src/participation-service.ts')
+ const target={id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}
+ const common={sourceId:50,topic:'labourchain',target,registered:true}
+ const preview={...common,state:'ready',names:['existing'],sourceHead:'b'.repeat(40),proof:'proof'}
+ const receipt={...common,state:'associated',names:['existing','labourchain']}
+ let response,calls=0
+ const api=createParticipationApi(async(url,init)=>{calls++;assert.equal(url,'/api/topic-projects');assert.equal(init.method,'POST');return response})
+ for(const [body,status] of [
+  [{...receipt,state:['associated']},200],[{...receipt,state:'unknown'},200],
+  [{...receipt,outcomeUnknown:true},200],[{...receipt,error:'contradiction'},200],
+  [receipt,201],[{...receipt,names:['labourchain']},200],
+  [{outcomeUnknown:false},502],[{state:'unknown',error:'unknown',outcomeUnknown:false},502],
+  [{state:'rejected',outcomeUnknown:false},403],[{state:'rejected',error:' ',outcomeUnknown:false},403],
+  [{state:['rejected'],error:'denied',outcomeUnknown:false},403],
+  [{state:'administration_required',error:'denied',outcomeUnknown:false},502],
+  [{state:'rejected',error:'denied',outcomeUnknown:false,receipt},403],
+  [{state:'target_authorization_required',error:'denied',outcomeUnknown:false,actionUrl:'https://evil.test'},403]
+ ]){
+  response=Response.json(body,{status});const before=calls
+  await assert.rejects(api.join(route,42,preview,signal()),{outcomeUnknown:true})
+  assert.equal(calls,before+1)
+ }
+ for(const [state,status] of [['administration_required',403],['source_changed',409],['rejected',502],['rejected',503],['rate_limited',429],['account_installation_unknown',502]]){
+  response=Response.json({state,error:'verified rejection',outcomeUnknown:false},{status})
+  await assert.rejects(api.join(route,42,preview,signal()),{state,status,outcomeUnknown:false})
+ }
+ response=Response.json(receipt)
+ assert.deepEqual(await api.join(route,42,preview,signal()),receipt)
+})
