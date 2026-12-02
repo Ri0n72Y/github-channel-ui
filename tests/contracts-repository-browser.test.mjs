@@ -360,7 +360,7 @@ test('B2 real verify/recovery/config/Topic GETs preserve upstream deadlines and 
   GITHUB_OAUTH_CALLBACK_URL:origin+'/api/github-callback',GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url')}
  const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]])),originalFetch=globalThis.fetch,clock=Date.now
  const cookie=sessionCookie('fixture-user-token',3600,key).split(';')[0]
- const target={id:50,private:false,full_name:'sample/repo',default_branch:'main',owner:{login:'sample',type:'User'},permissions:{admin:true,push:true}}
+ const target={id:50,private:false,full_name:'sample/repo',default_branch:'main',has_issues:true,owner:{login:'sample',type:'User'},permissions:{admin:true,push:true}}
  const install={id:77,account:{login:'sample'},suspended_at:null,permissions:{contents:'write',issues:'write',pull_requests:'write'}}
  const upstream=[],wire=[]
  let limitPath='',limitStatus=429,now=clock(),limitMessage='secondary rate limit'
@@ -380,7 +380,7 @@ test('B2 real verify/recovery/config/Topic GETs preserve upstream deadlines and 
   if(p===base+'/branches/main')return Response.json({name:'main',commit:{sha:projectHead},protected:false})
   if(p===base+'/contents/venture.config.yaml')return Response.json(ventureFile())
   if(p===base+'/contents/labourchain.config.yaml')return Response.json({}, {status:404})
-  if(p===base+'/contents/topics.config.yaml')return Response.json({type:'file',path:'topics.config.yaml',encoding:'base64',size:18,sha:'c'.repeat(40),content:Buffer.from('topic: labourchain\n').toString('base64')})
+  if(p===base+'/contents/topics.config.yaml')return Response.json({type:'file',path:'topics.config.yaml',encoding:'base64',size:Buffer.byteLength('topic: labourchain\n'),sha:'c'.repeat(40),content:Buffer.from('topic: labourchain\n').toString('base64')})
   if(p===base+'/issues/12')return Response.json(operationsIssue('sample','repo'))
   if(p===base+'/rules/branches/main')return Response.json([])
   throw Error('Unexpected upstream '+p)
