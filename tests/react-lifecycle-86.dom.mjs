@@ -3575,3 +3575,88 @@ test('participation pending inserted after preview is checked before POST even u
   assert.ok(buttonWith(j.app.host,'核查原参与结果'))
  }finally{await j.app.close()}
 })
+
+async function myProjectsJourney(options={}){
+ const {MyProjectsList,createPersonalProjectsApi}=await server.ssrLoadModule('/plugins/public-entries/client.ts')
+ const state={actor:42,installation:'installed',owner:'member',...options}
+ const calls=[]
+ const project=(id,repo,archived=false,owner=state.owner)=>({id,owner,repo,full_name:owner+'/'+repo,html_url:'https://github.com/'+owner+'/'+repo,archived})
+ const payload=(actor,page,items,more=false,exhausted=false)=>({state:'personal_projects',actorId:actor,page,items,hasNext:more,windowExhausted:exhausted})
+ const api=createPersonalProjectsApi(observeHttp(async(address,init={})=>{
+  assert.equal(init.method??'GET','GET')
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json(state.actor?{authenticated:true,user:{id:state.actor,login:state.owner},accountInstallation:{state:state.installation}}:{authenticated:false})
+  assert.equal(u.pathname,'/api/repos');assert.equal(u.searchParams.get('view'),'personal_projects')
+  const actor=Number(u.searchParams.get('actorId')),page=Number(u.searchParams.get('page'))
+  calls.push({actor,page,signal:init.signal});assert.equal(actor,state.actor)
+  if(state.response)return state.response(actor,page,project,payload)
+  return Response.json(payload(actor,page,page===1?[project(1,'alpha'),project(2,'archive',true)]:[project(1,'alpha'),project(3,'beta')],page===1))
+ }))
+ const app=await mount('/','/',MyProjectsList,{api})
+ const click=async label=>{const b=buttonWith(app.host,label);assert.ok(b,label);await act(async()=>b.click());await flush()}
+ const session=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
+ return {app,state,calls,click,session,project,payload}
+}
+test('MyProjectsList hides anonymous and uses only installed account read pages, stable IDs and legitimate links',async()=>{
+ const j=await myProjectsJourney({actor:null})
+ try{
+  assert.doesNotMatch(j.app.host.textContent,/我的项目/);assert.equal(j.calls.length,0)
+  j.state.actor=42;j.state.installation='not_installed';await j.session()
+  assert.match(j.app.host.textContent,/我的项目/);assert.match(j.app.host.textContent,/安装 APP/);assert.equal(j.calls.length,0)
+  for(const state of ['suspended','unknown']){j.state.installation=state;await j.session();assert.equal(j.calls.length,0)}
+  j.state.installation='installed';await j.session()
+  assert.deepEqual(j.calls.map(x=>[x.actor,x.page]),[[42,1]])
+  assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'));assert.match(j.app.host.textContent,/已归档/)
+  await j.click('加载更多项目')
+  assert.deepEqual(j.calls.map(x=>x.page),[1,2]);assert.equal(j.app.host.querySelectorAll('a[href="/member/alpha"]').length,1)
+  assert.match(j.app.host.textContent,/3 个已加载项目/)
+  await act(async()=>input(j.app.host.querySelector('input[type="search"]'),'beta'));await flush()
+  assert.equal(j.app.host.querySelectorAll('a').length,1);assert.ok(j.app.host.querySelector('a[href="/member/beta"]'))
+  assert.equal(j.calls.length,2)
+  j.state.actor=null;await j.session();assert.equal(j.app.host.querySelector('a'),null);assert.doesNotMatch(j.app.host.textContent,/我的项目/)
+ }finally{await j.app.close()}
+})
+test('MyProjectsList clears previous actor and ignores late response on BFCache and revocation',async()=>{
+ const late=deferred()
+ const j=await myProjectsJourney()
+ try{
+  j.state.response=()=>late.promise
+  await j.click('加载更多项目');const old=j.calls.at(-1);assert.equal(old.page,2)
+  j.state.actor=43;j.state.owner='other';j.state.response=(actor,page,project,payload)=>Response.json(payload(actor,page,[project(7,'current')]))
+  await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await flush()
+  assert.equal(old.signal.aborted,true);assert.equal(j.app.host.querySelector('a[href="/member/alpha"]'),null)
+  assert.ok(j.app.host.querySelector('a[href="/other/current"]'))
+  await act(async()=>late.resolve(Response.json(j.payload(42,2,[j.project(8,'late',false,'member')]))));await flush()
+  assert.doesNotMatch(j.app.host.textContent,/member\/late/);assert.ok(j.app.host.querySelector('a[href="/other/current"]'))
+  j.state.installation='not_installed';await j.session();assert.equal(j.app.host.querySelector('a'),null)
+  assert.equal(j.calls.length,3)
+ }finally{await j.app.close()}
+})
+test('MyProjectsList preserves partial same-generation reads, but not invalidated authorization',async()=>{
+ const j=await myProjectsJourney()
+ try{
+  j.state.response=()=>Response.json({state:'rate_limited',error:'受控限流'},{status:429,headers:{'Retry-After':'8'}})
+  await j.click('加载更多项目');assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'));assert.match(j.app.host.textContent,/8 秒.*不完整/)
+  j.state.response=()=>Response.json({state:'account_installation_required',error:'安装已撤销'},{status:403})
+  await j.click('加载更多项目');assert.equal(j.app.host.querySelector('a'),null);assert.match(j.app.host.textContent,/安装已撤销/)
+  assert.deepEqual(j.calls.map(c=>c.page),[1,2,2])
+  j.state.response=(actor,page,project,payload)=>Response.json(payload(actor,page,[]))
+  await j.click('重新读取');assert.match(j.app.host.textContent,/当前授权范围内暂无公开项目/)
+  assert.deepEqual(j.calls.map(c=>c.page),[1,2,2,1])
+ }finally{await j.app.close()}
+})
+test('MyProjectsList bounded empty pages, capped result and trusted fallback through controlled fixture',async()=>{
+ const {MyProjectsList}=await server.ssrLoadModule('/plugins/public-entries/client.ts')
+ const {createPersonalProjectsFixture}=await server.ssrLoadModule('/apps/playground/src/personal-projects-fixture.ts')
+ const app=await mount('/','/',MyProjectsList,{api:createPersonalProjectsFixture(new URLSearchParams('projectsCase=partial')),fixture:true})
+ try{
+  assert.match(app.host.textContent,/当前已加载范围内暂无公开项目/)
+  for(let i=2;i<=5;i++){const b=buttonWith(app.host,'加载更多项目');assert.ok(b);await act(async()=>b.click());await flush()}
+  assert.match(app.host.textContent,/已达到本次读取范围/);assert.equal(buttonWith(app.host,'加载更多项目'),undefined)
+ }finally{await app.close()}
+ const j=await myProjectsJourney({owner:'api',response:(actor,page,project,payload)=>Response.json(payload(actor,page,[project(9,'reserved')]))})
+ try{
+  const link=j.app.host.querySelector('a[href="https://github.com/api/reserved"]')
+  assert.ok(link);assert.match(link.textContent,/在 GitHub 查看/)
+ }finally{await j.app.close()}
+})

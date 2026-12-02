@@ -14,7 +14,7 @@ function parseProject(value:unknown):PersonalProject{
   const target=typeof p.html_url==='string'?parseGitHubRepositoryUrl(p.html_url):null
   if(!target||target.url!==p.html_url||!stableActor(p.id)||p.owner!==target.owner||p.repo!==target.name||
     p.full_name!==target.full_name||typeof p.archived!=='boolean'||Object.keys(p).some(k=>!['id','owner','repo','full_name','html_url','archived'].includes(k)))
-    throw requestFailure('项目身份无法确认',502)
+    throw requestFailure('项目身份无法确认',502,{state:'identity_unverified'})
   return {id:p.id,owner:target.owner,repo:target.name,full_name:target.full_name,html_url:target.url,archived:p.archived}
 }
 export function createPersonalProjectsApi(request:RequestFn=browserRequest):PersonalProjectsApi{
@@ -33,7 +33,7 @@ export function createPersonalProjectsApi(request:RequestFn=browserRequest):Pers
       if(p.state!=='personal_projects'||p.actorId!==actorId||p.page!==page||!Array.isArray(p.items)||p.items.length>100||
         typeof p.hasNext!=='boolean'||typeof p.windowExhausted!=='boolean'||p.hasNext&&page===5||p.windowExhausted&&page!==5||
         Object.keys(p).some(k=>!['state','actorId','items','page','hasNext','windowExhausted'].includes(k)))throw requestFailure('个人项目响应无法确认',502,{state:'identity_unverified'})
-      const items=p.items.map(parseProject)
+      let items:PersonalProject[];try{items=p.items.map(parseProject)}catch{throw requestFailure('项目身份无法确认',502,{state:'identity_unverified'})}
       if(new Set(items.map(x=>x.id)).size!==items.length||new Set(items.map(x=>x.owner.toLowerCase())).size>1)throw requestFailure('个人项目身份无法确认',502,{state:'identity_unverified'})
       return {actorId,items,page,hasNext:p.hasNext,windowExhausted:p.windowExhausted}
     }

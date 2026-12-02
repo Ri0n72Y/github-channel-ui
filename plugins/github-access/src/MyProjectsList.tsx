@@ -15,7 +15,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
   const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const [blocked,setBlocked]=useState(false),[revision,setRevision]=useState(0)
   const active=useRef<AbortController|null>(null),verified=useRef<AppSession|null>(null)
-  const installIntent=useRef<number|null>(null),suppressList=useRef(false)
+  const installIntent=useRef<number|null>(null),suppressList=useRef<string|null>(null)
   function clearList(){setItems([]);setPage(0);setMore(false);setExhausted(false);setSearch('')}
   function invalidate(){
     active.current?.abort();active.current=null;verified.current=null
@@ -24,15 +24,16 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
   }
   useEffect(()=>subscribeSessionChanged(invalidate),[api])
   const current=(c:AbortController)=>active.current===c&&!c.signal.aborted
-  function failure(e:unknown,c:AbortController){
+  function failure(e:unknown,c:AbortController,listRequest:boolean){
     if(!current(c))return
     const state=requestState(e),status=requestStatus(e),v=e as PersonalProjectsFailure
     const message=e instanceof Error?e.message:'暂时无法读取个人项目'
-    setError(message+(v?.retryAfter?'；请至少等待 '+v.retryAfter+' 秒后重试':v?.rateLimitReset?'；限流解除时间 '+new Date(Number(v.rateLimitReset)*1000).toLocaleString():''))
-    if([401,403,404].includes(status)||state.startsWith('account_installation_')||state==='actor_changed'||state==='identity_unverified'){
+    const detail=message+(v?.retryAfter?'；请至少等待 '+v.retryAfter+' 秒后重试':v?.rateLimitReset?'；限流解除时间 '+new Date(Number(v.rateLimitReset)*1000).toLocaleString():'')
+    setError(detail)
+    if(listRequest&&([401,403,404].includes(status)||state.startsWith('account_installation_')||state==='actor_changed'||state==='identity_unverified')){
       clearList();setBlocked(true);verified.current=null
       // Revalidate shared Header state, but never loop the failed list request.
-      suppressList.current=true
+      suppressList.current=detail
       emitSessionChanged()
     }
   }
@@ -44,7 +45,8 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
     setPage(next);setMore(value.hasNext);setExhausted(value.windowExhausted)
   }
   useEffect(()=>{
-    const c=new AbortController();active.current=c;setBusy(true)
+    const c=new AbortController();active.current=c;setBusy(true);setSession(null);clearList();setBlocked(false);setError('')
+    let listRequest=false
     void (async()=>{
       try{
         const value=await api.session(c.signal)
@@ -53,13 +55,13 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
         const intent=installIntent.current;installIntent.current=null
         if(intent!==null&&value.actor===intent&&value.installation==='not_installed'){
           const url=officialActionUrl(value.actionUrl)
-          if(url&&!fixture)window.location.assign(url)
+          if(url&&/^https:\/\/github\.com\/apps\/[a-z\d-]{1,100}\/installations\/new$/i.test(url)&&!fixture)window.location.assign(url)
           else setError(fixture?'Fixture：未执行官方安装导航':'暂时无法打开安装页面，请重试')
           return
         }
-        if(suppressList.current){suppressList.current=false;setBlocked(true);setError('个人项目授权待重新核验，请重读');return}
-        if(value.authenticated&&value.actor!==null&&value.installation==='installed')await readPage(c,value.actor,1)
-      }catch(e){failure(e,c)}finally{if(current(c)){active.current=null;setBusy(false)}}
+        if(suppressList.current!==null){const message=suppressList.current;suppressList.current=null;setBlocked(true);setError(message+'；请重读');return}
+        if(value.authenticated&&value.actor!==null&&value.installation==='installed'){listRequest=true;await readPage(c,value.actor,1)}
+      }catch(e){failure(e,c,listRequest)}finally{if(current(c)){active.current=null;setBusy(false)}}
     })()
     return ()=>{active.current?.abort();active.current=null;verified.current=null}
   },[api,revision])
@@ -67,7 +69,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
     const value=verified.current
     if(active.current||!value?.authenticated||value.actor===null||value.installation!=='installed'||!more||page>=5)return
     const c=new AbortController();active.current=c;setBusy(true);setError('')
-    try{await readPage(c,value.actor,page+1)}catch(e){failure(e,c)}finally{if(current(c)){active.current=null;setBusy(false)}}
+    try{await readPage(c,value.actor,page+1)}catch(e){failure(e,c,true)}finally{if(current(c)){active.current=null;setBusy(false)}}
   }
   if(!session?.authenticated)return null
   const installed=session.actor!==null&&session.installation==='installed'
@@ -75,7 +77,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
   return <section className={styles.panel} aria-labelledby={heading}>
     <header className={styles.heading}><h2 id={heading}>我的项目</h2>
       {installed&&!blocked&&<span>{items.length} 个已加载项目</span>}
-      <button type="button" onClick={()=>{suppressList.current=false;emitSessionChanged()}}>重新读取</button>
+      <button type="button" onClick={()=>{suppressList.current=null;emitSessionChanged()}}>重新读取</button>
     </header>
     {busy&&<p role="status">正在核验并读取项目…</p>}
     {error&&<p role="alert">{error}{items.length>0?'；已加载列表可能不完整。':''}</p>}

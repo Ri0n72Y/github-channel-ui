@@ -31,8 +31,9 @@ export function createPersonalProjectsHandler({fetcher=(...args)=>fetch(...args)
         reject('个人项目请求参数无效',400)
       let config;try{config=oauthConfig()}catch{reject('GitHub 登录尚未配置',503,'read_failed')}
       const origin=request.headers.get('origin'),referer=request.headers.get('referer')
-      if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site'||origin&&origin!==config.origin||
-        referer&&new URL(referer).origin!==config.origin)reject('请求来源无效',403)
+      let refOrigin;try{if(referer!==null)refOrigin=new URL(referer).origin}catch{reject('请求来源无效',403)}
+      if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site'||origin!==null&&origin!==config.origin||
+        referer!==null&&refOrigin!==config.origin)reject('请求来源无效',403)
       const session=readSession(request)
       if(!session?.token)reject('请先登录 GitHub',401,'unauthenticated')
       const actor=await readPersonalActor(session.token,fetcher)
