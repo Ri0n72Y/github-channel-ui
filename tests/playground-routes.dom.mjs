@@ -731,7 +731,8 @@ test('registered configuration routes keep real parent links and local read reco
    return {...snapshot,repository:{owner:route.owner,name:route.repo,full_name:route.owner+'/'+route.repo,html_url:'https://github.com/'+route.owner+'/'+route.repo}}
   },getProjects:async()=>{searches++;throw Error('unexpected Topic search')}}
  const runtime=await pluginRuntime([createRepoConfigPlugin(configApi,{fixture:true,topicApi}),createTopicPagePlugin(topicApi)])
- const view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/config']},h(App,{ui:runtime.ui})))
+ const Controls=navigationControls('/sample/repo/config/labourchain')
+ const view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/config']},h(Controls),h(App,{ui:runtime.ui})))
  try{
   const crumbs=(host=view.host)=>host.querySelectorAll('nav[aria-label="面包屑"]')
   function check(current,parents,host=view.host){
@@ -746,7 +747,9 @@ test('registered configuration routes keep real parent links and local read reco
   assert.ok(refresh().closest('section').textContent.includes('功能模块'))
   const before=summaries;await act(async()=>refresh().click())
   await expectLoaded(view.host,/已配置/,'module summary retry');assert.equal(summaries,before+1)
-  await act(async()=>view.host.querySelector('a[aria-label="查看劳动协作"]').click())
+  assert.equal(view.host.querySelector('a[aria-label="查看劳动协作"],a[href="/sample/repo/config/labourchain"]'),null)
+  assert.doesNotMatch(view.host.textContent,/保留已有配置和劳动协作数据/)
+  await act(async()=>view.host.querySelector('#target-nav').click())
   await expectLoaded(view.host,/劳动协作设置/,'LabourChain settings')
   check('劳动协作',['/sample/repo','/sample/repo/config'])
   assert.ok(view.host.querySelector('button[aria-label="重新读取劳动协作状态"]').closest('section'))

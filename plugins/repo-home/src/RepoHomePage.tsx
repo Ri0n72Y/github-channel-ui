@@ -10,6 +10,8 @@ import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
+import {summarizeReadme} from './domain.mjs'
+import {resourcePath} from '../../repo-issues/src/target.mjs'
 import type { RepoHomeApi, RepoHomeData, RepoFeedPage } from './service'
 import { readDisplayBranch, displayBranchKey } from './service'
 import { MemberManagementLink, TeamStrip, TeamStatus } from './Team'
@@ -82,6 +84,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const admin=Boolean(data)&&readInstalled&&participation.admin
   const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin,participation.actor??undefined)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
+  const [readmeOpen,setReadmeOpen]=useState(false)
+  useEffect(()=>setReadmeOpen(false),[scope])
   const [layout, setLayout] = useState<ReturnType<typeof titleLayout>>('small')
   const titleCard = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -93,7 +97,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
     observer?.observe(node)
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
-  }, [projectReady])
+  }, [Boolean(data),projectReady])
   useEffect(() => {
     const controller = new AbortController()
     setHomeLoading(true); setHomeError('');setHomeFailure(null)
@@ -124,6 +128,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
   const cover=projectReady&&data?safeRepoTitleCover(data.venture?.banner??coverUrl,owner,repo):null
+  const intro=data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description
+  const initializePath=admin&&data?.venture?.state==='config_missing'?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
   const retryButton=<button type="button" onClick={retryHome}>重新读取</button>
   function readFailure(detail:{error?:string;status?:number;retryAfter?:string}){
@@ -152,14 +158,27 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
-      {data&&!projectReady&&<div className={styles.readingProject}>
-        <header className={styles.readingHeading}><h1>{data.repository.name}</h1>{admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}</header>
-        <div className={styles.readingBody}>
-          {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>实际默认分支 {data.venture.branch} 不存在。请核实并修正 GitHub 仓库的默认分支。</p>
-            {sourceUrl&&<a href={admin?sourceUrl+'/settings':sourceUrl} target="_blank" rel="noopener noreferrer">{admin?'前往 GitHub 仓库设置':'查看 GitHub 仓库'}</a>} {retryButton}</div>}
-          {data.venture?.state==='error'&&<div role="status"><p>暂时无法核验项目互动状态。{readFailure(data.venture)}</p>{retryButton}</div>}
-          {readme()}</div>
-      </div>}
+      {data&&!projectReady&&<>
+        <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
+          <header className={styles.titleContent}>
+            <div className={styles.titleIdentity}><div className={styles.identityCopy}>
+              <h1>{data.repository.name}</h1>
+              {intro&&<p className={styles.titleIntro}>{intro}</p>}
+            </div></div>
+            {admin&&<div className={styles.titleActions}><Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link></div>}
+          </header>
+          <div className={styles.unopenedReading}>
+            {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>实际默认分支 {data.venture.branch} 不存在。请核实并修正 GitHub 仓库的默认分支。</p>
+              {sourceUrl&&<a href={admin?sourceUrl+'/settings':sourceUrl} target="_blank" rel="noopener noreferrer">{admin?'前往 GitHub 仓库设置':'查看 GitHub 仓库'}</a>} {retryButton}</div>}
+            {data.venture?.state==='error'&&<div role="status"><p>暂时无法核验项目互动状态。{readFailure(data.venture)}</p>{retryButton}</div>}
+            {data.venture&&['invalid_config','source_invalid','source_unlocked'].includes(data.venture.state)&&<p role="status">项目互动设置需要修复。{readFailure(data.venture)}</p>}
+            {data.readme.state==='ready'&&typeof data.readme.content==='string'?<details key={scope} className={styles.secondaryDetails} open={readmeOpen} onToggle={event=>setReadmeOpen(event.currentTarget.open)}>
+              <summary>阅读完整 README</summary>{readmeOpen&&<div className={styles.readingBody}>{readme()}</div>}
+            </details>:readme()}
+          </div>
+        </div>
+        {initializePath&&<Link to={initializePath} className={styles.initializeCard}><div><h2>开通项目互动</h2><p>配置项目介绍、团队与频道</p></div><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></Link>}
+      </>}
       {data&&projectReady&&<>
         {(readOnly||readUncertain||accessReason)&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}
         <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>

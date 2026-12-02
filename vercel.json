@@ -106,6 +106,7 @@
       "feat/venture-module-20261201": false,
       "feat/venture-banner-cover-20261203": false,
       "fix/config-v3-navigation-20261201": false,
+      "fix/project-settings-unopened-home-20261203": false,
       "fix/repository-create-v5-20261201": false,
       "feat/venture-post-create-experience-20261201": false,
       "fix/retire-installation-probe-20261201": false,
