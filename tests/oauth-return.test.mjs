@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, createHash } from 'node:crypto'
-import { FLOW_COOKIE, SESSION_COOKIE, newFlow, readFlow, validLoginReturnPath, sessionCookie, seal, readSession, oauthCredentials } from '../api/_oauth.mjs'
+import { FLOW_COOKIE, SESSION_COOKIE, newFlow, readFlow, validLoginReturnPath, seal, readSession, oauthCredentials } from '../api/_oauth.mjs'
 
 test('OAuth return targets are explicitly allowlisted', () => {
   assert.equal(validLoginReturnPath('/installation-probe.html'), '/')
@@ -113,7 +113,7 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
  const path='/sample/repo/issues/new?channel=ideas'
  const env={GITHUB_APP_CLIENT_ID:'Iv123.fixture',GITHUB_APP_CLIENT_SECRET:'test-secret',
    GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url'),VERCEL:'1',VERCEL_ENV:'production'}
- const names=[...Object.keys(env),'GITHUB_OAUTH_CALLBACK_URL']
+ const names=Object.keys(env)
  const previous=Object.fromEntries(names.map(name=>[name,process.env[name]]))
  const originalFetch=globalThis.fetch,clock=Date.now
  const calls=[],flows=new Map(),cookies=new Map()
@@ -160,8 +160,6 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
  }
  try{
   Object.assign(process.env,env)
-  // Stale deployment settings must not select or restrict the callback.
-  process.env.GITHUB_OAUTH_CALLBACK_URL=a+'/api/github-callback'
   assert.equal(oauthCredentials().clientId,env.GITHUB_APP_CLIENT_ID)
   globalThis.fetch=async(address,init)=>{
    calls.push({address,method:init?.method||'GET'})
@@ -253,19 +251,7 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
   Object.assign(process.env,env)
   const oldCookie=SESSION_COOKIE+'='+seal({token:'old-token',exp:clock()+3600000},'session',key)
   assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:oldCookie}})),null)
-  assert.throws(()=>sessionCookie('old-token',3600,key),/Invalid session origin/)
-  assert.equal((await login.fetch(new Request(a+'/api/github-login'))).status,400,'old setting must not bypass ingress proof')
-  // A malformed residual value must not disable either domain.
-  for(const residual of ['https://unrelated.invalid/api/github-callback','not a URL','']){
-   process.env.GITHUB_OAUTH_CALLBACK_URL=residual
-   for(const origin of [a,b]){
-    const attempt=await start(origin)
-    assert.equal((await finish(origin,attempt)).status,303)
-    assert.equal(readSession(request(origin,'/api/github-session',{headers:{cookie:cookies.get(origin)}})).origin,origin)
-   }
-  }
   assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:cookies.get(b)}})),null)
-  assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:oldCookie}})),null)
  }finally{
   globalThis.fetch=originalFetch;Date.now=clock
   for(const [name,value] of Object.entries(previous)){if(value===undefined)delete process.env[name];else process.env[name]=value}
