@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createReposHandler } from '../api/repos.mjs'
@@ -9,7 +10,7 @@ const actor={id:42,login:'member',type:'User'}
 const project=(id,fields={})=>({id,owner:actor,name:'project-'+id,full_name:'member/project-'+id,private:false,archived:false,disabled:false,permissions:{admin:false},...fields})
 function request({actorId=42,page=1,loggedIn=true,query='',headers={},method='GET'}={}){
  const cookie=http.post(path,{}, {loggedIn}).headers.get('cookie')
- return new Request(origin+path+'?view=personal_projects&actorId='+actorId+'&page='+page+query,{method,headers:{...(cookie?{cookie}:{}),...headers}})
+ return productionRequest(origin+path+'?view=personal_projects&actorId='+actorId+'&page='+page+query,{method,headers:{...(cookie?{cookie}:{}),...headers}})
 }
 function setup({installationStatus=200,install={},list,actorResponse=actor,listStatus=200,listHeaders={}}={}){
  const calls=[]
@@ -38,7 +39,7 @@ test('personal projects strict read dispatch rejects anonymous, ambiguous query,
  ]){
   const res=await handler.fetch(request(options));assert.equal(res.status,status,JSON.stringify(options));assert.equal(res.headers.get('cache-control'),'no-store')
  }
- const unknown=await handler.fetch(new Request(origin+path+'?view=unknown'))
+ const unknown=await handler.fetch(productionRequest(origin+path+'?view=unknown'))
  assert.equal(unknown.status,400);assert.deepEqual(calls,[])
 })
 test('personal projects verifies current UAT actor and actual personal installation before listing',async()=>{

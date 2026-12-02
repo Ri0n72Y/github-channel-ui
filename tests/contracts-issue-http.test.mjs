@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
@@ -109,16 +110,16 @@ test('raw issue, comments, configuration and pagination are passed through, not 
 test('OAuth comment write checks same origin, session and dynamic membership; uses only user token', async () => {
   const previous = { fetch: globalThis.fetch, ...Object.fromEntries(
     ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_CLIENT_ID',
-      'GITHUB_APP_CLIENT_SECRET', 'GITHUB_OAUTH_CALLBACK_URL',
+      'GITHUB_APP_CLIENT_SECRET', 'VERCEL','VERCEL_ENV',
       'GITHUB_OAUTH_COOKIE_KEY', 'GITHUB_INSTALLATION_ID'].map(k => [k, process.env[k]])) }
   const key = randomBytes(32).toString('base64url')
   Object.assign(process.env, { ...env, GITHUB_APP_CLIENT_ID: 'Iv-example',
     GITHUB_APP_CLIENT_SECRET: 'testing-secret',
-    GITHUB_OAUTH_CALLBACK_URL: 'https://example.test/api/github-callback',
+    VERCEL:'1', VERCEL_ENV:'production',
     GITHUB_OAUTH_COOKIE_KEY: key })
   delete process.env.GITHUB_INSTALLATION_ID
-  const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(key, 'base64url'))
-  const request = (number=1,actorId=9) => new Request('https://example.test/api/github-issue-comment', {
+  const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(key, 'base64url'),'https://example.test')
+  const request = (number=1,actorId=9) => productionRequest('https://example.test/api/github-issue-comment', {
     method: 'POST', headers: { origin: 'https://example.test',
       'content-type': 'application/json', 'x-labourchain-write': '1',
       cookie: SESSION_COOKIE + '=' + cookie.split('=')[1].split(';')[0] },

@@ -159,7 +159,9 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
   return result
  }
  try{
-  Object.assign(process.env,env);delete process.env.GITHUB_OAUTH_CALLBACK_URL
+  Object.assign(process.env,env)
+  // Stale deployment settings must not select or restrict the callback.
+  process.env.GITHUB_OAUTH_CALLBACK_URL=a+'/api/github-callback'
   assert.equal(oauthCredentials().clientId,env.GITHUB_APP_CLIENT_ID)
   globalThis.fetch=async(address,init)=>{
    calls.push({address,method:init?.method||'GET'})
@@ -249,16 +251,21 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
    assert.equal((await login.fetch(request(a,'/api/github-login'))).status,503)
   }
   Object.assign(process.env,env)
-  const oldCookie=sessionCookie('old-token',3600,key).split(';')[0]
+  const oldCookie=SESSION_COOKIE+'='+seal({token:'old-token',exp:clock()+3600000},'session',key)
   assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:oldCookie}})),null)
-  // Explicit legacy value restores the prior single-origin behavior, including
-  // old unbound Session cookies. Existing bound sessions stay origin checked.
-  process.env.GITHUB_OAUTH_CALLBACK_URL=a+'/api/github-callback'
-  assert.equal((await login.fetch(new Request(a+'/api/github-login'))).status,302)
-  assert.equal((await login.fetch(request(b,'/api/github-login'))).status,400)
-  assert.equal(readSession(new Request(a+'/api/github-session',{headers:{cookie:oldCookie}})).token,'old-token')
-  assert.equal(readSession(request(b,'/api/github-session',{headers:{cookie:oldCookie}})),null)
+  assert.throws(()=>sessionCookie('old-token',3600,key),/Invalid session origin/)
+  assert.equal((await login.fetch(new Request(a+'/api/github-login'))).status,400,'old setting must not bypass ingress proof')
+  // A malformed residual value must not disable either domain.
+  for(const residual of ['https://unrelated.invalid/api/github-callback','not a URL','']){
+   process.env.GITHUB_OAUTH_CALLBACK_URL=residual
+   for(const origin of [a,b]){
+    const attempt=await start(origin)
+    assert.equal((await finish(origin,attempt)).status,303)
+    assert.equal(readSession(request(origin,'/api/github-session',{headers:{cookie:cookies.get(origin)}})).origin,origin)
+   }
+  }
   assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:cookies.get(b)}})),null)
+  assert.equal(readSession(request(a,'/api/github-session',{headers:{cookie:oldCookie}})),null)
  }finally{
   globalThis.fetch=originalFetch;Date.now=clock
   for(const [name,value] of Object.entries(previous)){if(value===undefined)delete process.env[name];else process.env[name]=value}

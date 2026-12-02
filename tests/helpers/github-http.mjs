@@ -1,6 +1,7 @@
 import { beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, randomBytes, verify } from 'node:crypto'
+import { productionRequest } from './production-request.mjs'
 import { SESSION_COOKIE, sessionCookie } from '../../api/_oauth.mjs'
 
 // Replace only external HTTP; real signed cookies, App JWTs and authorization run.
@@ -10,7 +11,7 @@ export function githubHttpFixture(origin, token) {
   const env={GITHUB_APP_ID:'123456',
     GITHUB_APP_PRIVATE_KEY:privateKey.export({type:'pkcs8',format:'pem'}),
     GITHUB_APP_CLIENT_ID:'Iv1234567.fixture',GITHUB_APP_CLIENT_SECRET:'fixture-secret',
-    GITHUB_OAUTH_CALLBACK_URL:origin+'/api/github-callback',
+    VERCEL:'1',VERCEL_ENV:'production',
     GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url')}
   const names=[...Object.keys(env),'GITHUB_INSTALLATION_ID']
   let previous,originalFetch
@@ -30,9 +31,9 @@ export function githubHttpFixture(origin, token) {
   })
   function use(fetcher){globalThis.fetch=fetcher;return fetcher}
   function post(path,body,{loggedIn=true,requestOrigin=origin,expiresIn=3600}={}){
-    const cookie=sessionCookie(token,expiresIn,key).split(';')[0]
+    const cookie=sessionCookie(token,expiresIn,key,origin).split(';')[0]
     assert.ok(cookie.startsWith(SESSION_COOKIE+'='))
-    return new Request(origin+path,{method:'POST',headers:{
+    return productionRequest(origin+path,{method:'POST',headers:{
       origin:requestOrigin,'content-type':'application/json','x-labourchain-write':'1',
       ...(loggedIn?{cookie}:{})},body:JSON.stringify(body)})
   }

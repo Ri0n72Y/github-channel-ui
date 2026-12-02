@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
@@ -74,20 +75,20 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
 async function withSession(task) {
   const original = globalThis.fetch
   const keys = ['GITHUB_APP_ID','GITHUB_APP_PRIVATE_KEY','GITHUB_APP_CLIENT_ID',
-    'GITHUB_APP_CLIENT_SECRET','GITHUB_OAUTH_CALLBACK_URL','GITHUB_OAUTH_COOKIE_KEY',
+    'GITHUB_APP_CLIENT_SECRET','VERCEL','VERCEL_ENV','GITHUB_OAUTH_COOKIE_KEY',
     'GITHUB_INSTALLATION_ID']
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]))
   const secret = randomBytes(32).toString('base64url')
   Object.assign(process.env, {
     GITHUB_APP_ID: '1234', GITHUB_APP_PRIVATE_KEY: appKey,
     GITHUB_APP_CLIENT_ID: 'Iv-example', GITHUB_APP_CLIENT_SECRET: 'test-secret',
-    GITHUB_OAUTH_CALLBACK_URL: 'https://example.test/api/github-callback',
+    VERCEL:'1', VERCEL_ENV:'production',
     GITHUB_OAUTH_COOKIE_KEY: secret,
   })
   delete process.env.GITHUB_INSTALLATION_ID
-  const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(secret, 'base64url'))
+  const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(secret, 'base64url'),'https://example.test')
   const request = ({ owner = 'sample', repo = 'repo', origin = 'https://example.test',
-    loggedIn = true, ...fields } = {}) => new Request('https://example.test/api/github-issue-create', {
+    loggedIn = true, ...fields } = {}) => productionRequest('https://example.test/api/github-issue-create', {
     method: 'POST', headers: {
       origin, 'content-type': 'application/json', 'x-labourchain-write': '1',
       ...(loggedIn ? { cookie: SESSION_COOKIE + '=' + cookie.split('=')[1].split(';')[0] } : {}),
