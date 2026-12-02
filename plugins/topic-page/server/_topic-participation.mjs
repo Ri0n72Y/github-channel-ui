@@ -125,7 +125,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     if(!s.config||!topicName(s.config.topic)||!validId(s.repository.id))deny('活动参与条件无法确认',409,'source_changed')
     return s
   }
-  async function associate(s,chosen,token,proof,onIssue,onReject,observed){
+  async function associate(s,chosen,actor,token,proof,onIssue,onReject,observed){
     const path=repoPath(chosen.owner,chosen.repo),names=observed??await readTopics(path,token)
     if(names.includes(s.config.topic))return reply(receipt(s,chosen,'already_associated',names))
     if(!registered(s,chosen))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
@@ -247,7 +247,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         }
         if(proof.targetId!==p.targetId)deny('新建项目身份不匹配',403,'invalid_proof')
         const chosen=await target(actor,token,installation,{targetOwner:actor.login,targetRepo:p.name,targetId:p.targetId},s)
-        return await associate(s,chosen,token,proof,()=>{issued=true},()=>{issued=false})
+        return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false})
       }
       if(view==='participation_candidates'){
         if(p.page!==undefined&&!/^[1-5]$/.test(p.page))deny('项目分页超出范围',400)
@@ -280,7 +280,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           target:{id:chosen.id,name:chosen.full_name.toLowerCase()},topics:hash(ordered(names)),exp:clock()+TTL},'topic-participation',config.key)})
       }
       if(proof.topics!==hash(ordered(names)))deny('项目主题已变化，请重新核实并确认',409,'topics_changed')
-      return await associate(s,chosen,token,proof,()=>{issued=true},()=>{issued=false},names)
+      return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false},names)
     }catch(error){
       if(issued)return reply({state:'unknown',error:'参与结果待确认。请先核查项目主题，避免重复提交。',outcomeUnknown:true},502)
       const status=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:502
