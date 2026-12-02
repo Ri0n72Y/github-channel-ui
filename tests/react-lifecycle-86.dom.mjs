@@ -3437,3 +3437,73 @@ test('public browser entry supports session invalidation and BFCache subscriptio
  window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true}))
  assert.equal(notifications,2)
 })
+
+async function participationJourney(state={}){
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const target={id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}
+ const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false},state)
+ const receipt={sourceId:50,topic:'labourchain',target,registered:true}
+ const api=createTopicPageApi(observeHttp(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json(data.actor?{authenticated:true,user:{id:data.actor,login:'member',avatarUrl:null},accountInstallation:{state:data.installation}}:{authenticated:false})
+  if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(u.pathname==='/api/topic-projects'){
+   if(init.method==='POST'){
+    data.posts++;const body=JSON.parse(init.body);assert.equal(body.actorId,data.actor);assert.equal(body.proof,'join-proof');assert.equal(body.confirmed,true);assert.equal(body.targetId,77)
+    if(data.unknown)return Response.json({error:'lost response',outcomeUnknown:true},{status:502})
+    return Response.json({...receipt,state:'associated',names:['existing','labourchain']})
+   }
+   const view=u.searchParams.get('view')
+   if(view){assert.equal(Number(u.searchParams.get('actorId')),data.actor)}
+   if(view==='participation_candidates'){data.lists++;return Response.json({state:'candidates',items:[target],page:1,hasNext:false,windowExhausted:false})}
+   if(view==='participation_preview'){data.previews++;return Response.json({...receipt,state:'ready',names:['existing'],sourceHead:snapshot.headSha,proof:'join-proof'})}
+   if(view==='participation_check'){data.checks++;return Response.json({...receipt,state:'already_associated',names:['existing','labourchain']})}
+   const items=data.found?[{...target,name:'project',description:'visible',stargazers_count:0,language:null}]:[]
+   return Response.json({page:1,offset:0,perPage:100,totalCount:items.length,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items})
+  }
+  throw Error('Unexpected '+address)
+ }))
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const scope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',fixture:false,sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'project'}
+ const click=async label=>{const b=buttonWith(app.host,label);assert.ok(b,label);await act(async()=>b.click());await flush()}
+ const select=async()=>{const radio=app.host.querySelector('input[name="participation-project"]');assert.ok(radio);await act(async()=>radio.click());await click('下一步')}
+ const session=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
+ return {app,data,scope,readWriteCheck,click,select,session,dialog:()=>app.host.querySelector('[role="dialog"]')}
+}
+
+test('Topic participation is explicit, cancel is read-only and association is not search inclusion',async()=>{
+ const j=await participationJourney({actor:null})
+ try{
+  assert.equal(j.data.lists,0);await j.click('参与主题')
+  assert.match(j.dialog().textContent,/登录 GitHub/);assert.equal(j.data.lists,0)
+  j.data.actor=42;await j.session();await j.select()
+  assert.equal(j.data.posts,0);await j.click('关闭');assert.equal(j.data.posts,0)
+  await j.click('参与主题');await j.select();await j.click('确认参与')
+  assert.equal(j.data.posts,1);assert.match(j.dialog().textContent,/公开收录待确认/)
+  assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+ }finally{await j.app.close()}
+})
+test('Topic unknown participation survives closing and is checked read-only without installation only by original actor',async()=>{
+ const j=await participationJourney({unknown:true})
+ try{
+  await j.click('参与主题');await j.select();await j.click('确认参与')
+  assert.equal(j.data.posts,1);assert.equal(j.readWriteCheck(j.scope).state,'pending')
+  await j.click('关闭');j.data.actor=43;j.data.installation='not_installed';await j.session();await j.click('参与主题')
+  assert.equal(buttonWith(j.app.host,'核查原参与结果'),undefined)
+  j.data.actor=42;await j.session();assert.ok(buttonWith(j.app.host,'核查原参与结果'))
+  await j.click('核查原参与结果');assert.equal(j.data.checks,1);assert.equal(j.data.posts,1)
+  assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+ }finally{await j.app.close()}
+})
+test('Topic participation return intent is consumed once and cannot automatically write',async()=>{
+ const key='labourchain:topic-participation-return:v1'
+ window.sessionStorage.setItem(key,JSON.stringify({path:'/topic/sample/repo',actor:42,sourceId:50,head:'b'.repeat(40),topic:'labourchain',at:Date.now()}))
+ const j=await participationJourney()
+ try{
+  await flush();assert.ok(j.dialog());assert.equal(window.sessionStorage.getItem(key),null);assert.equal(j.data.posts,0)
+  await j.click('关闭');await j.session();assert.equal(j.dialog(),null);assert.equal(j.data.posts,0)
+ }finally{await j.app.close()}
+})

@@ -132,7 +132,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
     if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_')){suppressCandidates.current=true;emitSessionChanged()}
   }
   function findOriginal(actor:number){
-    const scopes=topicParticipationScopes(owner,repo,actor,!!api.fixture)
+    const scopes=topicParticipationScopes(owner,repo,actor,!!api.fixture,sourceRef.current?.repository.id)
     const records=scopes.map(scope=>({scope,record:readWriteCheck(scope)})).filter((v):v is Original=>v.record!==null)
     setLast(records.filter(v=>v.record.state==='confirmed').at(-1)??null)
     return records.find(v=>v.record.state==='pending')??null
@@ -265,6 +265,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   async function check(item:Original){
     if(!stableActor(actor)||actor!==item.scope.actor||!session?.authenticated)return
     const c=start();if(!c)return
+    setCheckedAbsent(false)
     try{
       const value=await api.check(route,actor,targetFrom(item.scope),item.scope.sourceId!,item.scope.topic!,c.signal)
       if(!current(c)||verified.current?.actor!==actor)return
@@ -289,7 +290,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="participation-heading" className={styles.dialog+' '+styles.participationDialog}>
         <h2 id="participation-heading" ref={heading} tabIndex={-1}>{title}</h2>
         {message&&<p role="alert" className={styles.errorText}>{message}</p>}
-        {busy&&<p role="status">{preview?'正在确认…':'正在核验参与条件…'}</p>}
+        {busy&&<p role="status">{preview?'正在确认…关闭仅停止等待，提交结果仍需核查。':'正在核验参与条件…'}</p>}
         {storageFailed&&<p role="alert">{WRITE_CHECK_ERROR}</p>}
         {result?<><p>项目：<a href={result.target.html_url} target="_blank" rel="noopener noreferrer">{result.target.full_name}</a></p>
           <p role="status">{result.state==='already_associated'?'项目已关联此主题，无需重复操作。':'项目已关联此主题。'}</p>

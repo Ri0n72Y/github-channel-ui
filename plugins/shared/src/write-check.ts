@@ -141,7 +141,7 @@ export function repositoryCreationScopes(owner:string,actor:number|undefined,fix
 }
 
 /** Read only this actor's original participation records, including a changed source Topic. */
-export function topicParticipationScopes(owner:string,repo:string,actor:number,fixture=false):WriteCheckScope[]{
+export function topicParticipationScopes(owner:string,repo:string,actor:number,fixture=false,sourceId?:number):WriteCheckScope[]{
   try{
     const prefix=PREFIX+(fixture?'fixture:':'')
     const result:WriteCheckScope[]=[]
@@ -151,8 +151,8 @@ export function topicParticipationScopes(owner:string,repo:string,actor:number,f
       let parts:unknown
       try{parts=JSON.parse(key.slice(prefix.length))}catch{continue}
       if(!Array.isArray(parts)||parts[3]!=='topic-participation'||parts[0]!==actor||
-        parts[1]!==owner.toLowerCase()||parts[2]!==repo.toLowerCase())continue
-      const scope:WriteCheckScope={actor,owner,repo,kind:'topic-participation',fixture,
+        !((parts[1]===owner.toLowerCase()&&parts[2]===repo.toLowerCase())||(stableActor(sourceId)&&parts[6]===sourceId)))continue
+      const scope:WriteCheckScope={actor,owner:parts[1],repo:parts[2],kind:'topic-participation',fixture,
         sourceId:parts[6],targetId:parts[7],topic:parts[8],targetOwner:parts[9],targetRepo:parts[10]}
       if(writeCheckKey(scope)!==key)throw Error(WRITE_CHECK_ERROR)
       result.push(scope)
