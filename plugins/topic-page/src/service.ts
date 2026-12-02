@@ -1,3 +1,4 @@
+import { createParticipationApi, type ParticipationApi } from './participation-service'
 import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
 export type TopicRoute = { owner: string; repo: string }
 export type TopicSlugRoute = { topic: string }
@@ -10,7 +11,7 @@ export type TopicRepository = {
   cover_url?: string; owner_avatar_url?: string
 }
 export type TopicSnapshot = {
-  repository: { owner: string; name: string; full_name: string; html_url: string }
+  repository: { owner: string; name: string; full_name: string; html_url: string; id?:number }
   readme: string; coverUrl: string | null;
   config: { topic: string; whitelist: boolean; cover?: string } | null;
   configState: 'ready' | 'missing'; configText: string | null;
@@ -33,6 +34,7 @@ export type TopicConfigResult = {
 export type TopicConfigCapability={target:string;branch:string;headSha:string;fileSha:string|null;mode:'pr'|'commit';canSave:true}
 export interface TopicPageApi {
   readonly reportAvailable: boolean
+  readonly participation?:ParticipationApi
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean): Promise<TopicSnapshot>
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
   getSession(signal: AbortSignal): Promise<boolean>
@@ -88,7 +90,7 @@ function parseSnapshot(value:unknown):TopicSnapshot{
   const cover = config?.cover === undefined ? null : safeTopicCoverUrl(config.cover)
   if (config?.cover !== undefined && !cover) throw topicError('Topic 封面 URL 无效',502,'config')
   return {repository:{owner:required(repo.owner,'owner'),name:required(repo.name,'name'),
-    full_name:required(repo.full_name,'full_name'),html_url:required(repo.html_url,'html_url')},
+    full_name:required(repo.full_name,'full_name'),html_url:required(repo.html_url,'html_url'),...(typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0?{id:repo.id}:{})},
     readme:required(snapshot.readme,'readme'),coverUrl:cover,
     config:config?{topic:required(config.topic,'topic'),whitelist:config.whitelist as boolean,...(cover?{cover}:{})}:null,
     configState:snapshot.configState as TopicSnapshot['configState'],
@@ -281,7 +283,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       ...(typeof data.error==='string'?{error:data.error}:{}),
       ...(data.outcomeUnknown===true?{outcomeUnknown:true}:{})}
   }
-  return Object.freeze({reportAvailable:true,getSnapshot,getProjects,getSession,
+  return Object.freeze({reportAvailable:true,participation:createParticipationApi(request),getSnapshot,getProjects,getSession,
     getReportTarget,submitReport,saveConfig,getConfigCapability,getSessionActor})
 }
 export const topicPageApi=createTopicPageApi()

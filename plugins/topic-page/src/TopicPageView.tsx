@@ -1,6 +1,8 @@
 import { useRef, type FormEvent, type RefObject } from 'react'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import TopicPageHead from './TopicPageHead'
+import TopicParticipation from './TopicParticipation'
+import type { ParticipationApi } from './participation-service'
 import TopicMasonry from './TopicMasonry'
 import TopicStatus from './TopicStatus'
 import TopicConfigEditor from './TopicConfigEditor'
@@ -9,6 +11,7 @@ import type { TopicPageError, TopicRepository, TopicSnapshot, TopicConfigResult 
 import styles from './topic-page.module.css'
 
 export type TopicPageViewProps = {
+  participation?:ParticipationApi;
   configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
   projects: TopicRepository[]; loading: boolean;
   error: TopicPageError | null; windowExhausted: boolean;
@@ -61,7 +64,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     </main>
   }
   return <div className={styles.page}>
-    {props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
+    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">
       <div className={styles.sectionHeading}>
         <div className={styles.feedTitle}><h2 id="topic-projects-heading">参与项目</h2></div>

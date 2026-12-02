@@ -219,7 +219,7 @@ function personalUnknown(error){
     ...(error?.rateLimitHeaders?.['Retry-After']?{retryAfter:error.rateLimitHeaders['Retry-After']}:{}),
     ...(error?.rateLimitHeaders?.['X-RateLimit-Reset']?{rateLimitReset:error.rateLimitHeaders['X-RateLimit-Reset']}: {})}
 }
-export async function inspectPersonalInstallation({actor,env=process.env,fetcher=fetch,includeAction=false}){
+export async function inspectPersonalInstallation({actor,env=process.env,fetcher=fetch,includeAction=false,includeEvidence=false}){
   if(!validPersonalActor(actor))return {state:'unknown',status:502,reason:'identity_unverified'}
   let jwt,result
   try{
@@ -234,7 +234,7 @@ export async function inspectPersonalInstallation({actor,env=process.env,fetcher
         !(item.suspended_at===null||(typeof item.suspended_at==='string'&&
           /^\d{4}-\d{2}-\d{2}T/.test(item.suspended_at)&&Number.isFinite(Date.parse(item.suspended_at)))))
         throw new ProbeError('Invalid personal installation evidence',502)
-      return item.suspended_at===null?{state:'installed'}:{state:'suspended'}
+      return item.suspended_at===null?{state:'installed',...(includeEvidence?{installation:item,jwt}:{})}:{state:'suspended'}
     }
   }catch(error){return personalUnknown(error)}
   if(!includeAction)return {state:'not_installed'}

@@ -109,7 +109,8 @@
       "fix/retire-installation-probe-20261201": false,
       "fix/default-branch-precondition-20261201": false,
       "feat/personal-app-installation-20261201": false,
-      "fix/public-session-subscription-entry-20261201": false
+      "fix/public-session-subscription-entry-20261201": false,
+      "feat/topic-participation-20261202": false
     }
   }
 }

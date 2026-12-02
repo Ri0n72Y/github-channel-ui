@@ -434,7 +434,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setReport(prev => ({ ...prev, uncertain: false, proof: '', message: '' }))
     void checkReportTarget()
   }
-  return <TopicPageView owner={owner} repo={repo} configOnly={configOnly}
+  return <TopicPageView owner={owner} repo={repo} configOnly={configOnly} participation={configOnly?undefined:api.participation}
     snapshot={state.snapshot} projects={state.projects} loading={state.loading}
     error={state.error} windowExhausted={state.windowExhausted}
     canLoadMore={!!state.cursor} loadingMore={state.loadingMore}

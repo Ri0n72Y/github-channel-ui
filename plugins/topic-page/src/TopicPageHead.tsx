@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { readmeFields, safeTopicCoverUrl } from './domain.mjs'
 import type { TopicSnapshot } from './service'
 import styles from './topic-page.module.css'
 
 /** @summary Render plain README text and a validated, configured raster image. */
-export default function TopicPageHead({ snapshot }: { snapshot: TopicSnapshot }) {
+export default function TopicPageHead({ snapshot,participation }: { snapshot: TopicSnapshot; participation?:ReactNode }) {
   const { title, description, email, datetime } = readmeFields(snapshot.readme)
   const [expanded, setExpanded] = useState(false)
   const [failedUrl, setFailedUrl] = useState<string|null>(null)
@@ -21,6 +21,7 @@ export default function TopicPageHead({ snapshot }: { snapshot: TopicSnapshot })
       {description && <p className={styles.description}
         data-collapsed={longDescription && !expanded}>{description}</p>}
       <div className={styles.headActions}>
+        {participation}
         {longDescription && <button type="button" className={styles.readmeToggle}
           aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
           {expanded ? '收起活动简介' : '展开完整活动简介'}

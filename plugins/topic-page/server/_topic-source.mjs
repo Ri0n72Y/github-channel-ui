@@ -70,8 +70,9 @@ async function rawText(owner,repo,head,path,entry,limit,fetcher,stage) {
   try { return new TextDecoder('utf-8',{fatal:true}).decode(bytes) }
   catch { throw fail('Raw 文件编码无效',422,stage) }
 }
-async function readSource(owner,repo,fetcher,logger) {
+async function readSource(owner,repo,fetcher,logger,participation=false) {
   const repository = await publicRepository(owner,repo,{fetcher})
+  if(participation&&(!Number.isSafeInteger(repository.id)||repository.id<=0))throw fail('活动来源身份无法确认',502,'repository')
   const branch = repository.default_branch
   if (typeof branch !== 'string' || !branch || branch.length > 250)
     throw fail('仓库默认分支无效',502,'config')
@@ -81,9 +82,9 @@ async function readSource(owner,repo,fetcher,logger) {
   if (!SHA.test(headSha || '')) throw fail('仓库 HEAD 无效',502,'config')
   const root = await tree(owner,repo,branchData?.commit?.commit?.tree?.sha,fetcher,'config')
   const readmeEntry = root.get('README.md')
-  if (!readmeEntry) throw fail('README.md 不存在',404,'readme')
+  if (!readmeEntry||participation&&!regular(readmeEntry)) throw fail('README.md 不存在',404,'readme')
   const configEntry = root.get('topics.config.yaml')
-  const readme = await rawText(owner,repo,headSha,'README.md',readmeEntry,MAX_README,fetcher,'readme')
+  const readme = participation?'':await rawText(owner,repo,headSha,'README.md',readmeEntry,MAX_README,fetcher,'readme')
   let configText = null,config = null
   if (configEntry) {
     configText = await rawText(owner,repo,headSha,'topics.config.yaml',configEntry,MAX_YAML,fetcher,'config')
@@ -104,13 +105,14 @@ async function readSource(owner,repo,fetcher,logger) {
       while (!failure && next < files.length) {
         const i = next++, entry = files[i], path = 'projects/'+entry.path
         if (!regular(entry) || !/^[a-z\d._-]+\.ya?ml$/i.test(entry.path)) {
+          if(participation){failure=fail('活动登记名单无法确认',422,'whitelist');break}
           logger.error('Topic whitelist file rejected:',path.slice(0,150)); continue
         }
         let value
         try { value = await rawText(owner,repo,headSha,path,entry,MAX_YAML,fetcher,'whitelist') }
         catch (error) { failure = error; break }
         try { results[i] = parseTopicYaml(value,'project').repository }
-        catch { logger.error('Topic whitelist file skipped:',path.slice(0,150)) }
+        catch { if(participation){failure=fail('活动登记名单无法确认',422,'whitelist');break} logger.error('Topic whitelist file skipped:',path.slice(0,150)) }
       }
     }
     await Promise.all(Array.from({length:Math.min(5,files.length)},worker))
@@ -118,11 +120,13 @@ async function readSource(owner,repo,fetcher,logger) {
     names.push(...results.filter(Boolean))
   }
   const full = repository.full_name
-  return {repository:{owner,name:repo,full_name:full,html_url:'https://github.com/'+full},
+  return {repository:{owner,name:repo,full_name:full,html_url:'https://github.com/'+full,...(Number.isSafeInteger(repository.id)&&repository.id>0?{id:repository.id}:{})},
     readme,coverUrl:config?.cover ?? null,
     config,configState:config?'ready':'missing',configText,configSha:configEntry?.sha ?? null,
     headSha,defaultBranch:branch,allowedRepositories:[...new Set(names)]}
 }
+/** Fresh, fail-closed write evidence; never use the public display cache for authorization. */
+export function readParticipationSource(owner,repo,fetcher=fetch){return readSource(owner,repo,fetcher,console,true)}
 export function createTopicSourceStore({fetcher=fetch,logger=console,now=Date.now}={}) {
   const sources = createTopicReadCache({ttl:300000,limit:16,now})
   const pages = createTopicReadCache({ttl:120000,limit:80,now})
