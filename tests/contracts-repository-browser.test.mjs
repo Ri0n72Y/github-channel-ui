@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
@@ -357,9 +358,9 @@ test('B2 real verify/recovery/config/Topic GETs preserve upstream deadlines and 
  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048}),key=randomBytes(32)
  const env={GITHUB_APP_ID:'1234',GITHUB_APP_PRIVATE_KEY:privateKey.export({type:'pkcs8',format:'pem'}),
   GITHUB_APP_CLIENT_ID:'Iv1234.fixture',GITHUB_APP_CLIENT_SECRET:'fixture-secret',
-  GITHUB_OAUTH_CALLBACK_URL:origin+'/api/github-callback',GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url')}
+  VERCEL:'1',VERCEL_ENV:'production',GITHUB_OAUTH_COOKIE_KEY:key.toString('base64url')}
  const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]])),originalFetch=globalThis.fetch,clock=Date.now
- const cookie=sessionCookie('fixture-user-token',3600,key).split(';')[0]
+ const cookie=sessionCookie('fixture-user-token',3600,key,origin).split(';')[0]
  const target={id:50,private:false,full_name:'sample/repo',default_branch:'main',has_issues:true,owner:{login:'sample',type:'User'},permissions:{admin:true,push:true}}
  const install={id:77,account:{login:'sample'},suspended_at:null,permissions:{contents:'write',issues:'write',pull_requests:'write'}}
  const upstream=[],wire=[]
@@ -391,7 +392,7 @@ test('B2 real verify/recovery/config/Topic GETs preserve upstream deadlines and 
    assert.equal(init.method||'GET','GET')
    if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:42,login:'worker'},accountInstallation:{state:'installed'}})
    const handler=handlers[u.pathname];assert.ok(handler,'unexpected browser '+u.pathname)
-   return handler.fetch(new Request(u,{headers:{cookie},signal:init.signal}))
+   return handler.fetch(productionRequest(u,{headers:{cookie},signal:init.signal}))
   }
  }
  function advance(ms){now+=ms}

@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
@@ -244,7 +245,7 @@ test('#72 verified public anonymous read never substitutes for OAuth on write ro
   const oauthEnv = {
     GITHUB_APP_CLIENT_ID: 'Iv-test',
     GITHUB_APP_CLIENT_SECRET: 'test-secret',
-    GITHUB_OAUTH_CALLBACK_URL: 'https://labour.test/api/github-callback',
+    VERCEL:'1', VERCEL_ENV:'production',
     GITHUB_OAUTH_COOKIE_KEY: Buffer.alloc(32, 7).toString('base64url'),
   }
   const saved = Object.fromEntries(Object.keys(oauthEnv).map(k => [k, process.env[k]]))
@@ -259,7 +260,7 @@ test('#72 verified public anonymous read never substitutes for OAuth on write ro
   ]
   try {
     for (const [handler, path, payload] of routes) {
-      const response = await handler.fetch(new Request('https://labour.test' + path, {
+      const response = await handler.fetch(productionRequest('https://labour.test' + path, {
         method: 'POST', headers: {
           origin: 'https://labour.test', 'content-type': 'application/json',
           'x-labourchain-write': '1',

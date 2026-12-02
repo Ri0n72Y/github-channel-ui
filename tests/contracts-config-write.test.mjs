@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -294,7 +295,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
 })
 
 async function syncPreviewId(mock) {
-  const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
+  const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest(
     'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
   assert.equal(response.status,200)
   const preview=await response.json()
@@ -328,7 +329,7 @@ test('Label sync commits only the reviewed current plan after explicit confirmat
  assert.equal(JSON.parse(create.body).name,'channel:new')
  assert.deepEqual(mock.getIssue().labels.map(x=>x.name),['status:todo','external:keep'])
  assert.deepEqual(mock.getLabels().map(x=>x.name),['channel:old','status:todo','external:keep','channel:new'])
- const after=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
+ const after=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest(
   'https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  assert.equal(after.status,200)
  assert.equal((await after.json()).state,'ready')
@@ -357,7 +358,7 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
   assert.equal(mock.getMainHead(),HEAD)
  }
  const mock=mockFetcher()
- const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request(
+ const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest(
   'https://example.test/api/repo-config?owner=octocat&repo=demo&branch=feature'))
  assert.equal(response.status,400)
  assert.equal((await response.json()).state,'invalid_target')
@@ -485,7 +486,7 @@ test('Venture forbids legacy status writes and arbitrary sync branches at the re
 
 const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
 async function importPreview(mock){
- const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+ const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,'config_missing');assert.ok(value.importPreview)
  return value.importPreview
 }
@@ -562,7 +563,7 @@ test('admin-only config reads and targeted create-only sync never remove unrelat
  for(const userPermissions of [{push:true},{maintain:true},{triage:true},{pull:true}]){
   const mock=mockFetcher({userPermissions}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
   for(const view of ['summary','venture','capability','import']){
-   const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+   const response=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
    assert.equal(response.status,403);assert.equal(Object.hasOwn(await response.json(),'configText'),false)
   }
   assert.ok(!mock.calls.some(c=>c.path===BASE+'/labels'||c.path===BASE+'/issues'||c.path===BASE+'/contents/venture.config.yaml'))
@@ -578,7 +579,7 @@ test('admin-only config reads and targeted create-only sync never remove unrelat
 
 test('case-conflicting channel label is reported without a rename or write',async()=>{
  const mock=mockFetcher({content:'version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [new]\n',labels:[{name:'Channel:New'}]})
- const handler=createRepoConfigHandler({fetcher:mock.fetcher}),response=await handler.fetch(new Request('https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+ const handler=createRepoConfigHandler({fetcher:mock.fetcher}),response=await handler.fetch(productionRequest('https://example.test/api/repo-config?view=venture&owner='+OWNER+'&repo='+REPO,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  const body=await response.json();assert.equal(response.status,200);assert.equal(body.state,'label_conflict');assert.equal(body.plan,null);assert.match(body.error,/大小写冲突/);assert.deepEqual(writes(mock.calls),[])
 })
 
@@ -595,7 +596,7 @@ test('create-only sync cannot report success when the exact label changes casing
 test('missing actual default branch preserves explicit management state and denies all writes',async()=>{
  const mock=mockFetcher({missingDefaultBranch:true}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
  for(const view of ['summary','venture','capability','import']){
-  const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+  const response=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
   assert.equal(response.status,200);const body=await response.json()
   assert.equal(body.branch,'develop');assert.equal(body.state,'sync_branch_missing')
   if(view==='summary')for(const module of Object.values(body.modules))assert.equal(module.state,'sync_branch_missing')
@@ -618,6 +619,6 @@ test('personal installation gate rejects all Venture mutations and management ca
   const feed=mockFetcher({personalStatus}),publication=createVentureConfigHandler({fetcher:feed.fetcher,publication:true})
   const denied=await publication.fetch(http.post('/api/repo-feed',{...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}));const failure=await denied.json();assert.equal(failure.state,expected);assert.equal(failure.outcomeUnknown,false);assert.deepEqual(feed.calls.map(c=>c.path),['/user','/users/fixture-operator/installation']);assert.deepEqual(writes(feed.calls),[])
   const mock=mockFetcher({personalStatus}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
-  const response=await handler.fetch(new Request('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=capability',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}));assert.equal((await response.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
+  const response=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=capability',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}));assert.equal((await response.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
  }
 })

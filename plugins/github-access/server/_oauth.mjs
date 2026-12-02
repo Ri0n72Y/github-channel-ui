@@ -20,11 +20,13 @@ export function oauthCredentials() {
   return { clientId, clientSecret, key }
 }
 
-function legacyCallback(value) {
-  const url = new URL(value)
-  if (url.protocol !== 'https:' || url.pathname !== CALLBACK_PATH ||
-      url.search || url.hash || url.username || url.password) throw new Error('Invalid GitHub OAuth callback URL')
-  return url
+function validHttpsOrigin(origin) {
+  if (typeof origin !== 'string') return false
+  try {
+    const url = new URL(origin)
+    return url.protocol === 'https:' && url.origin === origin &&
+      !url.username && !url.password
+  } catch { return false }
 }
 
 // The Vercel ingress sets X-Forwarded-Host to the routed Host and prevents
@@ -47,21 +49,15 @@ function routedProductionOrigin(request) {
   } catch { return null }
 }
 
-/** Explicit legacy callback pins a single domain and provides a rollback mode.
- * Without it, only a Vercel production request with matching routed evidence is allowed.
+/** Only a Vercel production request with matching routed evidence is allowed.
  * Never infer the host from Origin, Referer, Forwarded, or an arbitrary request URL.
  */
 export function oauthConfig(request) {
   const credentials = oauthCredentials()
-  const legacy = process.env.GITHUB_OAUTH_CALLBACK_URL
-  if (legacy !== undefined && legacy !== '') {
-    const url = legacyCallback(legacy)
-    return {...credentials, origin:url.origin, callbackUrl:url.href, legacy:true}
-  }
   if (process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'production')
     throw new Error('Trusted production OAuth origin unavailable')
   const origin = routedProductionOrigin(request)
-  return {...credentials, origin, callbackUrl:origin ? origin + CALLBACK_PATH : null, legacy:false}
+  return {...credentials, origin, callbackUrl:origin ? origin + CALLBACK_PATH : null}
 }
 
 /** Seal short-lived OAuth state and session values; authenticate their purpose with AES-GCM. */
@@ -116,7 +112,7 @@ export function validOrigin(request, origin) {
 }
 
 export function newFlow(key, returnPath = '/', origin) {
-  if(typeof origin !== 'string' || legacyCallback(origin+CALLBACK_PATH).origin!==origin)throw new Error('Invalid OAuth flow origin')
+  if(!validHttpsOrigin(origin))throw new Error('Invalid OAuth flow origin')
   const state = randomBytes(32).toString('base64url')
   const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
@@ -143,17 +139,17 @@ export function sessionCookie(token, expiresIn, key, origin) {
   if (!Number.isFinite(lifetime) || lifetime <= 0 || !token ||
       typeof token !== 'string') throw new Error('Invalid GitHub user token')
   const seconds = Math.floor(lifetime)
-  if(origin!==undefined&&(typeof origin!=='string'||legacyCallback(origin+CALLBACK_PATH).origin!==origin))throw new Error('Invalid session origin')
-  const value = seal({ token, ...(origin!==undefined?{origin}:{}), exp: Date.now() + seconds * 1000 }, 'session', key)
+  if(!validHttpsOrigin(origin))throw new Error('Invalid session origin')
+  const value = seal({ token, origin, exp: Date.now() + seconds * 1000 }, 'session', key)
   if (value.length > 3800) throw new Error('GitHub user session too large')
   return cookieHeader(SESSION_COOKIE, value, seconds)
 }
 
 export function readSession(request) {
-  const { key,origin,legacy } = oauthConfig(request)
+  const { key,origin } = oauthConfig(request)
   if(!validOrigin(request,origin))return null
   const session = unseal(cookieValue(request, SESSION_COOKIE), 'session', key)
-  if (!session || (session.origin!==origin&&!(legacy&&session.origin===undefined)) || typeof session.token !== 'string' ||
+  if (!session || session.origin!==origin || typeof session.token !== 'string' ||
       typeof session.exp !== 'number' || session.exp <= Date.now()) return null
   return session
 }

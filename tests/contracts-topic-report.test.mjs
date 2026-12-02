@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -118,7 +119,7 @@ function setup(opts = {}) {
   })
   const cookieFor=()=>http.post('/api/topic-report',{}).headers.get('cookie')
   const preflight = async (person = 'alice', owner = 'sample', repo = 'repo', actorId=person==='alice'?42:43) => {
-    const response = await endpoint.fetch(new Request(
+    const response = await endpoint.fetch(productionRequest(
       api + '?owner=' + owner + '&repo=' + repo + '&actorId=' + actorId,
       { headers: { cookie: opts.realSession?cookieFor():'session=' + person } }))
     return { response, data: await response.json() }
@@ -126,7 +127,7 @@ function setup(opts = {}) {
   const submit = async (proof, changes = {}, headers = {}) => {
     const payload = { owner: 'sample', repo: 'repo', title: 'TopicPage report',
       body: 'Error stage: readme\nHTTP: 502', confirmed: true, proof, actorId:42, ...changes }
-    return endpoint.fetch(new Request(api, { method: 'POST', headers: {
+    return endpoint.fetch(productionRequest(api, { method: 'POST', headers: {
       origin: SITE, 'content-type': 'application/json',
       'x-labourchain-write': '1', 'sec-fetch-site': 'same-origin',
       referer: SITE + '/topic/sample/repo', cookie: opts.realSession?cookieFor():'session=alice', ...headers,
@@ -161,7 +162,7 @@ test('a verified report creates exactly one Issue as the current actor and reval
  const before=s.calls.length
  const invalidCookies=['', 'session=alice', '__Host-lc-session=invalid', http.post('/api/topic-report',{}, {expiresIn:0.5}).headers.get('cookie')]
  for(const cookie of invalidCookies){
-  assert.equal((await s.endpoint.fetch(new Request(api+'?owner=sample&repo=repo',{headers:{cookie}}))).status,401)
+  assert.equal((await s.endpoint.fetch(productionRequest(api+'?owner=sample&repo=repo',{headers:{cookie}}))).status,401)
   assert.equal((await s.submit(pre.data.proof,{}, {cookie})).status,401)
  }
  assert.equal(s.calls.length,before)
@@ -183,7 +184,7 @@ test('a verified report creates exactly one Issue as the current actor and reval
 
 test('unauthenticated and unconfirmed report requests are rejected before contacting GitHub',async()=>{
  const s=setup()
- assert.equal((await s.endpoint.fetch(new Request(api+'?owner=sample&repo=repo'))).status,401)
+ assert.equal((await s.endpoint.fetch(productionRequest(api+'?owner=sample&repo=repo'))).status,401)
  assert.equal((await s.submit('any',{}, {cookie:''})).status,401)
  assert.deepEqual(s.calls,[])
  const {data}=await s.preflight()

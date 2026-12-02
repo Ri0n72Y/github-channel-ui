@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -30,7 +31,7 @@ test('public search excludes private, malformed, mismatched and source candidate
       owner:{login:'sample'},html_url:'https://github.com/sample/repo'}]
   const mock=searchMock({items,total:items.length})
   const response=await createTopicProjectsEndpoint({fetcher:mock.fetcher})
-    .fetch(new Request('https://labour.test'+address))
+    .fetch(productionRequest('https://labour.test'+address))
   assert.equal(response.status,200)
   assert.deepEqual((await response.json()).items.map(p=>p.id),[1,2])
   assert.ok(mock.calls.every(c=>!c.path.includes('/projects/')&&!c.path.endsWith(PROJECT_TREE)))
@@ -169,7 +170,7 @@ test('invalid YAML, stale HEAD, App/User denial and missing OAuth never write',a
     assert.equal(mock.calls.filter(c=>c.method!=='GET').length,0)
   }
   const auth=createTopicConfigEndpoint({fetcher:async()=>{throw Error('unexpected external request')}})
-  assert.equal((await auth.fetch(new Request(configUrl))).status,405)
+  assert.equal((await auth.fetch(productionRequest(configUrl))).status,405)
 })
 
 
@@ -186,7 +187,7 @@ test('two source configurations select their own Topic and case-insensitive whit
   }
   const handler=createTopicProjectsEndpoint({fetcher})
   for(const [name,ids] of [['first',[1]],['second',[3,4]]]){
-    const result=await handler.fetch(new Request('https://labour.test/api/topic-projects?owner=sample&repo='+name))
+    const result=await handler.fetch(productionRequest('https://labour.test/api/topic-projects?owner=sample&repo='+name))
     assert.equal(result.status,200)
     assert.deepEqual((await result.json()).items.map(p=>p.id),ids)
   }
@@ -206,7 +207,7 @@ test('missing or invalid config and whitelist read failure never fall back to ar
         if(mode==='listed-file-missing'&&u.pathname.endsWith('/projects/valid.yaml'))return reply(404,{})
       }})
     const result=await createTopicProjectsEndpoint({fetcher:mock.fetcher})
-      .fetch(new Request('https://labour.test'+address))
+      .fetch(productionRequest('https://labour.test'+address))
     assert.equal(result.status,status,mode)
     assert.equal((await result.json()).stage,stage,mode)
     assert.equal(mock.calls.filter(c=>c.path==='/search/repositories').length,0,mode)
@@ -217,7 +218,7 @@ test('explicit or default whitelist stays closed with missing directory or inval
     for(const projects of [null,{'bad.yaml':'unknown: bad\n'}]){
       const mock=topicReadFixture({config,projects,search:()=>({total_count:1,items:[candidate(1)]})})
       const response=await createTopicProjectsEndpoint({fetcher:mock.fetcher})
-        .fetch(new Request('https://labour.test'+address))
+        .fetch(productionRequest('https://labour.test'+address))
       assert.equal(response.status,200)
       assert.deepEqual((await response.json()).items,[])
       assert.equal(mock.calls.filter(c=>c.path==='/search/repositories').length,0)
@@ -320,7 +321,7 @@ test('explicit Topic config capability is read-only, exact target and actual def
   const mock=configMock(args),invalidated=[]
   const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher,invalidate:(...args)=>invalidated.push(args)})
   const headers=new Headers({cookie:http.post('/api/topic-config',{}).headers.get('cookie')})
-  const response=await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}))
+  const response=await endpoint.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}))
   assert.equal(response.status,status,JSON.stringify(args))
   assert.equal(response.headers.get('cache-control'),'no-store')
   if(status===200)assert.deepEqual(await response.json(),{state:'ready',target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:null,mode,canSave:true})
@@ -329,13 +330,13 @@ test('explicit Topic config capability is read-only, exact target and actual def
  }
  const alternate=configMock({defaultBranch:'development',protectedBranch:true})
  const alternateEndpoint=createTopicConfigEndpoint({fetcher:alternate.fetcher})
- const scoped=await alternateEndpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:http.post('/api/topic-config',{}).headers.get('cookie')}}))
+ const scoped=await alternateEndpoint.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:http.post('/api/topic-config',{}).headers.get('cookie')}}))
  assert.equal(scoped.status,200);assert.equal((await scoped.json()).branch,'development')
  assert.ok(alternate.calls.some(c=>c.path===ROOT+'/rules/branches/development'))
  assert.ok(alternate.calls.every(c=>c.method==='GET'))
  const mock=configMock()
  const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher})
- assert.equal((await endpoint.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42'))).status,401)
+ assert.equal((await endpoint.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42'))).status,401)
  assert.deepEqual(mock.calls,[])
 })
 
@@ -354,7 +355,7 @@ test('maintenance ref permission revocation remains a known HTTP 200 partial fai
 test('Topic configuration personal installation gate denies independent capability and mutation',async()=>{
  for(const personalStatus of [404,429,503]){
   const mock=configMock({personalStatus}),handler=createTopicConfigEndpoint({fetcher:mock.fetcher});const expected=personalStatus===404?'account_installation_required':'account_installation_unknown'
-  const cap=await handler.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:post().headers.get('cookie')}}));assert.equal((await cap.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/sample/installation'])
+  const cap=await handler.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:post().headers.get('cookie')}}));assert.equal((await cap.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/sample/installation'])
   mock.calls.length=0;const response=await handler.fetch(post()),body=await response.json();assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/sample/installation']])
  }
 })
@@ -363,7 +364,7 @@ test('Topic configuration personal installation gate denies independent capabili
 test('stale Topic configuration actor cannot obtain current capability or perform a write',async()=>{
  const mock=configMock({actorId:43,login:'other-operator'}),handler=createTopicConfigEndpoint({fetcher:mock.fetcher})
  const headers={cookie:post().headers.get('cookie')}
- const cap=await handler.fetch(new Request(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}));assert.equal(cap.status,403);assert.equal((await cap.json()).state,'actor_changed')
+ const cap=await handler.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}));assert.equal(cap.status,403);assert.equal((await cap.json()).state,'actor_changed')
  assert.deepEqual(mock.calls.map(c=>c.path),['/user']);mock.calls.length=0
  const stale=await handler.fetch(post());assert.equal(stale.status,403);const body=await stale.json();assert.equal(body.state,'actor_changed');assert.equal(body.outcomeUnknown,false)
  assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/other-operator/installation'])

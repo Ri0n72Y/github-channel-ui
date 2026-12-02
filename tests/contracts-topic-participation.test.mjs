@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createTopicProjectsEndpoint } from '../api/_topic-projects.mjs'
@@ -12,7 +13,7 @@ const account={id:42,login:'member',type:'User'}
 const project={id:77,owner:account,name:'project',full_name:'member/project',private:false,archived:false,disabled:false,permissions:{admin:true}}
 function getRequest(view,fields={},loggedIn=true){
   const cookie=http.post(root,{}, {loggedIn}).headers.get('cookie')
-  return new Request('https://labour.test'+root+'?'+new URLSearchParams({view,...source,...fields}),
+  return productionRequest('https://labour.test'+root+'?'+new URLSearchParams({view,...source,...fields}),
     {headers:cookie?{cookie}:{}})
 }
 function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'],items,personalStatus=200,grant='write'}={}){

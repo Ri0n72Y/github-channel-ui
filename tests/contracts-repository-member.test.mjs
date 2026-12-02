@@ -1,3 +1,4 @@
+import { productionRequest } from './helpers/production-request.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -16,7 +17,7 @@ const credentials = {
   GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }),
   GITHUB_APP_CLIENT_ID: 'Iv1234567.mock',
   GITHUB_APP_CLIENT_SECRET: 'mock-secret',
-  GITHUB_OAUTH_CALLBACK_URL: 'https://labour.example/api/github-callback',
+  VERCEL:'1',VERCEL_ENV:'production',
   GITHUB_OAUTH_COOKIE_KEY: key.toString('base64url'),
 }
 const repo = { id: 50, private: false, full_name: 'octocat/hello',
@@ -118,8 +119,8 @@ async function mocked(options, action) {
   }
 }
 const origin = 'https://labour.example'
-const session = () => SESSION_COOKIE + '=' + seal({ token: 'user-token', exp: Date.now() + 60_000 }, 'session', key)
-const request = (path, init) => new Request(origin + path, init)
+const session = () => SESSION_COOKIE + '=' + seal({ token: 'user-token', origin, exp: Date.now() + 60_000 }, 'session', key)
+const request = (path, init) => productionRequest(origin + path, init)
 
 const target = 'owner=octocat&repo=hello'
 const endpoint = '/api/repo-member-register'
