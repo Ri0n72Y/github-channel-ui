@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { oauthConfig, readSession, seal, unseal, oauthHeaders } from '../../github-access/server/_oauth.mjs'
 import { writeRequestBody } from '../../github-access/server/_issue-interaction.mjs'
-import { inspectPersonalInstallation, inspectInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
+import { inspectInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
+import { personalRepositoryEvidence, personalRepositoryPage } from '../../github-access/server/_personal-repositories.mjs'
 import { readParticipationSource } from './_topic-source.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 
@@ -71,14 +72,9 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     return {data,response}
   }
   async function personal(actor){
-    const result=await inspectPersonalInstallation({actor,fetcher,includeEvidence:true})
-    if(result.state!=='installed'){
-      const state=result.state==='not_installed'?'account_installation_required':result.state==='suspended'?'account_installation_suspended':'account_installation_unknown'
-      deny('请重新核验个人 APP 安装状态',result.status||403,state,result.retryAfter?{'Retry-After':result.retryAfter}:{})
-    }
+    const result=await personalRepositoryEvidence(actor,fetcher)
     const installation=result.installation
     // Verify actual installation grant, never infer it from user repository permissions.
-    if(!validId(installation?.id))deny('安装身份无法确认',502)
     let details=installation
     if(!details.permissions){
       details=(await get('/app/installations/'+installation.id,result.jwt)).data
@@ -89,14 +85,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     if(details.permissions?.administration!=='write')deny('当前暂不支持为项目添加主题，请联系平台管理者',403,'administration_required')
     return installation.id
   }
-  async function pageList(installation,token,page){
-    const {data}=await get('/user/installations/'+installation+'/repositories?per_page=100&page='+page,token)
-    if(!Number.isSafeInteger(data?.total_count)||data.total_count<0||!Array.isArray(data.repositories)||
-      data.repositories.length>100||data.repositories.length>data.total_count||
-      (data.repositories.length<100&&page*100<data.total_count))
-      deny('项目列表响应不完整',502)
-    return data
-  }
+  function pageList(installation,token,page){return personalRepositoryPage(get,installation,token,page)}
   async function target(actor,token,installation,p,source){
     const path=repoPath(p.targetOwner,p.targetRepo)
     const {data}=await get(path,token)

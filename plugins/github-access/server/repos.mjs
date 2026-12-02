@@ -1,11 +1,14 @@
 import { inspectInstallation, ProbeError, validRepository } from './_installation-probe.mjs'
 import { json } from './_github.mjs'
+import { createPersonalProjectsHandler } from './_personal-projects.mjs'
 import {createPersonalRepository} from './_repository-create.mjs'
 
 /** @summary Inspect exactly the requested public repository, never enumerate an installation. */
-export function createReposHandler({ inspect = inspectInstallation } = {}) {
+export function createReposHandler({ inspect = inspectInstallation,fetcher } = {}) {
+  const personalProjects=createPersonalProjectsHandler({fetcher})
   return {
     async fetch(request) {
+      if(new URL(request.url).searchParams.has('view'))return personalProjects.fetch(request)
       if (request.method === 'POST') return createPersonalRepository(request)
       if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
       const p = new URL(request.url).searchParams

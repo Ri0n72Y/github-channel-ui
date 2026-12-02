@@ -252,3 +252,25 @@ test('session change cancels every pending session caller and ignores old transp
   assert.equal(await fresh,true)
  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
 })
+
+test('formal personal project browser API validates exact actor, page, public DTO and bounded metadata',async()=>{
+ const {createPersonalProjectsApi}=await vite.ssrLoadModule('/plugins/public-entries/client.ts')
+ const project={id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project',archived:false}
+ const value={state:'personal_projects',actorId:42,page:1,items:[project],hasNext:true,windowExhausted:false}
+ let response,calls=0
+ const api=createPersonalProjectsApi(async(url,init)=>{
+  calls++;assert.equal(url,'/api/repos?view=personal_projects&actorId=42&page=1')
+  assert.equal(init.credentials,'same-origin');assert.equal(init.cache,'no-store');assert.equal(init.method,undefined)
+  return response
+ })
+ for(const bad of [{...value,actorId:43},{...value,page:2},{...value,state:['personal_projects']},{...value,total_count:500},
+  {...value,items:[{...project,html_url:'https://evil.test/member/project'}]},{...value,items:[{...project,permissions:{admin:true}}]},
+  {...value,items:[project,project]},{...value,windowExhausted:true},{...value,hasNext:'true'}]){
+  response=Response.json(bad);await assert.rejects(api.page(42,1,signal()))
+ }
+ response=Response.json(value)
+ assert.deepEqual(await api.page(42,1,signal()),{actorId:42,page:1,items:[project],hasNext:true,windowExhausted:false})
+ response=Response.json({state:'rate_limited',error:'limited'},{status:429,headers:{'Retry-After':'9'}})
+ await assert.rejects(api.page(42,1,signal()),{status:429,state:'rate_limited',retryAfter:'9'})
+ const before=calls;await assert.rejects(api.page(42,6,signal()),{status:400});assert.equal(calls,before)
+})
