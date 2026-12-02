@@ -315,3 +315,6 @@ a.cardSource:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px
 @media(max-width:375px){.participationDialog .errorActions{display:grid;grid-template-columns:minmax(0,1fr)}}
 
 .headActions a.participateButton{box-sizing:border-box;color:var(--lc-on-primary);text-decoration:none}
+
+.headActions .participateSecondary{background:var(--lc-surface);color:var(--lc-link);border:1px solid var(--lc-stroke-strong)}
+.headActions .participateSecondary:hover{background:var(--lc-surface-raised)}

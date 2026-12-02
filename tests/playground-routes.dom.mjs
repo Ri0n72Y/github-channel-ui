@@ -761,7 +761,7 @@ test('existing Repo Panel Playground can show controlled MyProjectsList without 
 test('registered activity creation route keeps distinct receipts, explicit confirmation and only-create fallback',isolatedFixture(async()=>{
  const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
  const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
- const {readWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const {readWriteCheck,putWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const path='/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo'
  const source={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Controlled Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
  const actor={id:42,login:'member',type:'User'}
@@ -769,11 +769,21 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  const target={id:77,owner:'member',repo:'demo',full_name:'member/demo',html_url:'https://github.com/member/demo'}
  const createScope={actor:42,owner:'member',repo:'demo',kind:'repository-create'}
  const joinScope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'demo'}
- let currentActor=42,mode='success',actions=[],confirmations=0,releaseJoin
+ let currentActor=42,currentLogin='member',installation='installed',sessionReads=0,mode='success',actions=[],confirmations=0,releaseJoin
  const api=createRepositoryCreateApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
-  if(u.pathname==='/api/github-session')return Response.json(sessionWire(!!currentActor,currentActor,'member'))
-  if(u.pathname==='/api/topic-page'){assert.equal(method,'GET');return Response.json(source)}
+  if(u.pathname==='/api/github-session'){
+   sessionReads++
+   const body=sessionWire(!!currentActor,currentActor,currentLogin)
+   if(body.authenticated)body.accountInstallation={state:installation}
+   return Response.json(body)
+  }
+  if(u.pathname==='/api/topic-page'){
+   assert.equal(method,'GET')
+   if(mode==='source-failed')return Response.json({error:'受控来源读取失败'},{status:503})
+   if(mode==='source-changed')return Response.json({...source,config:{topic:'changed-topic',whitelist:false}})
+   return Response.json(source)
+  }
   assert.equal(method,'POST');const p=JSON.parse(init.body)
   if(u.pathname==='/api/repos'){actions.push('ordinary');assert.equal(p.confirmed,true);return Response.json({state:'created',repository},{status:201})}
   assert.equal(u.pathname,'/api/topic-projects')
@@ -793,6 +803,15 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   assert.equal(p.action,'join_created_repository');assert.equal(p.proof,'join-proof');assert.equal(p.targetId,77)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending')
   if(mode==='unknown')return Response.json({state:'unknown',error:'lost',outcomeUnknown:false},{status:502})
+  // An external tab changes authentication without dispatching a local event.
+  if(mode==='join-actor-changed'){
+   currentActor=43;currentLogin='other'
+   return Response.json({state:'actor_changed',error:'当前账号已变化',outcomeUnknown:false},{status:403})
+  }
+  if(mode==='join-installation-required'){
+   installation='not_installed'
+   return Response.json({state:'account_installation_required',error:'安装已撤销',outcomeUnknown:false},{status:403})
+  }
   if(mode==='late')return new Promise(resolve=>{releaseJoin=resolve})
   return Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})
  })
@@ -800,14 +819,14 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  let view
  const open=async(p=path)=>{
   view=await mounted(h(MemoryRouter,{initialEntries:[p]},h(App,{ui:runtime.ui})))
-  if(p===path){await expectLoaded(view.host,/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
+  if(p===path){await expectLoaded(view.host,['source-failed','source-changed'].includes(mode)?/活动信息待核验/:/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
  }
  const fill=async()=>act(async()=>{
   const field=view.host.querySelector('#repository-name')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'demo');field.dispatchEvent(new Event('input',{bubbles:true}))
  })
  const submit=()=>act(async()=>view.host.querySelector('button[type=submit]').click())
- async function reset(){await view?.close();view=null;window.sessionStorage.clear();actions=[];confirmations=0;currentActor=42}
+ async function reset(){await view?.close();view=null;window.sessionStorage.clear();actions=[];confirmations=0;currentActor=42;currentLogin='member';installation='installed';sessionReads=0}
  try{
   window.sessionStorage.clear();currentActor=0;await open()
   await expectLoaded(view.host,/登录 GitHub/,'anonymous')
@@ -832,6 +851,47 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await act(async()=>view.host.querySelector('input[type=checkbox]').click());await submit()
   await expectLoaded(view.host,/仅创建项目成功/,'only-create')
   assert.deepEqual(actions,['preview_create_topic','ordinary']);assert.equal(confirmations,1);assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope),null)
+  for(const variant of ['source-failed','source-changed']){
+   await reset();mode=variant;await open();await fill()
+   await expectLoaded(view.host,variant==='source-failed'?/受控来源读取失败/:/活动信息已变化/,'unverified source')
+   assert.doesNotMatch(view.host.textContent,/Controlled Activity/)
+   assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+   await submit();assert.deepEqual(actions,[]);assert.equal(confirmations,0)
+   await act(async()=>view.host.querySelector('input[type=checkbox]').click())
+   assert.equal(view.host.querySelector('button[type=submit]').disabled,false)
+   window.confirm=message=>{confirmations++;assert.match(message,/仅创建公开仓库（不关联活动主题）/);return true}
+   await submit();await expectLoaded(view.host,/仅创建项目成功/,'explicit only-create with unverified source')
+   assert.deepEqual(actions,['ordinary']);assert.equal(confirmations,1)
+   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope),null)
+   assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]'),null)
+   assert.ok(view.host.querySelector('a[href="/"]'))
+   window.confirm=()=>{confirmations++;return true}
+  }
+  for(const variant of ['join-actor-changed','join-installation-required']){
+   await reset();mode=variant;await open();await fill()
+   const independent={...joinScope,targetId:78,targetRepo:'other-project'}
+   const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
+   putWriteCheck(independent,original)
+   const before=sessionReads
+   let events=0
+   const onChange=()=>events++
+   window.addEventListener('labourchain:session-change',onChange)
+   try{
+    await submit()
+    await expectLoaded(view.host,variant==='join-actor-changed'?/@other/:/个人 GitHub 账号尚未安装 APP/,'shared revalidation after definite join denial')
+    assert.equal(events,1);assert.ok(sessionReads>before)
+    assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+    assert.equal(confirmations,1);assert.equal(readWriteCheck(createScope).state,'confirmed')
+    assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
+    assert.doesNotMatch(view.host.textContent,/仓库已创建，主题关联未完成|主题已关联/)
+    assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('仓库已创建，主题关联未完成')??false,false)
+    if(variant==='join-actor-changed'){
+     assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
+     assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
+    }
+    if(variant==='join-installation-required')assert.equal(view.host.querySelector('button[type=submit]'),null)
+   }finally{window.removeEventListener('labourchain:session-change',onChange)}
+  }
   await reset();mode='success';await open();await fill()
   const proto=Object.getPrototypeOf(window.sessionStorage),set=proto.setItem
   let writes=0

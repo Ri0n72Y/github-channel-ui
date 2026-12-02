@@ -101,8 +101,10 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   const targetLabel=user?user.login+'/'+name:''
   const confirmedHere=unsavedReceipt&&user?.id===unsavedReceipt.owner.id&&user.login.toLowerCase()===unsavedReceipt.owner.login.toLowerCase()?unsavedReceipt:null
   const locked=Boolean(matching||confirmedHere||activityResult)
-  const returnPath=activityRoute?resourcePath(activityRoute.owner,activityRoute.repo,'topic')||'/':'/'
   const activityReady=!!activityRoute&&!!source&&source.config?.topic===activityRoute.topic
+  const verifiedActivityPath=activityReady&&activityRoute?resourcePath(activityRoute.owner,activityRoute.repo,'topic'):null
+  const returnPath=verifiedActivityPath||'/'
+  const returnLabel=activityRoute?(verifiedActivityPath?'返回活动':'返回首页'):'打开项目'
   function cancel(){
     if(flight.current)return
     if(dirty&&!window.confirm('尚未提交的草稿将丢失。确认返回？'))return
@@ -110,7 +112,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   }
   async function submit(event:FormEvent){
     event.preventDefault()
-    if(!user||!canUseApp||session.current.current!==user||flight.current||storageError||locked||permissionBlocked||invalidActivity||activityRoute&&!activityReady)return
+    if(!user||!canUseApp||session.current.current!==user||flight.current||storageError||locked||permissionBlocked||invalidActivity||activityRoute&&!onlyCreate&&!activityReady)return
     setError('');setNameError('')
     if(!validCreationName(name)||!target){setNameError('请输入有效的 1–100 位仓库名称（字母、数字、点、下划线、连字符）。');nameRef.current?.focus();return}
     if(!validDescription(description)){setError('简介格式无效或超过 350 字符。');return}
@@ -199,6 +201,12 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(!current())return
         if(definitiveCreationRejection(e)){
           try{clearWriteCheck(topicScope)}catch{setStorageError(WRITE_CHECK_ERROR)}
+          const state=requestState(e)
+          if(state==='actor_changed'||state.startsWith('account_installation_')||state==='unauthenticated'){
+            // The server has definitively rejected this association. Invalidate
+            // all shared session consumers; the proven creation and other locks survive.
+            session.refresh();return
+          }
           setActivityResult({receipt,message:'仓库已创建，主题关联未完成。'+(e instanceof Error?e.message:'')+' 请返回活动重新选择已有项目。'})
         }else setActivityResult({receipt,message:'仓库已创建，主题关联结果待确认，请返回活动核查原操作。'})
       }
@@ -234,10 +242,10 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     try{if(readWriteCheck(scope)?.state!=='pending')return;clearWriteCheck(scope);loadRecords(user);setDiagnostic(null);setError('')}
     catch{setStorageError(WRITE_CHECK_ERROR)}
   }
-  if(invalidActivity)return <main className={styles.page}><p role="alert">活动创建地址无效，请从活动页面重新进入。</p><Link to="/">返回首页</Link></main>
+  if(invalidActivity)return <main className={styles.page}><p role="alert">活动创建地址无效，请从活动页面重新进入，或使用普通创建入口。</p><Link to="/repository-create">普通创建项目</Link></main>
   return <main className={styles.page}>
     <nav className={styles.breadcrumb} aria-label="面包屑">
-      {pending?<span>{activityRoute?'返回活动':'打开项目'}</span>:<button type="button" onClick={cancel}>{activityRoute?'返回活动':'打开项目'}</button>}
+      {pending?<span>{returnLabel}</span>:<button type="button" onClick={cancel}>{returnLabel}</button>}
       <span aria-hidden="true">/</span><span aria-current="page">创建项目</span>
     </nav>
     <header className={styles.heading}><h1>创建项目</h1>{activityRoute&&<><p>{source?readmeFields(source.readme).title:'活动信息待核验'} · {activityRoute.topic}</p>{sourceError?<p role="alert">{sourceError} <button type="button" onClick={()=>setSourceRevision(n=>n+1)}>重新读取活动</button></p>:!source&&<p role="status">正在读取活动…</p>}</>}</header>
@@ -261,7 +269,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
-        {activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>返回活动</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('');setOnlyCreate(false)}}>创建其他项目</button></div>}</section>}
+        {activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('');setOnlyCreate(false)}}>创建其他项目</button></div>}</section>}
         {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}
         {confirmedHere&&<section role="status" className={styles.notice+' '+styles.confirmed}>
           <strong>仓库已创建：{confirmedHere.full_name}</strong>
@@ -303,7 +311,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           <small>项目保存在 GitHub，任何人均可阅读。默认不设置作品使用许可。<br/>离开或重新登录前，请复制尚未提交的内容。</small>
           <div className={styles.actions}>
             {!pending&&<button className={styles.ghost} type="button" onClick={cancel}>取消</button>}
-            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!activityReady}>{pending?'正在创建…':<><span aria-hidden="true">＋</span> {activityRoute?(onlyCreate?'仅创建项目':'创建并参与主题'):'创建项目'}</>}</button>
+            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!onlyCreate&&!activityReady}>{pending?'正在创建…':<><span aria-hidden="true">＋</span> {activityRoute?(onlyCreate?'仅创建项目':'创建并参与主题'):'创建项目'}</>}</button>
           </div>
         </div>
         </>}
