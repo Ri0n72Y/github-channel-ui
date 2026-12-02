@@ -6,6 +6,7 @@ import { reconcileTopicDraft, sameTopicConfigBase, type TopicConfigBase } from '
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
+import {retainSessionSnapshot} from '../../github-access/src/access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
 
 type Cursor = { readonly page: number; readonly offset: number }
@@ -38,6 +39,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   owner: string; repo: string; api: TopicPageApi; configOnly?:boolean
 }) {
   const route: TopicRoute = { owner, repo }
+  useEffect(()=>retainSessionSnapshot(),[owner,repo])
   const [revision, setRevision] = useState(0)
   const [state, setState] = useState<ReadState>({
     snapshot: null, projects: [], loading: true, loadingMore: false,

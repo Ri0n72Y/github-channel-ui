@@ -49,7 +49,7 @@ export interface TopicPageApi {
 import { safeTopicCoverUrl } from './domain.mjs'
 import { createTopicReadCache } from './topic-read-cache.mjs'
 import { browserRequest, record, requestFailure, responseObject,
-  personalInstallationDenied,type RequestFn } from '../../shared/src/browser-http'
+  personalInstallationDenied,checkReadRateLimit,noteReadRateLimit,readRateLimitDetails,type RequestFn } from '../../shared/src/browser-http'
 
 function topicError(message:string,status:number,stage='source',
   outcomeUnknown=false):TopicPageError{
@@ -58,18 +58,24 @@ function topicError(message:string,status:number,stage='source',
 function query(route:TopicReadRoute,page?:number,offset?:number,head?:string){
   return new URLSearchParams(page===undefined?route:{...route,page:String(page),offset:String(offset||0),...(head?{head}:{})}).toString()
 }
-async function read(request:RequestFn,url:string,signal:AbortSignal):Promise<unknown>{
+async function read(request:RequestFn,url:string,signal:AbortSignal,scope?:string):Promise<unknown>{
+  if(scope)checkReadRateLimit(request,scope,signal)
+  signal.throwIfAborted()
   const response=await request(url,{cache:'no-store',signal,credentials:'same-origin'})
+  signal.throwIfAborted()
+  const hints=readRateLimitDetails(response)
+  if(scope&&response.status===429)noteReadRateLimit(request,scope,{status:429,...hints})
   let body:unknown
   try{body=await response.json()}
-  catch{throw topicError('TopicPage API 响应无效',502)}
+  catch{signal.throwIfAborted();if(response.status===429)throw Object.assign(topicError('GitHub API 已限流',429),hints);throw topicError('TopicPage API 响应无效',502)}
+  signal.throwIfAborted()
   if(!response.ok){
     const result=record(body)
     const error=topicError(typeof result?.error==='string'?result.error:
       'HTTP '+response.status,response.status,
       typeof result?.stage==='string'?result.stage:'source')
     error.retryable=result?.retryable!==false
-    throw Object.assign(error,{state:result?.state})
+    throw Object.assign(error,{state:result?.state,...hints})
   }
   return body
 }
@@ -157,7 +163,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     return observe(snapshots.get(key,async()=>{
       // A bounded request independent of any single mounted consumer.
       const response=await read(request,'/api/topic-page?'+query(route)+(refresh?'&refresh=1':''),
-        AbortSignal.timeout(120000))
+        AbortSignal.timeout(120000),'topic-source:'+key)
       const value=parseSnapshot(response)
       if(value.repository.full_name.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||
           !/^[a-f0-9]{40}$/i.test(value.headSha))
@@ -179,7 +185,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     if(offset!==0&&!pages.has(key))throw topicError('项目分页缓存已失效，请刷新 TopicPage',409,'snapshot')
     const whole=await observe(pages.get(key,async()=>{
       const value=parsePage(await read(request,'/api/topic-projects?'+query(route,page,0,head),
-        AbortSignal.timeout(120000)))
+        AbortSignal.timeout(120000),'topic-search:'+prefix))
       if(value.page!==page||value.offset!==0||value.items.length>100||
           value.hasNext&&(value.nextPage!==page+1||page===10||value.nextOffset!==0))
         throw topicError('Topic Search 完整页无效',502,'topic-search')
@@ -197,12 +203,12 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   async function getSessionActor(signal:AbortSignal){return readAppSession(signal,request)
   }
   async function getConfigCapability(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>{
-    const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1&actorId='+actorId,signal))
+    const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1&actorId='+actorId,signal,'topic-config:'+actorId+':'+sourceKey(route)))
     if(data.state!=='ready'||data.canSave!==true||typeof data.target!=='string'||data.target.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||typeof data.branch!=='string'||!data.branch||typeof data.headSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.headSha)||data.fileSha!==null&&(typeof data.fileSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.fileSha))||data.mode!=='pr'&&data.mode!=='commit')throw topicError('Topic 管理能力响应无效',502)
     return {target:data.target,branch:data.branch,headSha:data.headSha,fileSha:data.fileSha,mode:data.mode,canSave:true}
   }
   async function getReportTarget(route:TopicRoute,signal:AbortSignal,actorId:number){
-    const data=responseObject(await read(request,'/api/topic-report?'+query(route)+'&actorId='+actorId,signal))
+    const data=responseObject(await read(request,'/api/topic-report?'+query(route)+'&actorId='+actorId,signal,'topic-report:'+actorId+':'+sourceKey(route)))
     if(data.state!=='ready'||typeof data.proof!=='string'||!data.proof)
       throw topicError('报告仓库权限核查失败，请重新登录或检查仓库权限',403,'permission')
     return data.proof

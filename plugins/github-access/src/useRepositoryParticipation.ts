@@ -33,7 +33,7 @@ export function useRepositoryParticipation(api:ParticipationApi,owner:string,rep
   useEffect(()=>{
     const controller=new AbortController()
     setResult(null)
-    if(enabled&&session==='authenticated'&&actor!==null)void api.verify(owner,repo,controller.signal).then(value=>{
+    if(enabled&&session==='authenticated'&&actor!==null)void api.verify(owner,repo,controller.signal,actor).then(value=>{
       if(!controller.signal.aborted)setResult({scope,api,state:value.user.id===actor&&verifiedParticipation(value,owner,repo,channel)?'allowed':'denied',admin:value.user.id===actor&&verifiedParticipation(value,owner,repo,true),error:''})
     }).catch(error=>{
       if(!controller.signal.aborted)setResult({scope,api,state:'error',admin:false,error:error instanceof Error?error.message:'权限检查失败'})

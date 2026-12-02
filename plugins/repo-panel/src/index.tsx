@@ -71,7 +71,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     verifyAbort.current=controller
     setVerification({ status: 'loading' })
     try {
-      const data=await store.api.verify(repo.owner,repo.name,controller.signal)
+      const data=await store.api.verify(repo.owner,repo.name,controller.signal,sessionActor.current??undefined)
       if (revision !== verifyRevision.current || controller.signal.aborted) return
       if(data.user.id!==sessionActor.current)throw Error('当前 GitHub 账号已变化，请重新核验')
       setVerification({status:'success',data})

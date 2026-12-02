@@ -3,7 +3,7 @@ import {parseProjectReadEvidence,type ProjectReadEvidence} from './project-read-
 import type { Member } from './domain.mjs'
 import {validCreationBranch} from '../../repository-create/src/domain.mjs'
 import {safeVentureCover} from './venture-domain.mjs'
-import { browserRequest, readResponse, record, requestFailure, requestStatus,
+import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestStatus,
   responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type Team = { readonly state: 'ready' | 'empty' | 'missing' | 'invalid' | 'error';
@@ -176,9 +176,14 @@ function params(owner:string,repo:string,extra:Record<string,string>={}){
 }
 /** @summary Publish a fixed, immutable API; native fetch uses its original global receiver. */
 export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<RepoHomeApi>{
+  const homeScope=(owner:string,repo:string)=>'project-home:'+owner.toLowerCase()+'/'+repo.toLowerCase()
   async function getHome(owner:string,repo:string,branch:string,signal:AbortSignal){
-    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,branch?{branch}:{}),signal)
-    return withRepositoryAccess(parseHome(body,owner,repo),repositoryAccess(response))
+    const scope=homeScope(owner,repo)
+    const {body,response}=await readScopedResponse(request,scope,'/api/repo-home?'+params(owner,repo,branch?{branch}:{}),signal)
+    const parsed=parseHome(body,owner,repo)
+    noteReadRateLimit(request,scope,parsed.readme)
+    if(parsed.venture)noteReadRateLimit(request,scope,parsed.venture)
+    return withRepositoryAccess(parsed,repositoryAccess(response))
   }
   async function getReadiness(owner:string,repo:string,signal:AbortSignal){
     const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{view:'readiness'}),signal)
@@ -196,7 +201,7 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
     labels:readonly string[]=[]){
     if(page!==1||labels.length)throw repoHomeError('运营动态不支持任意分页或标签',400)
     const query:Record<string,string>={page:String(page)}
-    const {body,response}=await readResponse(request,'/api/repo-feed?'+params(owner,repo,query),signal)
+    const {body,response}=await readScopedResponse(request,homeScope(owner,repo),'/api/repo-feed?'+params(owner,repo,query),signal)
     return withRepositoryAccess(parseFeed(body,owner,repo),repositoryAccess(response))
   }
   async function getCapability(owner:string,repo:string,branch:string,signal:AbortSignal){

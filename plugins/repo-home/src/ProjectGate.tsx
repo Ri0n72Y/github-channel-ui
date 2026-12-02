@@ -8,6 +8,8 @@ import {repoHomeApi,type RepoHomeApi} from './service'
 
 const Readiness=createContext(true)
 export const useProjectReady=()=>useContext(Readiness)
+const InstalledReadiness=createContext(true)
+export const useProjectInstalled=()=>useContext(InstalledReadiness)
 /** Keep interactive routes unavailable until current product state is verified.
  * Never use the route guard as a substitute for server-side authorization. */
 export default function ProjectGate({owner,repo,api=repoHomeApi,keepMounted=false,children}:{
@@ -43,6 +45,6 @@ export default function ProjectGate({owner,repo,api=repoHomeApi,keepMounted=fals
   return <>
     {!current&&<p role="status">正在核验项目…</p>}
     {current&&!ready&&<section><p role="status">暂时无法打开此项目。</p>{base&&<RepositoryLink to={base}>返回项目</RepositoryLink>} <button type="button" onClick={()=>setRevision(n=>n+1)}>重试</button></section>}
-    {(ready||keepMounted&&wasReady.current)&&<Readiness.Provider value={ready}>{children}</Readiness.Provider>}
+    {(ready||keepMounted&&wasReady.current)&&<Readiness.Provider value={ready}><InstalledReadiness.Provider value={ready&&(!api.getReadiness||current?.installed===true)}>{children}</InstalledReadiness.Provider></Readiness.Provider>}
   </>
 }

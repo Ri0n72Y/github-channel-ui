@@ -3240,7 +3240,9 @@ test('project home exposes actual default branch failure independently of README
   mode='failure';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.match(app.host.textContent,/GitHub API 已限流/);assert.match(app.host.textContent,/60 秒/)
   assert.doesNotMatch(app.host.textContent,/分支 main 不存在/)
-  mode='display_missing';await act(async()=>buttonWith(app.host,'重新读取').click());await flush()
+  mode='display_missing';const before=calls.length,clock=Date.now
+  await act(async()=>buttonWith(app.host,'重新读取').click());await flush();assert.equal(calls.length,before,'known rate limit must stop premature read')
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>buttonWith(app.host,'重新读取').click());await flush()}finally{Date.now=clock}
   assert.match(app.host.textContent,/暂无项目说明/)
  }finally{localStorage.removeItem(key);await app.close()}
 })
@@ -3638,7 +3640,9 @@ test('MyProjectsList preserves partial same-generation reads, but not invalidate
   j.state.response=()=>Response.json({state:'rate_limited',error:'受控限流'},{status:429,headers:{'Retry-After':'8'}})
   await j.click('加载更多项目');assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'));assert.match(j.app.host.textContent,/8 秒.*不完整/)
   j.state.response=()=>Response.json({state:'account_installation_required',error:'安装已撤销'},{status:403})
-  await j.click('加载更多项目');assert.equal(j.app.host.querySelector('a'),null);assert.match(j.app.host.textContent,/安装已撤销/)
+  await j.click('加载更多项目');assert.deepEqual(j.calls.map(c=>c.page),[1,2]);assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'))
+  const clock=Date.now;try{const later=clock()+9000;Date.now=()=>later;await j.click('加载更多项目')}finally{Date.now=clock}
+  assert.equal(j.app.host.querySelector('a'),null);assert.match(j.app.host.textContent,/安装已撤销/)
   assert.deepEqual(j.calls.map(c=>c.page),[1,2,2])
   j.state.response=(actor,page,project,payload)=>Response.json(payload(actor,page,[]))
   await j.click('重新读取');assert.match(j.app.host.textContent,/当前授权范围内暂无公开项目/)

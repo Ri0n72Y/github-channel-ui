@@ -59,8 +59,8 @@ export async function readRepo(access, path, missing = false) {
   }
   return repoFetch(access.fetcher, access.token, path, { headers }, missing)
 }
-export async function readText(access, path, {completeUtf8=false}={}) {
-  const result = await readRepo(access, path, true)
+export async function readText(access, path, {completeUtf8=false,read=readRepo}={}) {
+  const result = await read(access, path, true)
   if (!result) return null
   const d = result.data
   if (d.type !== 'file' || d.encoding !== 'base64' || typeof d.content !== 'string' ||

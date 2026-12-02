@@ -1,5 +1,5 @@
 import { readAppSession, officialActionUrl, type AppSession } from '../../github-access/src/access'
-import { browserRequest, record, requestFailure, responseObject, type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest, record, requestFailure, responseObject, checkReadRateLimit,noteReadRateLimit,readRateLimitDetails,type RequestFn } from '../../shared/src/browser-http'
 import { stableActor } from '../../shared/src/write-check'
 import { validTopicRepository } from './domain.mjs'
 import type { TopicRoute } from './service'
@@ -61,13 +61,16 @@ export function definitiveRejection(p:Record<string,unknown>|null,status:number)
   return Object.keys(p).every(k=>['state','error','outcomeUnknown',...(p.state==='target_authorization_required'?['actionUrl']:[])].includes(k))
 }
 export function createParticipationApi(request:RequestFn=browserRequest):ParticipationApi{
-  async function call(url:string,signal:AbortSignal,body?:object){
+  async function call(url:string,signal:AbortSignal,body?:object,scope?:string){
     let response:Response,data:unknown
     const write=body!==undefined
+    if(!write&&scope)checkReadRateLimit(request,scope,signal)
     try{
       response=await request(url,{signal,credentials:'same-origin',cache:'no-store',...(write?{method:'POST',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},body:JSON.stringify(body)}:{})})
-      data=await response.json()
-    }catch{throw requestFailure(write?'参与结果待确认，请核查原项目':'暂时无法读取参与信息',502,{outcomeUnknown:write})}
+      if(!write){signal.throwIfAborted();if(scope&&response.status===429)noteReadRateLimit(request,scope,{status:429,...readRateLimitDetails(response)})}
+      try{data=await response.json()}catch(error){if(!write&&response.status===429)throw requestFailure('GitHub API 已限流',429,{state:'rate_limited',...readRateLimitDetails(response)});throw error}
+    }catch(error){if(!write){signal.throwIfAborted();if(error instanceof Error&&'status' in error&&error.status===429)throw error}throw requestFailure(write?'参与结果待确认，请核查原项目':'暂时无法读取参与信息',502,{outcomeUnknown:write})}
+    if(!write)signal.throwIfAborted()
     if(!response.ok){
       const p=record(data),actionUrl=officialActionUrl(p?.actionUrl),retryAfter=response.headers.get('retry-after')
       throw Object.assign(requestFailure(typeof p?.error==='string'?p.error:'暂时无法确认参与条件',response.status,
@@ -78,7 +81,8 @@ export function createParticipationApi(request:RequestFn=browserRequest):Partici
     return data
   }
   const get=(route:TopicRoute,actor:number,view:string,extra:Record<string,string>,signal:AbortSignal)=>
-    call(endpoint+'?'+new URLSearchParams({...route,actorId:String(actor),view,...extra}),signal)
+    call(endpoint+'?'+new URLSearchParams({...route,actorId:String(actor),view,...extra}),signal,undefined,
+      JSON.stringify([view,actor,route.owner.toLowerCase(),route.repo.toLowerCase(),extra.targetId??null,extra.sourceId??null]))
   return {
     session:signal=>readAppSession(signal,request),
     async candidates(route,actor,page,signal){

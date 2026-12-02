@@ -1,7 +1,7 @@
 import { validIssueForPage } from './domain.mjs'
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import { parseProjectReadEvidence,type ProjectReadEvidence } from '../../repo-home/src/project-read-evidence'
-import { readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
+import { readSessionStatus,readAppSession,readRepositoryVerification,type AppSession } from '../../github-access/src/access'
 export interface GithubIssue extends ReadEvidence {
   readonly number:number; readonly title:string; readonly body:string|null
   readonly state:string; readonly html_url:string
@@ -35,7 +35,7 @@ export interface IssueDetailApi {
     Promise<ReadEvidence & {readonly items:readonly GithubComment[];readonly hasMore:boolean}>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
-  readonly verify:(owner:string,repo:string,signal:AbortSignal)=>Promise<GithubVerification>
+  readonly verify:(owner:string,repo:string,signal:AbortSignal,actor?:number)=>Promise<GithubVerification>
   readonly postComment:(owner:string,repo:string,number:number,body:string,
     signal:AbortSignal,actorId:number)=>Promise<GithubComment>
 }
@@ -154,9 +154,8 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
       hasMore:/<[^>]+>;\s*rel="next"/.test(response.headers.get('link')||'')},repositoryAccess(response))
   }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
-  async function verify(owner:string,repo:string,signal:AbortSignal){
-    const {body}=await readResponse(request,'/api/github-verify'+query(owner,repo),signal)
-    return parseVerification(body)
+  async function verify(owner:string,repo:string,signal:AbortSignal,actor?:number){
+    return parseVerification(await readRepositoryVerification(request,owner,repo,signal,actor))
   }
   async function postComment(owner:string,repo:string,number:number,content:string,signal:AbortSignal,actorId:number){
     const {body}=await readResponse(request,'/api/github-issue-comment',signal,{

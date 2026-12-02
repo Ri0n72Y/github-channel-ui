@@ -274,3 +274,62 @@ test('formal personal project browser API validates exact actor, page, public DT
  await assert.rejects(api.page(42,1,signal()),{status:429,state:'rate_limited',retryAfter:'9'})
  const before=calls;await assert.rejects(api.page(42,6,signal()),{status:400});assert.equal(calls,before)
 })
+
+
+ test('formal verify ports share only a pending actor/target flight, cancel independently and reject old session completion',async()=>{
+ const {createIssueDetailApi}=await vite.ssrLoadModule('/plugins/issue-detail/src/service.ts')
+ const {emitSessionChanged}=await vite.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const previous=globalThis.window
+ globalThis.window=new EventTarget()
+ const calls=[]
+ const request=(url,init)=>new Promise(resolve=>calls.push({url,signal:init.signal,resolve}))
+ const panel=createRepoIssuesApi(request),detail=createIssueDetailApi(request)
+ const response=(id=42,repo='repo')=>Response.json({user:{id,login:'member'},repository:{full_name:'sample/'+repo,accessible:true,permissions:null}})
+ try{
+  const abandoned=new AbortController()
+  const a=panel.verify('sample','repo',abandoned.signal,42),b=detail.verify('SAMPLE','REPO',signal(),42)
+  assert.equal(calls.length,1,'two formal service ports share the same GET')
+  abandoned.abort();await assert.rejects(a,{name:'AbortError'});assert.equal(calls[0].signal.aborted,false)
+  calls[0].resolve(response());assert.equal((await b).user.id,42)
+  const fresh=panel.verify('sample','repo',signal(),42)
+  const other=detail.verify('sample','repo',signal(),43)
+  const elsewhere=panel.verify('sample','other',signal(),42)
+  assert.equal(calls.length,4,'completed permission, other actor and other target are not reused')
+  const rejected=Promise.all([fresh,other,elsewhere].map(p=>assert.rejects(p,{name:'AbortError'})))
+  emitSessionChanged();await rejected
+  assert.ok(calls.slice(1).every(c=>c.signal.aborted))
+  const current=detail.verify('sample','repo',signal(),42)
+  assert.equal(calls.length,5)
+  calls[1].resolve(response(99));calls[2].resolve(response(43));calls[3].resolve(response(42,'other'))
+  calls[4].resolve(response());assert.equal((await current).user.id,42)
+  const limiter=panel.verify('sample','repo',signal(),42)
+  calls[5].resolve(Response.json({error:'limited',state:'rate_limited'},{status:429,headers:{'Retry-After':'60'}}))
+  await assert.rejects(limiter,{status:429,retryAfter:'60'})
+  await assert.rejects(detail.verify('sample','repo',signal(),42),{status:429,state:'rate_limited'})
+  assert.equal(calls.length,6,'known wait prevents another wire GET')
+  const independent=panel.verify('sample','repo',signal(),43)
+  assert.equal(calls.length,7);calls[6].resolve(response(43));assert.equal((await independent).user.id,43)
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
+})
+test('recovery discovery never probes for anonymous or blocked personal installation and deduplicates installed target probes',async()=>{
+ const {inspectRepoAccess}=await vite.ssrLoadModule('/plugins/github-access/src/access.ts')
+ for(const status of ['anonymous','not_installed','suspended','unknown']){
+  const calls=[]
+  const request=async url=>{calls.push(url);return Response.json(status==='anonymous'?{authenticated:false}:{authenticated:true,user:{id:42,login:'member'},accountInstallation:{state:status}})}
+  const result=await inspectRepoAccess('sample','repo',signal(),request)
+  assert.equal(result.state,status==='anonymous'?'login_required':status==='not_installed'?'account_installation_required':status==='suspended'?'account_installation_suspended':'account_installation_unknown')
+  assert.deepEqual(calls,['/api/github-session'])
+ }
+ const calls=[]
+ let release
+ const request=async url=>{
+  calls.push(url)
+  if(url==='/api/github-session')return Response.json({authenticated:true,user:{id:42,login:'member'},accountInstallation:{state:'installed'}})
+  return new Promise(resolve=>{release=resolve})
+ }
+ const one=inspectRepoAccess('sample','repo',signal(),request),two=inspectRepoAccess('sample','repo',signal(),request)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,['/api/github-session','/api/github-installation-probe?owner=sample&repo=repo'])
+ release(Response.json({state:'connected',repository:'sample/repo'}))
+ assert.deepEqual(await Promise.all([one,two]),[{state:'connected'},{state:'connected'}])
+})

@@ -19,14 +19,18 @@ export default {async fetch(request){
     const branch=new URL(request.url).searchParams.has('branch')?requested:info.default_branch
     // Reuse the actual default-branch response within this request only.
     const defaultPath=base+'/branches/'+encodeURIComponent(info.default_branch)
-    let defaultRead
-    const read=(currentAccess,path,missing=false)=>path===defaultPath&&!missing
-      ?(defaultRead??=readRepo(currentAccess,path)):readRepo(currentAccess,path,missing)
+    let defaultRead,limited
+    const read=(currentAccess,path,missing=false)=>{
+      // Both public branches use this request's same read credential. Stop only not-yet-started reads.
+      if(limited)return Promise.reject(limited)
+      const pending=path===defaultPath&&!missing?(defaultRead??=readRepo(currentAccess,path)):readRepo(currentAccess,path,missing)
+      return pending.catch(error=>{if(error?.status===429)limited??=error;throw error})
+    }
     const readmePromise=(async()=>{
       try{
         const head=await readBranchHead(access,base,branch,read)
         if(head===null)return {state:'branch_missing',status:404}
-        const item=await readText(access,base+'/readme?ref='+encodeURIComponent(branch),{completeUtf8:true})
+        const item=await readText(access,base+'/readme?ref='+encodeURIComponent(branch),{completeUtf8:true,read})
         return item?{state:'ready',content:item.text,path:item.path}:{state:'missing'}
       }catch(error){return {state:'error',...readFailureDetails(error)}}
     })()
