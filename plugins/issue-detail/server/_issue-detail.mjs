@@ -1,3 +1,4 @@
+import {validIssueForPage} from '../src/domain.mjs'
 import {projectReadView,projectReadEvidence} from '../../repo-home/server/_project-read-evidence.mjs'
 import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
 import { publicIssueReadAccess, issueGitHubGet, issueQuery, issueResponse, issueError, IssueAccessError } from '../../github-access/server/_issue-access.mjs'
@@ -18,8 +19,8 @@ export default {
         return Response.json({ error: 'Issue not found' }, { status: 404 })
       }
       if(view==='initial'){
-        if(typeof data.html_url!=='string'||data.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+number).toLowerCase()||data.pull_request!=null)
-          throw new IssueAccessError('Issue 身份无法确认',502)
+        if(!validIssueForPage(data)||typeof data.html_url!=='string'||data.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+number).toLowerCase()||data.pull_request!=null)
+          throw new IssueAccessError('Issue 身份或状态无法确认',502)
         const readiness=projectReadEvidence(access,owner,repo,project)
         const first=await issueGitHubGet(access,path+'/comments?per_page=100&page=1')
         if(!Array.isArray(first.data)||first.data.length>100)throw new IssueAccessError('Invalid comments response',502)

@@ -1,3 +1,4 @@
+import { validIssueForPage } from './domain.mjs'
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import { parseProjectReadEvidence,type ProjectReadEvidence } from '../../repo-home/src/project-read-evidence'
 import { readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
@@ -127,7 +128,7 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number)+'&view=initial',signal)
     const data=responseObject(body),readiness=parseProjectReadEvidence(data.readiness,owner,repo,response)
     const issue=parseIssue(data.issue),first=responseObject(data.firstComments)
-    if(issue.number!==number||issue.pull_request||issue.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+number).toLowerCase()||
+    if(!validIssueForPage(issue)||issue.number!==number||issue.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+number).toLowerCase()||
       typeof data.operationsSource!=='boolean'||first.page!==1||typeof first.hasMore!=='boolean'||!Array.isArray(first.items)||first.items.length>100||
       Object.keys(data).some(k=>!['readiness','issue','operationsSource','firstComments'].includes(k))||
       Object.keys(first).some(k=>!['items','page','hasMore'].includes(k)))

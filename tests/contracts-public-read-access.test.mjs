@@ -487,3 +487,37 @@ test('opt-in readiness rejects ambiguous queries, unavailable project, invalid d
   assert.equal(changed.calls.filter(c=>c.path===prefix+'/issues/12').length,2)
  })
 })
+
+
+test('combined detail rejects malformed Issue states before comments while preserving legacy detail and valid states',async()=>{
+ const issue={number:2,title:'Controlled Issue',body:'',labels:[],comments:0,html_url:'https://github.com/collective/ledger/issues/2'}
+ const combined='/api/issue-read'+target+'&number=2&view=initial&__lc_route=issue-detail'
+ for(const state of [undefined,null,'unexpected','OPEN',42]){
+  const mock=fakeGitHub({issueResponse:reply(200,{...issue,state})})
+  await visitor(mock,async()=>{
+   const res=await get(issueReadDispatcher,combined)
+   assert.equal(res.status,502)
+   const body=await res.json()
+   assert.equal(Object.hasOwn(body,'readiness'),false)
+   assert.equal(Object.hasOwn(body,'firstComments'),false)
+   assert.ok(mock.calls.some(c=>c.path===prefix+'/issues/2'))
+   assert.ok(!mock.calls.some(c=>c.path.endsWith('/comments')))
+  })
+ }
+ for(const state of ['open','closed']){
+  const mock=fakeGitHub({issueResponse:reply(200,{...issue,state})})
+  await visitor(mock,async()=>{
+   const res=await get(issueReadDispatcher,combined)
+   assert.equal(res.status,200)
+   assert.equal((await res.json()).issue.state,state)
+   assert.equal(mock.calls.filter(c=>c.path===prefix+'/issues/2/comments').length,1)
+  })
+ }
+ const legacy=fakeGitHub({issueResponse:reply(200,{...issue,state:'unexpected'})})
+ await visitor(legacy,async()=>{
+  const res=await get(issueReadDispatcher,'/api/issue-read'+target+'&number=2&__lc_route=issue-detail')
+  assert.equal(res.status,200)
+  assert.deepEqual(await res.json(),{...issue,state:'unexpected'})
+  assert.ok(!legacy.calls.some(c=>c.path.endsWith('/comments')))
+ })
+})

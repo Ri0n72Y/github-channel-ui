@@ -985,3 +985,77 @@ test('formal resource routes perform one verified first read; anonymous or block
   assert.ok(business().some(x=>x.startsWith('/api/repo-home?')&&!x.includes('view=')))
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
+
+
+test('formal installed Issue initial read rejects invalid states and restores actor-scoped write checks after invalidation',async()=>{
+ const {startRuntime}=await vite.ssrLoadModule('/apps/playground/src/runtime.tsx')
+ const {readWriteCheck,putWriteCheck,clearWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const {emitSessionChanged}=await vite.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const previous=globalThis.fetch,requests=[]
+ const scope={actor:42,owner:'sample',repo:'repo',issue:1,kind:'comment'}
+ const labour={...scope,kind:'labour'},otherActor={...scope,actor:43}
+ const receipt={state:'confirmed',source:'https://github.com/sample/repo/issues/1#issuecomment-7'}
+ const saved=[scope,labour,otherActor].map(key=>[key,readWriteCheck(key)])
+ let runtime,view,state='unexpected',installation='installed'
+ const initial='/api/issue-detail?owner=sample&repo=repo&number=1&view=initial'
+ const verify='/api/github-verify?owner=sample&repo=repo'
+ globalThis.fetch=async(address,init={})=>{
+  const url=new URL(String(address),'https://local.test'),path=url.pathname+url.search
+  requests.push(path)
+  assert.equal(init.method??'GET','GET','no mutation may be replayed')
+  if(path==='/api/github-session')return Response.json({...sessionWire(true,42,'member'),accountInstallation:{state:installation}})
+  if(path===verify)return Response.json({user:{id:42,login:'member'},repository:{full_name:'sample/repo',accessible:true,permissions:{pull:true}}})
+  if(path===initial)return Response.json({readiness:readyEvidence('sample','repo'),issue:{number:1,title:'Installed combined Issue',body:'Body',state,labels:[],comments:1,html_url:'https://github.com/sample/repo/issues/1'},operationsSource:false,firstComments:{items:[{id:7,body:'Installed first comment',html_url:'https://github.com/sample/repo/issues/1#issuecomment-7',created_at:'2026-11-17T00:00:00Z'}],page:1,hasMore:false}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+  throw Error('Unexpected request '+path)
+ }
+ const business=()=>requests.filter(x=>x!=='/api/github-session')
+ const button=text=>[...view.host.querySelectorAll('button')].find(b=>b.textContent===text)
+ const assertLocked=async()=>{
+  await expectLoaded(view.host,/我已在 GitHub 核查，允许再次发表评论/,'restored comment check')
+  assert.ok(view.host.querySelector('form[aria-label="参与讨论"]'))
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.deepEqual(readWriteCheck(labour),receipt)
+  assert.deepEqual(readWriteCheck(otherActor),{state:'pending'})
+  const field=view.host.querySelector('form[aria-label="参与讨论"] textarea')
+  await act(async()=>{
+   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'new comment')
+   field.dispatchEvent(new Event('input',{bubbles:true}))
+  })
+  assert.equal(field.value,'new comment')
+  assert.equal(button('发表评论').disabled,true,'pending lock must block a nonempty draft')
+  assert.ok(!button('我已在 GitHub 核查，允许再次发表评论').disabled)
+ }
+ try{
+  runtime=await startRuntime()
+  for(const invalid of ['unexpected',undefined,null,'OPEN']){
+   state=invalid;await view?.close();requests.length=0
+   view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/issues/1']},h(App,{ui:runtime.ui})))
+   await expectLoaded(view.host,/Issue 无法加载/,'invalid installed issue')
+   assert.deepEqual(business(),[initial])
+   assert.doesNotMatch(view.host.textContent,/Installed combined Issue|Installed first comment/)
+   assert.equal(view.host.querySelector('textarea'),null)
+   assert.equal(view.host.querySelector('button[aria-label^="引用回复"]'),null)
+  }
+  putWriteCheck(scope,{state:'pending'});putWriteCheck(labour,receipt);putWriteCheck(otherActor,{state:'pending'})
+  state='closed';await view.close();requests.length=0
+  view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/issues/1']},h(App,{ui:runtime.ui})))
+  await expectLoaded(view.host,/Installed first comment/,'valid closed Issue')
+  await assertLocked()
+  assert.equal(business().filter(x=>x===initial).length,1)
+  assert.ok(business().includes(verify))
+  installation='not_installed'
+  await act(async()=>emitSessionChanged())
+  await expectLoaded(view.host,/请先在个人 GitHub 账号安装 APP/,'installation invalidated')
+  assert.equal(view.host.querySelector('textarea'),null)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.deepEqual(readWriteCheck(labour),receipt)
+  installation='installed';state='open'
+  await act(async()=>emitSessionChanged())
+  await assertLocked()
+  assert.ok(business().filter(x=>x===verify).length>=2)
+  assert.equal(business().filter(x=>x===initial).length,3)
+ }finally{
+  await view?.close();await runtime?.dispose();globalThis.fetch=previous
+  for(const [key,value] of saved){if(value)putWriteCheck(key,value);else clearWriteCheck(key)}
+ }
+})
