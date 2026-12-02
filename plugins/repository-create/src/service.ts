@@ -1,7 +1,8 @@
+import {createActivityCreationApi} from './activity-creation-service'
 import {readSessionPayload,parseAppSession,type AccountInstallationState} from '../../github-access/src/access'
 import {browserRequest,readResponse,record,requestFailure,type RequestFn} from '../../shared/src/browser-http'
 import {validCreationActor,creationPath,validDescription,parseCreationReceipt,type CreationActor,type CreationReceipt} from './domain.mjs'
-export type CreationUser=CreationActor&{avatarUrl:string|null;installation:AccountInstallationState}
+export type CreationUser=CreationActor&{avatarUrl:string|null;installation:AccountInstallationState;actionUrl?:string}
 // Only the creation endpoint's explicit, consistent rejection contract can release a pending write.
 const rejectionStatus:Readonly<Record<string,readonly number[]>>=Object.freeze({
   account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],rejected:[400,401,403,405,413,415],actor_changed:[403],name_conflict:[422],
@@ -23,7 +24,8 @@ export function createRepositoryCreateApi(request:RequestFn=browserRequest){
     if(typeof avatar==='string'){
       try{const u=new URL(avatar);if(u.protocol==='https:'&&u.hostname==='avatars.githubusercontent.com'&&!u.username&&!u.password&&!u.port)avatarUrl=u.href}catch{}
     }
-    return {id:user.id,login:user.login,avatarUrl,installation:parseAppSession(body).installation}
+    const app=parseAppSession(body)
+    return {id:user.id,login:user.login,avatarUrl,installation:app.installation,...(app.actionUrl?{actionUrl:app.actionUrl}:{})}
   }
   async function create(actor:CreationActor,name:string,description:string,signal:AbortSignal):Promise<CreationReceipt>{
     if(!validCreationActor(actor)||!creationPath(actor.login,name)||!validDescription(description))
@@ -59,7 +61,7 @@ export function createRepositoryCreateApi(request:RequestFn=browserRequest){
     if(!['repository_unavailable','installation_suspended','needs_installation','needs_repository_authorization'].includes(String(data?.state)))throw Error('仓库核查响应无法确认')
     return false
   }
-  return Object.freeze({getSession,create,check})
+  return Object.freeze({getSession,create,check,activity:createActivityCreationApi(request)})
 }
 export type RepositoryCreateApi=ReturnType<typeof createRepositoryCreateApi>
 export const repositoryCreateApi=createRepositoryCreateApi()

@@ -26,7 +26,7 @@ const project=(value:unknown):ParticipationProject=>{
   return {id:p.id,owner:p.owner,repo:p.repo,full_name:p.full_name,html_url:p.html_url}
 }
 const fields=(p:ParticipationProject)=>({targetOwner:p.owner,targetRepo:p.repo,targetId:String(p.id)})
-function parseReceipt(value:unknown,target:ParticipationProject,states:string[]):ParticipationReceipt{
+export function parseReceipt(value:unknown,target:ParticipationProject,states:string[]):ParticipationReceipt{
   const p=responseObject(value),actual=project(p.target)
   if(typeof p.state!=='string'||!states.includes(p.state)||
     Object.keys(p).some(k=>!['state','sourceId','topic','target','registered','names',...(p.state==='ready'?['proof','sourceHead']:[])].includes(k))||!stableActor(p.sourceId)||p.sourceId===actual.id||actual.id!==target.id||
@@ -50,7 +50,7 @@ const rejectedStatuses:Readonly<Record<string,readonly number[]>>=Object.freeze(
   invalid_proof:[403],source_changed:[409],topics_unverified:[502],
   not_registered:[403],topic_limit:[409],topics_changed:[409],rate_limited:[429]
 })
-function definitiveRejection(p:Record<string,unknown>|null,status:number):boolean{
+export function definitiveRejection(p:Record<string,unknown>|null,status:number):boolean{
   if(!p||typeof p.state!=='string'||!Object.hasOwn(rejectedStatuses,p.state)||
     !rejectedStatuses[p.state].includes(status)||p.outcomeUnknown!==false||
     typeof p.error!=='string'||!p.error.trim())return false
