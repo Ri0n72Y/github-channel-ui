@@ -3576,7 +3576,7 @@ test('participation pending inserted after preview is checked before POST even u
  }finally{await j.app.close()}
 })
 
-async function myProjectsJourney(options={}){
+async function myProjectsJourney(options={},componentProps={}){
  const {MyProjectsList,createPersonalProjectsApi}=await server.ssrLoadModule('/plugins/public-entries/client.ts')
  const state={actor:42,installation:'installed',owner:'member',...options}
  const calls=[]
@@ -3592,7 +3592,7 @@ async function myProjectsJourney(options={}){
   if(state.response)return state.response(actor,page,project,payload)
   return Response.json(payload(actor,page,page===1?[project(1,'alpha'),project(2,'archive',true)]:[project(1,'alpha'),project(3,'beta')],page===1))
  }))
- const app=await mount('/','/',MyProjectsList,{api})
+ const app=await mount('/','/',MyProjectsList,{api,...componentProps})
  const click=async label=>{const b=buttonWith(app.host,label);assert.ok(b,label);await act(async()=>b.click());await flush()}
  const session=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
  return {app,state,calls,click,session,project,payload}
@@ -3658,5 +3658,42 @@ test('MyProjectsList bounded empty pages, capped result and trusted fallback thr
  try{
   const link=j.app.host.querySelector('a[href="https://github.com/api/reserved"]')
   assert.ok(link);assert.match(link.textContent,/在 GitHub 查看/)
+ }finally{await j.app.close()}
+})
+
+test('MyProjectsList optional host path policy only restricts valid Public links and fails closed',async()=>{
+ const cases=[
+  {policy:undefined,internal:['alpha','archive'],external:[],called:[]},
+  {policy:path=>path!=='/member/alpha',internal:['archive'],external:['alpha'],called:['/member/alpha','/member/archive']},
+  {policy:()=>{throw Error('host path unverified')},internal:[],external:['alpha','archive'],called:['/member/alpha','/member/archive']},
+  {policy:()=>undefined,internal:[],external:['alpha','archive'],called:['/member/alpha','/member/archive']},
+  {policy:()=>'/member/alpha',internal:[],external:['alpha','archive'],called:['/member/alpha','/member/archive']}
+ ]
+ for(const {policy,internal,external,called} of cases){
+  const seen=[]
+  const j=await myProjectsJourney({},policy===undefined?{}:{isProjectPathAllowed:path=>{seen.push(path);return policy(path)}})
+  try{
+   const links=[...j.app.host.querySelectorAll('a')]
+   assert.equal(links.length,2)
+   assert.deepEqual(links.filter(a=>a.getAttribute('href').startsWith('/')).map(a=>a.getAttribute('href')),internal.map(name=>'/member/'+name))
+   const fallback=links.filter(a=>a.getAttribute('href').startsWith('https://'))
+   assert.deepEqual(fallback.map(a=>a.getAttribute('href')),external.map(name=>'https://github.com/member/'+name))
+   for(const link of fallback){assert.match(link.textContent,/在 GitHub 查看/);assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener noreferrer')}
+   assert.deepEqual([...new Set(seen)].sort(),[...called].sort())
+   assert.match(j.app.host.textContent,/2 个已加载项目/)
+   assert.deepEqual(j.calls.map(c=>[c.actor,c.page]),[[42,1]])
+  }finally{await j.app.close()}
+ }
+ const seen=[]
+ const j=await myProjectsJourney({owner:'api',response:(actor,page,project,payload)=>Response.json(payload(actor,page,[project(9,'reserved')]))},
+  {isProjectPathAllowed:path=>{seen.push(path);return true}})
+ try{
+  assert.deepEqual(seen,[],'host predicate must never see or override an invalid Public path')
+  const links=[...j.app.host.querySelectorAll('a')]
+  assert.equal(links.length,1)
+  assert.equal(links[0].getAttribute('href'),'https://github.com/api/reserved')
+  assert.match(links[0].textContent,/在 GitHub 查看/)
+  assert.equal(links[0].target,'_blank')
+  assert.equal(links[0].rel,'noopener noreferrer')
  }finally{await j.app.close()}
 })

@@ -7,8 +7,12 @@ import { RepositoryLink } from '../../repo-issues/src/RepositoryLink'
 import { personalProjectsApi,type PersonalProjectsApi,type PersonalProject,type PersonalProjectsFailure } from './personal-projects'
 import styles from './MyProjectsList.module.css'
 
-/** A mounted, visible consumer owns one ephemeral list; never use it as write evidence. */
-export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{api?:PersonalProjectsApi;fixture?:boolean}={}){
+/** A mounted, visible consumer owns one ephemeral list; never use it as write evidence.
+ * isProjectPathAllowed may only restrict already-valid Public repository paths.
+ */
+export default function MyProjectsList({api=personalProjectsApi,fixture=false,isProjectPathAllowed}:{
+  api?:PersonalProjectsApi;fixture?:boolean;isProjectPathAllowed?:(path:string)=>boolean
+}={}){
   const heading=useId()
   const [session,setSession]=useState<AppSession|null>(null),[items,setItems]=useState<PersonalProject[]>([])
   const [page,setPage]=useState(0),[more,setMore]=useState(false),[exhausted,setExhausted]=useState(false)
@@ -88,7 +92,10 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
       !blocked&&<>
         <label className={styles.search}>在已加载项目中查找<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
         <ul className={styles.list}>{visible.map(p=>{
-          const path=resourcePath(p.owner,p.repo)
+          let path=resourcePath(p.owner,p.repo)
+          if(path&&isProjectPathAllowed!==undefined){
+            try{if(isProjectPathAllowed(path)!==true)path=null}catch{path=null}
+          }
           const content=<><span className={styles.name}><strong>{p.repo}</strong><small>{p.full_name}</small>{p.archived&&<small>已归档</small>}</span><span>{path?'→':'在 GitHub 查看'}</span></>
           return <li key={p.id}>{path?<RepositoryLink className={styles.row} to={path}>{content}</RepositoryLink>:
             <a className={styles.row} href={p.html_url} target="_blank" rel="noopener noreferrer">{content}</a>}</li>
