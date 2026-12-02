@@ -12,7 +12,7 @@ export default function TopicPageHead({ snapshot,participation }: { snapshot: To
   const cover = safeTopicCoverUrl(snapshot.config?.cover)
   const showCover = cover !== null && failedUrl !== cover
   const descriptionRef=useRef<HTMLDivElement>(null)
-  const [overflow,setOverflow]=useState(false)
+  const [overflow,setOverflow]=useState(true)
   useEffect(()=>{
     setExpanded(false)
   },[description])

@@ -60,8 +60,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         {props.configAllowed||props.error?<button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" onClick={props.onRetry}><span aria-hidden="true">↻</span><span>重新加载</span></button>:null}
         {!props.configAllowed&&!props.loading&&!props.error&&(!props.authenticated?<a href={login}>登录 GitHub 后核验活动管理权限</a>:!props.appAllowed?<p role="status">{props.appMessage||'个人 APP 安装状态待确认。'}</p>:<button type="button" disabled={props.configChecking} onClick={props.onConfigCheck}>{props.configChecking?'正在核验活动管理权限…':'检查活动管理权限'}</button>)}
         {!props.configAllowed&&props.configPermissionError&&<p role="alert">{props.configPermissionError}</p>}
-        {props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
-        {props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.defaultBranch} · {props.snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</p>}
+        {props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}</p>}{props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.defaultBranch} · {props.snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</p>}
       </section>
       {editor}
     </main>

@@ -52,7 +52,7 @@ function Paragraph({ source, compact=false, interactive=true }: { source: string
   let from = 0, match: RegExpExecArray | null
   while ((match = pattern.exec(source))) {
     if (match.index > from) pieces.push(<span key={'text-' + from}><Inline source={source.slice(from, match.index)} interactive={interactive}/></span>)
-    pieces.push(compact ? <span key={'media-'+match.index}>{match[4]!==undefined?'视频':match[2]||'图片'}</span> : match[4] !== undefined
+    pieces.push(compact ? <span key={'media-'+match.index}>{interactive&&safeMedia(match[4]??match[3])?<a href={safeMedia(match[4]??match[3])!} target="_blank" rel="noopener noreferrer">{match[4]!==undefined?'视频':match[2]||'图片'}</a>:match[4]!==undefined?'视频':match[2]||'图片'}</span> : match[4] !== undefined
       ? <VideoBlock key={'v-' + match.index} url={match[4]} />
       : <ImageBlock key={'i-' + match.index} url={match[3]} alt={match[2]} />)
     from = pattern.lastIndex
@@ -66,7 +66,11 @@ export function SafeMarkdown({ body, preview = false, article = false, compact=f
 }) {
   const lines = body.replace(/\r\n?/g, '\n').split('\n')
   const blocks: ReactNode[] = []
-  const paragraph=(parts:string[])=>parts.map((part,index)=>{const hard=preserveHardBreaks&&/(?: {2,}|\\\\)$/.test(part);return part.trim().replace(preserveHardBreaks&&hard?/\\\\$/:/$^/,'')+(index===parts.length-1?'':hard?'\n':' ')}).join('')
+  const paragraph=(parts:string[])=>parts.map((part,index)=>{
+    const hard=preserveHardBreaks&&(/ {2,}$/.test(part)||part.endsWith('\\'))
+    const text=part.trim()
+    return (hard&&text.endsWith('\\')?text.slice(0,-1):text)+(index===parts.length-1?'':hard?'\n':' ')
+  }).join('')
   for (let i = 0; i < lines.length;) {
     const s = lines[i].trim()
     if (!s) { i++; continue }

@@ -366,9 +366,7 @@ test('Topic slug direct/refresh/back/forward and invalid slug remain isolated', 
       await expectLoaded(direct.host, /Topic 样例活动/, 'source navigation')
       const sourceList=await expectMasonry(direct.host, 'source Topic Masonry')
       assert.ok(sourceList.querySelectorAll('[data-topic-masonry-item]').length > 0)
-      const maintenance=direct.host.querySelector('details')
-      assert.ok(maintenance,'source Topic keeps its management entry')
-      assert.equal(maintenance.open,false,'source configuration is secondary by default')
+      assert.doesNotMatch(direct.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限/)
       await act(async () => {
         direct.host.querySelector('#back-nav').click()
         await sleep(80)

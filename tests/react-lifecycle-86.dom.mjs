@@ -64,6 +64,7 @@ async function mount(path, route, Component, prop) {
    Component===CreateIssue?['repo-home','createRepoHomePlugin',undefined,{issueApi:prop.api,projectApi:prop.projectApi??fixtureProjectApi,channelsApi:prop.channelsApi??fixtureChannelsApi}]:
    [Home,Member,Members].includes(Component)&&!Object.hasOwn(prop,'coverUrl')?
      ['repo-home','createRepoHomePlugin',prop.api,{issueApi:prop.issueApi??authorizedIssueApi,configApi:fixtureConfig,creationApi:prop.creationApi,projectApi:prop.projectApi??fixtureProjectApi}]:
+   route==='/:owner/:repo/config/topic'?['repo-config','createRepoConfigPlugin',undefined,{topicApi:prop.api}]:
    route==='/topic/:owner/:repo'?['topic-page','createTopicPagePlugin',prop.api]:null
  let entry
  try{
@@ -1525,7 +1526,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   assert.match(app.host.textContent,/controlled source 503/)
   assert.equal(writes,1)
   nextRead=()=>Promise.resolve(baseline)
-  await act(async()=>button('重新加载').click())
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取活动配置"]').click())
   await flush()
   assert.equal(field(),null);await authorize()
   assert.equal(field().value,draft)
