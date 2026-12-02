@@ -1,5 +1,6 @@
 import { requireTopicTarget, github, topicError, reply, TopicFetchError } from './_topic.mjs'
 import { createTopicSourceStore, topicSourceStore } from './_topic-source.mjs'
+import { createTopicParticipationEndpoint } from './_topic-participation.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 
 /** @summary Keep only original image URLs hosted by GitHub itself. */
@@ -51,8 +52,11 @@ function publicProject(item) {
 /** @summary Search only the configured source Topic and return one complete filtered Search page. */
 export function createTopicProjectsEndpoint({ fetcher = fetch,
   store = fetcher === fetch ? topicSourceStore : createTopicSourceStore({fetcher}) } = {}) {
+  const participation=createTopicParticipationEndpoint({fetcher,store})
   return Object.freeze({
     async fetch(request) {
+      const params=new URL(request.url).searchParams
+      if(params.has('view')||request.method==='POST')return participation.fetch(request)
       if (request.method !== 'GET') return reply({ error: 'Method not allowed' }, 405)
       try {
         const query = new URL(request.url).searchParams
