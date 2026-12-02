@@ -325,7 +325,7 @@ async function configJourney({read,write,helpHref,accessHeaders=installedHeaders
   }}}
 }
 const formSubmit=host=>host.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))
-const buttonWith=(host,text)=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes(text))
+const buttonWith=(host,text)=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes(text)||b.getAttribute('aria-label')===text)
 
 test('Config help entry is optional and belongs to the caller; reading and editing remain unchanged',async()=>{
  for(const helpHref of [undefined,'/guide/config.html']){
@@ -1600,15 +1600,16 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
  const page=(n,items,more)=>({page:n,offset:0,perPage:100,totalCount:11,hasNext:more,
   nextPage:more?2:null,nextOffset:more?0:null,windowExhausted:false,items})
  const pending=deferred()
- let page2Calls=0
+ let page2Calls=0,actor=null,adminReads=0
  const requests=[]
  const api=createTopicPageApi(observeHttp(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
   assert.equal(init.method||'GET','GET')
-  if(url.pathname==='/api/github-session')return Response.json({authenticated:false})
+  if(url.pathname==='/api/github-session')return Response.json(actor?{authenticated:true,user:{id:actor,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false})
   assert.equal(url.searchParams.get('owner'),'sample')
   assert.equal(url.searchParams.get('repo'),'repo')
   if(url.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(url.pathname==='/api/topic-config'){adminReads++;assert.equal(Number(url.searchParams.get('actorId')),actor);return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'commit',canSave:true})}
   assert.equal(url.pathname,'/api/topic-projects')
   assert.equal(url.searchParams.get('head'),snapshot.headSha)
   const n=Number(url.searchParams.get('page'))
@@ -1624,6 +1625,9 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
  const cards=()=>app.host.querySelectorAll('[data-topic-masonry-item]')
  try{
   assert.equal(cards().length,10)
+  assert.equal(adminReads,0)
+  actor=1;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(adminReads,1);assert.ok(app.host.querySelector('a[aria-label="活动设置"]'))
   assert.ok(app.host.querySelector('a[href="https://github.com/api/project-1"]'))
   assert.equal(app.host.querySelector('a[href="/api/project-1"]'),null)
   assert.equal(app.host.querySelector('a[href="/member/project-2"],a[href="https://github.com/other/project-2"]'),null)
@@ -1646,7 +1650,9 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   assert.equal(projectLink.parentElement.querySelector('a[href="https://github.com/member/project-10"]').textContent,'GitHub 来源')
   assert.equal(button('加载更多项目'),undefined)
   assert.match(app.host.textContent,/1000 条可访问上限/)
-  assert.deepEqual(requests,[1,2,2])
+  assert.deepEqual(requests,[1,2,2]);assert.equal(adminReads,1)
+  await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click());await flush()
+  assert.equal(adminReads,2);assert.deepEqual(requests,[1,2,2,1]);assert.ok(app.host.querySelector('a[aria-label="活动设置"]'))
  }finally{await app.close()}
 })
 
@@ -1718,6 +1724,7 @@ test('Topic report controller blocks duplicate and unknown POSTs until explicit 
   assert.ok(!dialog().querySelector('button[type="submit"]').disabled)
   await act(async()=>{submit();submit()})
   assert.equal(writes.length,1)
+  assert.equal(dialog().querySelector('button[aria-label="关闭"]').disabled,true)
   assert.deepEqual(writes[0],{body:{owner:'sample',repo:'repo',title,body,confirmed:true,proof:'proof-1',actorId:1},write:'1',credentials:'same-origin'})
   for(const field of dialog().querySelectorAll('input,textarea')){
    assert.equal(field.readOnly,true);assert.equal(field.disabled,false)
@@ -3518,7 +3525,7 @@ async function participationJourney(state={}){
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const target={id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}
  const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
- const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false},state)
+ const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false,admin:false,adminReads:0},state)
  const other={id:78,owner:'member',repo:'other',full_name:'member/other',html_url:'https://github.com/member/other'}
  const targets=data.other?[target,other]:[target]
  if(data.topic)snapshot.config.topic=data.topic
@@ -3527,6 +3534,14 @@ async function participationJourney(state={}){
   const u=new URL(address,'https://local.test')
   if(u.pathname==='/api/github-session')return Response.json(data.actor?{authenticated:true,user:{id:data.actor,login:'member',avatarUrl:null},accountInstallation:{state:data.installation}}:{authenticated:false})
   if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(u.pathname==='/api/topic-config'){
+   assert.equal(init.method||'GET','GET');assert.equal(Number(u.searchParams.get('actorId')),data.actor);assert.equal(u.searchParams.get('capability'),'1')
+   data.adminReads++
+   if(data.adminPending)return data.adminPending.promise
+   if(data.admin==='limited')return Response.json({error:'limited'},{status:429,headers:{'Retry-After':'60'}})
+   if(!data.admin)return Response.json({error:'denied'},{status:403})
+   return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'commit',canSave:true})
+  }
   if(u.pathname==='/api/topic-projects'){
    if(init.method==='POST'){
     data.posts++;const body=JSON.parse(init.body);assert.equal(body.actorId,data.actor);assert.equal(body.proof,'join-proof');assert.equal(body.confirmed,true);assert.ok(targets.some(p=>p.id===body.targetId))
@@ -3556,13 +3571,21 @@ async function participationJourney(state={}){
 test('Topic participation is explicit, cancel is read-only and association is not search inclusion',async()=>{
  const j=await participationJourney({actor:null})
  try{
+  const gear=()=>j.app.host.querySelector('a[aria-label="活动设置"]')
+  assert.equal(j.data.adminReads,0);assert.equal(gear(),null)
   assert.equal(j.data.lists,0);assert.ok(j.app.host.querySelector('a[href="/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo"]'));await j.click('添加已有项目')
   assert.match(j.dialog().textContent,/登录 GitHub/);assert.equal(j.data.lists,0)
-  j.data.actor=42;await j.session();await j.select()
+  j.data.actor=42;j.data.admin=true;await j.session();assert.equal(j.data.adminReads,1);assert.equal(gear().getAttribute('href'),'/sample/repo/config/topic');await j.select()
   assert.equal(j.data.posts,0);await j.click('关闭');assert.equal(j.data.posts,0)
   await j.click('添加已有项目');await j.select();await j.click('确认参与')
-  assert.equal(j.data.posts,1);assert.match(j.dialog().textContent,/公开收录待确认/)
+  assert.equal(j.data.posts,1);assert.match(j.dialog().textContent,/项目已关联此主题/);assert.doesNotMatch(j.dialog().textContent,/公开收录待确认|主题关联不代表已获得参赛资格/);assert.equal(buttonWith(j.dialog(),'完成'),undefined);assert.ok(j.dialog().querySelector('button[aria-label="关闭"]'));await j.click('关闭');assert.equal(j.dialog(),null)
   assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+  j.data.adminPending=deferred();await j.session();assert.equal(gear(),null)
+  const pending=j.data.adminPending;j.data.adminPending=null;j.data.actor=null;await j.session()
+  pending.resolve(Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:'a'.repeat(40),mode:'commit',canSave:true}));await flush();assert.equal(gear(),null)
+  j.data.actor=42;j.data.admin='limited';await j.session();assert.equal(gear(),null)
+  const limited=j.data.adminReads;await j.session();assert.equal(j.data.adminReads,limited);assert.equal(gear(),null)
+  assert.equal(j.data.posts,1)
  }finally{await j.app.close()}
 })
 test('Topic unknown participation survives closing and is checked read-only without installation only by original actor',async()=>{

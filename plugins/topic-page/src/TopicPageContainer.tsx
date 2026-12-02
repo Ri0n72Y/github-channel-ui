@@ -6,6 +6,7 @@ import { reconcileTopicDraft, sameTopicConfigBase, type TopicConfigBase } from '
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
+import {resourcePath} from '../../repo-issues/src/target.mjs'
 import {retainSessionSnapshot} from '../../github-access/src/access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
 
@@ -41,6 +42,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const route: TopicRoute = { owner, repo }
   useEffect(()=>retainSessionSnapshot(),[owner,repo])
   const [revision, setRevision] = useState(0)
+  const snapshotRevision=useRef(-1)
   const [state, setState] = useState<ReadState>({
     snapshot: null, projects: [], loading: true, loadingMore: false,
     error: null, moreError: null, cursor: null, windowExhausted: false,
@@ -100,7 +102,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   if(state.snapshot)sourceText.current=state.snapshot.configText??''
   currentDraft.current={initialized:report.initialized,title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
-  const capabilityScope=JSON.stringify([owner,repo,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
+  const capabilityScope=JSON.stringify([owner,repo,actorId,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
   const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
   const reportScope:WriteCheckScope|null=stableActor(actorId)?{actor:actorId,owner,repo,kind:'topic-report'}:null
   const configScope:WriteCheckScope|null=configOnly&&stableActor(actorId)&&state.snapshot?{actor:actorId,owner,repo,kind:'topic-config',branch:state.snapshot.defaultBranch}:null
@@ -108,7 +110,9 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const configKey=configScope?JSON.stringify([reportKey,configScope.branch]):''
   const reportReady=!!reportKey&&reportChecked===reportKey&&!ledgerError.report
   const configReady=!!configKey&&configChecked===configKey&&!ledgerError.config
-  const canManage=canUseApp&&configReady&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
+  const verifiedCapability=canUseApp&&stableActor(actorId)&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
+  const canManage=configOnly&&configReady&&verifiedCapability
+  const settingsPath=!configOnly&&verifiedCapability?resourcePath(owner,repo,'config/topic'):null
   useEffect(()=>{
     setReportChecked('');setLedgerError(prev=>({...prev,report:''}))
     if(!reportScope)return
@@ -146,21 +150,28 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     }catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}))}
   }
   useEffect(()=>{if(state.snapshot&&!state.loading)checkPendingConfigBase(state.snapshot)},[configKey,configReady,state.snapshot,state.loading])
-  async function checkConfigCapability(){
+  async function checkConfigCapability(discovery=false){
     const snapshot=state.snapshot
-    if(!sessionCurrent.current||!authenticated||!configReady||!configScope||!snapshot||state.loading||checkingCapability||savingConfig||!api.getConfigCapability)return
-    capabilityAbort.current?.abort()
+    if(!sessionCurrent.current||!authenticated||!stableActor(actorId)||actor.current!==actorId||!snapshot||state.loading||checkingCapability||savingConfig||capabilityAbort.current||!api.getConfigCapability)return
+    if(discovery?configOnly||snapshotRevision.current!==revision||!resourcePath(owner,repo,'config/topic')||!!state.error:!configOnly||!configReady||!configScope)return
     const abort=new AbortController();capabilityAbort.current=abort
     setCapability(null);setCheckingCapability(true);setConfigPermissionError('')
     try{
-      const value=await api.getConfigCapability(route,abort.signal,configScope.actor)
+      const value=await api.getConfigCapability(route,abort.signal,actorId)
       if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
       if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
       setCapability({scope:capabilityScope,value})
-    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){setConfigPermissionError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery){setConfigPermissionError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}}
     finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
   }
-  useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>capabilityAbort.current?.abort()},[capabilityScope])
+  useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>{capabilityAbort.current?.abort();capabilityAbort.current=null}},[capabilityScope])
+  const discoveredScope=useRef('')
+  useEffect(()=>{
+    if(configOnly||!canUseApp||!stableActor(actorId)||!state.snapshot||snapshotRevision.current!==revision||state.loading||state.error||!api.getConfigCapability||
+      discoveredScope.current===capabilityScope||!resourcePath(owner,repo,'config/topic'))return
+    discoveredScope.current=capabilityScope
+    void checkConfigCapability(true)
+  },[configOnly,canUseApp,actorId,capabilityScope,state.loading,state.error,api])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -180,6 +191,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       try {
         meta = await api.getSnapshot({ owner, repo }, abort.signal, revision > 0)
         if (abort.signal.aborted) return
+        snapshotRevision.current=revision
         setState(prev => ({ ...prev, snapshot: meta }))
         const incomingConfigText = meta.configText
         setDraft(previous => reconcileTopicDraft(previous,incomingConfigText,draftDirty.current))
@@ -447,7 +459,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       draftDirty.current=true
       setDraft(next)
     }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
-    configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
+    settingsPath={settingsPath??undefined} configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
     configPending={savingConfig} configPermissionError={ledgerError.config||configPermissionError} configError={ledgerError.config||configError} configResult={configResult}
     configReceipt={configReceipt} writeCheckError={ledgerError.report|| (authenticated&&!actorId?'当前会话缺少已验证的稳定 GitHub 身份，暂不能提交。':'')}
     configUncertain={configUncertain}

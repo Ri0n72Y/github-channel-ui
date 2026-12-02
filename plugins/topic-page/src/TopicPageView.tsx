@@ -11,7 +11,7 @@ import type { TopicPageError, TopicRepository, TopicSnapshot, TopicConfigResult 
 import styles from './topic-page.module.css'
 
 export type TopicPageViewProps = {
-  participation?:ParticipationApi;
+  participation?:ParticipationApi; settingsPath?:string;
   configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
   projects: TopicRepository[]; loading: boolean;
   error: TopicPageError | null; windowExhausted: boolean;
@@ -66,7 +66,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     </main>
   }
   return <div className={styles.page}>
-    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot}/>}
+    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry} settingsPath={props.settingsPath}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot} settingsPath={props.settingsPath}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">
       <div className={styles.sectionHeading}>
         <div className={styles.feedTitle}><h2 id="topic-projects-heading">参与项目</h2></div>
@@ -102,10 +102,6 @@ export default function TopicPageView(props: TopicPageViewProps) {
     {props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
     {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">打开已创建 Issue</a></p>}
     {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
-    {props.configAllowed && props.snapshot && <details className={styles.configDisclosure}>
-      <summary>活动管理 · 项目配置</summary>
-      {editor}
-    </details>}
     {props.report.open && <TopicReportDialog
       returnFocusRef={reportButtonRef}
       title={props.report.title} body={props.report.body}
