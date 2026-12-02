@@ -1,14 +1,21 @@
 import {paramsFor,publicAccessFor,pathFor,readRepo,readText,teamFromVenture,reply,issueError,readFailureDetails} from './_repo-home-access.mjs'
-import {readProjectState,validVentureBranch,readBranchHead} from './_venture-source.mjs'
+import {projectReadView,projectReadEvidence} from './_project-read-evidence.mjs'
+import {readProjectState,requireProjectReady,validVentureBranch,readBranchHead} from './_venture-source.mjs'
 /** Public project identity/README are independent of Venture initialization. */
 export default {async fetch(request){
   if(request.method!=='GET')return reply({error:'Method not allowed'},405)
   try{
     const {owner,repo,branch:requested}=paramsFor(request)
+    const view=projectReadView(request,'repo-home',['readiness','members'],['owner','repo'])
     const access=await publicAccessFor(owner,repo,['contents','issues']),base=pathFor(owner,repo)
     const {data:info}=await readRepo(access,base)
     if(info?.private!==false||info.full_name?.toLowerCase()!==(owner+'/'+repo).toLowerCase()||!validVentureBranch(info.default_branch))
       return reply({error:'公开仓库元数据无法核验'},404)
+    if(view){
+      const source=await requireProjectReady(access,owner,repo,{metadata:info})
+      const readiness=projectReadEvidence(access,owner,repo,source)
+      return reply(view==='members'?{readiness,team:teamFromVenture(source)}:{readiness},200,access)
+    }
     const branch=new URL(request.url).searchParams.has('branch')?requested:info.default_branch
     // Reuse the actual default-branch response within this request only.
     const defaultPath=base+'/branches/'+encodeURIComponent(info.default_branch)

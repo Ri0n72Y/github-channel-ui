@@ -42,7 +42,7 @@ function upstream({grants={issues:'read',contents:'read'},installed=true,pages=[
  return {calls,handler:createIssuesHandler(),check(expectedPages,withToken=true){
   const prefix=[base,base+'/installation','/app/installations/17',
     ...(withToken?['/app/installations/17/access_tokens']:[])]
-  const gate=[base,base+'/branches/main',base+'/contents/venture.config.yaml',base+'/issues/12']
+  const gate=[base+'/branches/main',base+'/contents/venture.config.yaml',base+'/issues/12']
   assert.deepEqual(calls.map(c=>c.path),[...prefix,...gate,...expectedPages.map(()=>base+'/issues')])
   assert.ok(calls.every(c=>c.origin==='https://api.github.com'&&c.redirect==='manual'))
   assert.deepEqual(calls.filter(c=>c.method!=='GET').map(c=>[c.path,c.method,c.body]),withToken?

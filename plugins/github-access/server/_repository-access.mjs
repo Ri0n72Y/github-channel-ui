@@ -51,7 +51,10 @@ export async function repoFetch(fetcher, token, path, init = {}, missing = false
 }
 export async function readRepo(access, path, missing = false) {
   const headers = readAuthorizationHeaders(access, path)
-  if (access.repositoryAccess === 'unconfirmed' && path === pathFor(access.owner, access.repo)) {
+  if (access.repository && typeof access.owner==='string' && typeof access.repo==='string' &&
+      (access.repositoryAccess==='installed'||access.repositoryAccess==='unconfirmed') && path===pathFor(access.owner,access.repo) &&
+      access.repository.private===false && Number.isSafeInteger(access.repository.id) && access.repository.id>0 &&
+      access.repository.full_name?.toLowerCase()===(access.owner+'/'+access.repo).toLowerCase()) {
     return { data: access.repository, link: '' }
   }
   return repoFetch(access.fetcher, access.token, path, { headers }, missing)

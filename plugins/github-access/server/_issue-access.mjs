@@ -162,7 +162,7 @@ async function readAccess({
   // No App permission downgrade or blind token retry: publicly readable GitHub
   // resources can be fetched anonymously after the exact installation check.
   if (permissions.some(p => !['read', 'write'].includes(grants[p]))) {
-    return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'installed' }
+    return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'installed', ...(allowUnconfirmed?{repository:resolved.repository}:{}) }
   }
   const response = await makeRequest(fetcher,
     GH + '/app/installations/' + resolved.installationId + '/access_tokens', {
@@ -191,7 +191,7 @@ async function readAccess({
         result.repositories[0]?.id !== resolved.repositoryId)) {
     throw new IssueAccessError('Installation token repository scope mismatch', 502)
   }
-  return { token: result.token, fetcher, repositoryAccess: 'installed' }
+  return { token: result.token, fetcher, repositoryAccess: 'installed', ...(allowUnconfirmed?{owner,repo,repository:resolved.repository}:{}) }
 }
 
 export function issueReadAccess(options) { return readAccess(options, false) }

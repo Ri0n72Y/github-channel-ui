@@ -13,16 +13,17 @@ export interface RepoIssueState {
 }
 export interface RepoIssueStore {
   readonly api:Readonly<RepoIssuesApi>
+  readonly readyRead?:boolean
   readonly getSnapshot:()=>RepoIssueState
   readonly subscribe:(listener:()=>void)=>(()=>void)
-  readonly connect:(url:string)=>Promise<void>
+  readonly connect:(url:string,resetPrevious?:boolean)=>Promise<void>
   readonly select:(fullName:string)=>Promise<void>
   readonly refresh:()=>Promise<void>
   readonly cancel:()=>void
   readonly dispose:()=>void
 }
 /** @summary No global repo enumeration: the user supplies an exact GitHub URL per connection. */
-export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi):Readonly<RepoIssueStore>{
+export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,readyRead=api===repoIssuesApi):Readonly<RepoIssueStore>{
   const listeners=new Set<()=>void>()
   let snapshot:RepoIssueState=Object.freeze({repos:Object.freeze([]),selected:'',
     issues:Object.freeze([]),loading:false,error:'',availability:'target_required',
@@ -47,7 +48,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
   function current(request:{revision:number;signal:AbortSignal}){
     return request.revision===revision&&!request.signal.aborted
   }
-  async function connect(url:string){
+  async function connect(url:string,resetPrevious=false){
     const request=begin()
     const target=parseGitHubRepositoryUrl(url)
     if(!target){
@@ -56,11 +57,11 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
         availability:'invalid_target',actionUrl:null,targetUrl:''})
       return
     }
-    const sameTarget=snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
+    const sameTarget=!resetPrevious&&snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
     publish({...snapshot,...(sameTarget?{}:{repos:[],selected:'',issues:[]}),loading:true,error:'',
       availability:'checking',actionUrl:null,targetUrl:target.url})
     try{
-      const issues=await api.getIssues(target.owner,target.name,request.signal)
+      const issues=await (readyRead&&api.getReadyIssues?api.getReadyIssues:api.getIssues)(target.owner,target.name,request.signal)
       if(!current(request))return
       const repo={owner:target.owner,name:target.name,full_name:target.full_name}
       publish({...snapshot,repos:[repo],selected:repo.full_name,issues,
@@ -73,7 +74,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
         (status===408||status===429||status>=500)
       publish({...snapshot,...(retain?{}:{repos:[],selected:'',issues:[]}),loading:false,
         error:error instanceof Error?error.message:'仓库安装授权核验失败',
-        availability:retain?'stale':typeof issue.state==='string'?issue.state:'verification_error',
+        availability:retain?'stale':typeof issue.state==='string'&&(issue.state!=='project_unavailable'||status===409)?issue.state:'verification_error',
         actionUrl:typeof issue.actionUrl==='string'?issue.actionUrl:null})
     }
   }
@@ -92,7 +93,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi)
     cancel()
     listeners.clear()
   }
-  return Object.freeze({api,getSnapshot,subscribe,connect,select,refresh,cancel,dispose})
+  return Object.freeze({api,readyRead:readyRead&&!!api.getReadyIssues,getSnapshot,subscribe,connect,select,refresh,cancel,dispose})
 }
 declare module '@deepseek-ai/cordis' {
   interface Context {repoIssues:RepoIssuesService}

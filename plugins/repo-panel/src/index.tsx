@@ -5,7 +5,7 @@ import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink
 import { parseGitHubRepositoryUrl, resourcePath } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { repoAccessReason, loginHref } from '../../github-access/src/access'
-import { useParams, useLocation, useNavigate } from 'react-router'
+import { Navigate,useParams, useLocation, useNavigate } from 'react-router'
 import type { Context } from '@deepseek-ai/cordis'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { RepoIssueStore } from '../../repo-issues/src/index'
@@ -23,7 +23,9 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   const navigate=useNavigate()
   const routePath=owner&&repo?resourcePath(owner,repo,'issues'):null
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const s=owner&&repo&&snapshot.targetUrl.toLowerCase()!==('https://github.com/'+owner+'/'+repo).toLowerCase()
+  const [routeStarted,setRouteStarted]=useState('')
+  const currentRoute=owner&&repo?owner+'/'+repo:''
+  const s=owner&&repo&&((store.readyRead&&routeStarted!==currentRoute)||snapshot.targetUrl.toLowerCase()!==('https://github.com/'+owner+'/'+repo).toLowerCase())
     ? {...snapshot,repos:[],selected:'',issues:[],error:'',availability:'checking',actionUrl:null,targetUrl:'',loading:true}:snapshot
   // Only the verified current repository supplies list and publication navigation.
   const workspaceTarget=parseGitHubRepositoryUrl(s.targetUrl)
@@ -86,7 +88,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     return ()=>{verifyRevision.current++;verifyAbort.current?.abort()}
   },[session,s.availability,s.loading,s.selected,verifyUserAndRepo])
 
-  useEffect(()=>{verifyRevision.current++;verifyAbort.current?.abort();setVerification({status:'idle'});setInputError('');if(owner&&repo&&routePath) {const url='https://github.com/'+owner+'/'+repo;setRepositoryUrl(url);void store.connect(url)} return ()=>{store.cancel();verifyRevision.current++;verifyAbort.current?.abort()}},[store,owner,repo,routePath])
+  useEffect(()=>{verifyRevision.current++;verifyAbort.current?.abort();setVerification({status:'idle'});setInputError('');if(owner&&repo&&routePath) {const url='https://github.com/'+owner+'/'+repo;setRepositoryUrl(url);void store.connect(url,store.readyRead===true);setRouteStarted(owner+'/'+repo)} return ()=>{store.cancel();verifyRevision.current++;verifyAbort.current?.abort()}},[store,owner,repo,routePath])
   useEffect(()=>{
     const controller=new AbortController()
     setSession('checking')
@@ -106,6 +108,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     void store.refresh()
   }
   if(owner&&repo&&!routePath)return <UnsupportedRepositoryRoute/>
+  if(store.readyRead&&!s.loading&&s.availability==='project_unavailable'&&owner&&repo){const base=resourcePath(owner,repo);if(base)return <Navigate to={base} replace/>}
   return <div className={styles.shell}>
     <header><h1>LabourChain · 讨论列表</h1><div className={styles.actions}>
       {session === 'connected'
@@ -175,6 +178,7 @@ export const repoPanel = {
     function RepoPanelEntry() {
       const {owner='',repo=''}=useParams<'owner'|'repo'>()
       if(!resourcePath(owner,repo,'issues'))return <UnsupportedRepositoryRoute/>
+      if(store.readyRead)return <RepoPanel key={owner+'/'+repo} store={store}/>
       return <ProjectGate key={owner+'/'+repo} owner={owner} repo={repo}><RepoPanel store={store}/></ProjectGate>
     }
     ctx.effect(() => ctx.reactUI.registerPage({

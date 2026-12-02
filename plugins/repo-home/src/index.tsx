@@ -33,7 +33,7 @@ export function createRepoHomePlugin(api: RepoHomeApi = repoHomeApi,
       return <RepoHomePage key={owner + '/' + repo} api={api} theme={options.theme} issueApi={options.issueApi} creationApi={options.creationApi} creationFixture={options.creationFixture} configApi={options.configApi}/>
     }
     register('repo-home', '/:owner/:repo', HomeWithVisualTheme)
-    function MembersWithSession({api}:{api:RepoHomeApi}){return <MembersPage api={api} issueApi={options.issueApi}/>}
+    function MembersWithSession({api}:{api:RepoHomeApi}){return <MembersPage api={api} issueApi={options.issueApi} narrowRead={!options.projectApi&&!!api.getMembers}/>}
     register('repo-home-members', '/:owner/:repo/members', MembersWithSession)
     function ScopedMemberRegisterPage({api}:{api:RepoHomeApi}){return <MemberRegisterPage api={api} configApi={options.configApi??repoConfigApi} fixture={options.creationFixture}/>}
     register('repo-home-register', '/:owner/:repo/members/register', ScopedMemberRegisterPage)

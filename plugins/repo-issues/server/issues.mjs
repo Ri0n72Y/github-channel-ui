@@ -1,3 +1,4 @@
+import {projectReadView,projectReadEvidence} from '../../repo-home/server/_project-read-evidence.mjs'
 import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
 import {readRepo} from '../../github-access/server/_repository-access.mjs'
 import { publicIssueReadAccess, issueGitHubGet, issueResponse, issueError, IssueAccessError } from '../../github-access/server/_issue-access.mjs'
@@ -37,8 +38,10 @@ export function createIssuesHandler({ readAccess = publicIssueReadAccess,
         return json({ error: 'Provide an exact GitHub repository owner and name' }, 400)
       }
       try {
+        const view=projectReadView(request,'issues',['ready'],['owner','repo'])
         const access = await readAccess({ owner, repo, permissions: ['issues','contents'] })
         const project=await requireProjectReady(access,owner,repo,{read:projectRead})
+        const readiness=view?projectReadEvidence(access,owner,repo,project):null
         const issues = []
         const seen = new Set()
         for (let page = 1; page <= 5; page++) {
@@ -55,7 +58,7 @@ export function createIssuesHandler({ readAccess = publicIssueReadAccess,
             seen.add(issue.number)
             issues.push(issue)
           }
-          if (!HAS_NEXT.test(result.link)) return issueResponse({ issues }, '', access)
+          if (!HAS_NEXT.test(result.link)) return issueResponse(readiness?{issues,readiness}:{issues}, '', access)
         }
         throw new IssueAccessError('GitHub Issues exceed the verified 500-item read window', 409)
       } catch (error) {
