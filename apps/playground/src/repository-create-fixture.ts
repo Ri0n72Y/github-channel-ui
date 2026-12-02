@@ -5,6 +5,34 @@ export function createRepositoryCreationFixture(session:RequestFn,query:URLSearc
   return createRepositoryCreateApi(async(address,init={})=>{
     const u=new URL(String(address),'https://fixture.invalid'),method=init.method||'GET'
     if(u.pathname==='/api/github-session')return session('/api/github-session',init)
+    if(u.pathname==='/api/topic-page'&&method==='GET'){
+      if(u.searchParams.get('owner')!=='sample'||u.searchParams.get('repo')!=='repo')throw Error('Unknown activity fixture')
+      return Response.json({repository:{id:9000,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# 样例活动',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]})
+    }
+    if(u.pathname==='/api/topic-projects'&&method==='POST'){
+      const profile=await (await session('/api/github-session',init.signal?{signal:init.signal}:{})).json(),body=JSON.parse(String(init.body))
+      if(!profile.authenticated||body.actorId!==profile.user.id||body.expectedLogin!==profile.user.login||profile.accountInstallation?.state!=='installed'||
+        body.owner!=='sample'||body.repo!=='repo'||body.expectedTopic!=='labourchain'||body.sourceId!==9000||body.sourceHead!=='b'.repeat(40))
+        return Response.json({state:'rejected',error:'Fixture 核验失败',outcomeUnknown:false},{status:403})
+      const full=profile.user.login+'/'+body.name,lower=String(body.name).toLowerCase()
+      if(body.action==='preview_create_topic'){
+        if(query.get('createCase')==='grant')return Response.json({state:'administration_required',error:'Fixture：缺少 Administration grant',outcomeUnknown:false},{status:403})
+        return Response.json({state:'create_ready',sourceId:9000,sourceHead:'b'.repeat(40),topic:'labourchain',targetName:full.toLowerCase(),proof:'fixture-create-proof'})
+      }
+      if(body.action==='create_topic_repository'&&body.confirmed===true&&body.proof==='fixture-create-proof'){
+        if(query.get('createCase')==='conflict'||created.has(lower))return Response.json({state:'name_conflict',error:'该名称已被使用',outcomeUnknown:false},{status:422})
+        if(query.get('createCase')==='unknown')return Response.json({state:'unknown',error:'受控创建未知结果',outcomeUnknown:true},{status:502})
+        created.add(lower)
+        return Response.json({state:'created',repository:{id:4321,name:body.name,full_name:full,html_url:'https://github.com/'+full,
+          owner:{id:profile.user.id,login:profile.user.login,type:'User'},private:false,visibility:'public',has_issues:true,default_branch:'main'},
+          association:query.get('createCase')==='partial'?{state:'not_ready'}:{state:'ready',sourceId:9000,topic:'labourchain',names:[],proof:'fixture-join-proof'}},{status:201})
+      }
+      if(body.action==='join_created_repository'&&body.confirmed===true&&body.proof==='fixture-join-proof'&&body.targetId===4321&&created.has(lower)){
+        if(query.get('createCase')==='join-unknown')return Response.json({state:'unknown',error:'受控关联未知结果',outcomeUnknown:true},{status:502})
+        return Response.json({state:'associated',sourceId:9000,topic:'labourchain',target:{id:4321,owner:profile.user.login,repo:body.name,full_name:full,html_url:'https://github.com/'+full},registered:true,names:['labourchain']})
+      }
+      return Response.json({state:'rejected',error:'Fixture 确认无效',outcomeUnknown:false},{status:400})
+    }
     if(u.pathname==='/api/repos'&&method==='GET'){
       const owner=u.searchParams.get('owner'),name=u.searchParams.get('repo')
       return created.has(String(name).toLowerCase())?Response.json({state:'connected',repository:{owner,name,full_name:owner+'/'+name}}):Response.json({state:'repository_unavailable'})

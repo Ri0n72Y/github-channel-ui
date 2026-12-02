@@ -1,3 +1,5 @@
+import { Link } from 'react-router'
+import { topicCreationPath } from '../../repo-issues/src/target.mjs'
 import { useEffect,useRef,useState } from 'react'
 import { loginHref,officialActionUrl,appSessionMessage,type AppSession } from '../../github-access/src/access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
@@ -321,7 +323,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const title=result?'参与结果':preview?'确认参与':original?'核查上次参与':installed?'选择你的项目':'参与主题'
   const found=!!result&&projects.some(p=>p.id===result.target.id)
   return <>
-    {snapshot&&<TopicPageHead snapshot={snapshot} participation={valid?<button ref={button} className={styles.participateButton} type="button" onClick={openDialog}>参与主题</button>:undefined}/>}
+    {snapshot&&<TopicPageHead snapshot={snapshot} participation={valid?<>{!api.fixture&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>添加已有项目</button></>:undefined}/>}
     {open&&<div className={styles.dialogBackdrop+' '+styles.participationBackdrop}>
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="participation-heading" className={styles.dialog+' '+styles.participationDialog}>
         <h2 id="participation-heading" ref={heading} tabIndex={-1}>{title}</h2>

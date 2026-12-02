@@ -5,6 +5,9 @@ import { inspectInstallation, readPersonalActor, resolveInstalledRepository, Pro
 import { personalRepositoryEvidence, personalRepositoryPage } from '../../github-access/server/_personal-repositories.mjs'
 import { readParticipationSource } from './_topic-source.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
+import { creationPath,validCreationActor,validDescription,parseCreationReceipt } from '../../repository-create/src/domain.mjs'
+import { topicCreationPath } from '../../repo-issues/src/target.mjs'
+import { createVerifiedPersonalRepository } from '../../github-access/server/_repository-create.mjs'
 
 const TTL=10*60*1000
 const validId=n=>Number.isSafeInteger(n)&&n>0
@@ -55,6 +58,8 @@ function strictQuery(params,keys){
 }
 const sourceFields=['owner','repo','actorId']
 const targetFields=['targetOwner','targetRepo','targetId']
+const creationActions=['preview_create_topic','create_topic_repository','join_created_repository']
+const creationFields=['expectedTopic','sourceId','sourceHead','expectedLogin','name','description']
 export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date.now}={}){
   async function gh(path,token,init={}){
     return fetcher('https://api.github.com'+path,{...init,redirect:'manual',signal:AbortSignal.timeout(10000),
@@ -120,6 +125,28 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     if(!s.config||!topicName(s.config.topic)||!validId(s.repository.id))deny('活动参与条件无法确认',409,'source_changed')
     return s
   }
+  async function associate(s,chosen,actor,token,proof,onIssue,onReject,observed){
+    const path=repoPath(chosen.owner,chosen.repo),names=observed??await readTopics(path,token)
+    if(names.includes(s.config.topic))return reply(receipt(s,chosen,'already_associated',names))
+    if(!registered(s,chosen))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
+    if(names.length>=20)deny('项目已有20个主题，无法添加',409,'topic_limit')
+    if(proof.topics!==hash(ordered(names)))deny('项目主题已变化，请重新核实并确认',409,'topics_changed')
+      const expected=[...names,s.config.topic]
+      onIssue()
+      const response=await gh(path+'/topics',token,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({names:expected})})
+      if(response.status!==200){
+        if([401,403,404,422,429].includes(response.status)){onReject();throw await failure(response)}
+        deny('参与结果待确认，请先核查原项目',502,'unknown')
+      }
+      const result=parseTopics(await response.json(),response)
+      if(!expected.every(n=>result.includes(n)))deny('GitHub 返回的主题不完整，请核查',502,'unknown')
+      const verified=(await get(path,token)).data
+      if(!identity(verified,actor,chosen.owner,chosen.repo,chosen.id))deny('项目身份已变化，请核查',502,'unknown')
+      const after=await readTopics(path,token)
+      if(!expected.every(n=>after.includes(n)))deny('项目主题回读不一致，请核查',502,'unknown')
+      store.invalidate(s.repository.owner,s.repository.name)
+      return reply(receipt(s,chosen,'associated',after))
+  }
   return Object.freeze({async fetch(request){
     let issued=false
     try{
@@ -144,14 +171,24 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         const tokens=(await copy.text()).match(/"(?:[^"\\]|\\.)*"|[{}:,]/gs)||[]
         const keys=tokens.flatMap((v,i)=>v.startsWith('"')&&tokens[i+1]===':'?[JSON.parse(v)]:[])
         if(new Set(keys).size!==keys.length)deny('参与请求字段重复',400)
-        p=parsed.body;view='join_topic'
-        if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['action',...sourceFields,...targetFields,'proof','confirmed'].includes(k))||
+        p=parsed.body;view=creationActions.includes(p?.action)?p.action:'join_topic'
+        if(creationActions.includes(view)){
+          const keys=['action',...sourceFields,...creationFields,...(view==='preview_create_topic'?[]:['proof','confirmed']),...(view==='join_created_repository'?['targetId']:[])]
+          if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||Object.keys(p).some(k=>!keys.includes(k))||
+            !validCreationActor({id:p.actorId,login:p.expectedLogin})||!creationPath(p.expectedLogin,p.name)||!validDescription(p.description)||
+            !topicName(p.expectedTopic)||!validId(p.sourceId)||typeof p.sourceHead!=='string'||!(/^[a-f0-9]{40}$/i.test(p.sourceHead))||
+            view!=='preview_create_topic'&&(p.confirmed!==true||typeof p.proof!=='string'||!p.proof||p.proof.length>10000)||
+            view==='join_created_repository'&&!validId(p.targetId))deny('活动创建请求无效',400)
+        }else if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['action',...sourceFields,...targetFields,'proof','confirmed'].includes(k))||
           p.action!=='join_topic'||p.confirmed!==true||typeof p.proof!=='string'||p.proof.length>10000)deny('请明确确认参与',400)
       }else return reply({error:'Method not allowed',outcomeUnknown:false},405)
       if(!validTopicRepository(p.owner,p.repo)||!validId(p.actorId)||
-        view!=='participation_candidates'&&(!validTopicRepository(p.targetOwner,p.targetRepo)||!validId(p.targetId)))deny('参与请求参数无效',400)
+        !creationActions.includes(view)&&view!=='participation_candidates'&&(!validTopicRepository(p.targetOwner,p.targetRepo)||!validId(p.targetId)))deny('参与请求参数无效',400)
       const referer=request.headers.get('referer')
-      if(referer){
+      if(creationActions.includes(view)){
+        const expected=topicCreationPath(p.expectedTopic,p.owner,p.repo)
+        if(!expected||referer!==config.origin+expected)deny('活动创建页面已变化',403)
+      }else if(referer){
         const ref=new URL(referer)
         if(ref.origin!==config.origin||ref.pathname.replace(/\/$/,'').toLowerCase()!==('/topic/'+p.owner+'/'+p.repo).toLowerCase())deny('活动页面已变化',403)
       }
@@ -159,7 +196,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       if(!session?.token)deny('请先登录 GitHub',401,'unauthenticated')
       const token=session.token
       const actor=await readPersonalActor(token,fetcher)
-      if(actor.id!==p.actorId)deny('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
+      if(actor.id!==p.actorId||creationActions.includes(view)&&actor.login.toLowerCase()!==p.expectedLogin.toLowerCase())deny('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
       if(view==='participation_check'){
         const s=await fresh(p)
         if(Number(p.sourceId)!==s.repository.id||p.expectedTopic!==s.config.topic)deny('原活动主题已变化，请在 GitHub 核查',409,'source_changed')
@@ -172,6 +209,46 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         return reply(receipt(s,project(data),names.includes(s.config.topic)?'already_associated':'not_found',names))
       }
       const installation=await personal(actor)
+      if(creationActions.includes(view)){
+        const s=await fresh(p),stamp=sourceStamp(s),targetName=full(actor.login,p.name)
+        if(s.repository.id!==p.sourceId||s.headSha!==p.sourceHead||s.config.topic!==p.expectedTopic||targetName===stamp.name)
+          deny('活动信息已更新，请重新确认',409,'source_changed')
+        if(!registered(s,{full_name:targetName}))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
+        const binding={actor:actor.id,session:fingerprint(token),source:stamp,targetName,description:hash(p.description)}
+        if(view==='preview_create_topic'){
+          return reply({state:'create_ready',sourceId:s.repository.id,sourceHead:s.headSha,topic:s.config.topic,targetName,
+            proof:seal({...binding,exp:clock()+TTL},'topic-create',config.key)})
+        }
+        const proof=unseal(p.proof,view==='create_topic_repository'?'topic-create':'topic-create-join',config.key)
+        if(!proof||!Number.isSafeInteger(proof.exp)||proof.exp<=clock()||!Object.entries(binding).every(([key,value])=>same(proof[key],value)))
+          deny('确认已过期或不匹配，请重新选择',403,'invalid_proof')
+        if(view==='create_topic_repository'){
+          // After the real 201, keep the creation receipt even if the independent association preflight fails.
+          issued=true
+          const response=await createVerifiedPersonalRepository(actor,token,p,gh)
+          if(response.status!==201)return response
+          const result=await response.json(),repository=parseCreationReceipt(result?.repository,actor,p.name)
+          if(result?.state!=='created'||!repository||repository.id===s.repository.id)return reply({state:'unknown',error:'创建结果待确认',outcomeUnknown:true},502)
+          const created={state:'created',repository}
+          try{
+            const current=await fresh(p)
+            if(!same(stamp,sourceStamp(current))||clock()>=proof.exp)throw Error('source changed')
+            const currentActor=await readPersonalActor(token,fetcher)
+            if(currentActor.id!==actor.id||currentActor.login.toLowerCase()!==actor.login.toLowerCase())throw Error('actor changed')
+            const grant=await personal(currentActor)
+            const chosen=await target(currentActor,token,grant,{targetOwner:repository.owner.login,targetRepo:repository.name,targetId:repository.id},current)
+            const names=await readTopics(repoPath(chosen.owner,chosen.repo),token)
+            if(!names.includes(s.config.topic)&&names.length>=20)throw Error('topic limit')
+            return reply({...created,association:{state:'ready',sourceId:s.repository.id,topic:s.config.topic,names,
+              proof:seal({...binding,targetId:repository.id,topics:hash(ordered(names)),exp:proof.exp},'topic-create-join',config.key)}},201)
+          }catch{
+            return reply({...created,association:{state:'not_ready'}},201)
+          }
+        }
+        if(proof.targetId!==p.targetId)deny('新建项目身份不匹配',403,'invalid_proof')
+        const chosen=await target(actor,token,installation,{targetOwner:actor.login,targetRepo:p.name,targetId:p.targetId},s)
+        return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false})
+      }
       if(view==='participation_candidates'){
         if(p.page!==undefined&&!/^[1-5]$/.test(p.page))deny('项目分页超出范围',400)
         const page=Number(p.page||1)
@@ -203,21 +280,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           target:{id:chosen.id,name:chosen.full_name.toLowerCase()},topics:hash(ordered(names)),exp:clock()+TTL},'topic-participation',config.key)})
       }
       if(proof.topics!==hash(ordered(names)))deny('项目主题已变化，请重新核实并确认',409,'topics_changed')
-      const expected=[...names,s.config.topic]
-      issued=true
-      const response=await gh(path+'/topics',token,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({names:expected})})
-      if(response.status!==200){
-        if([401,403,404,422,429].includes(response.status)){issued=false;throw await failure(response)}
-        deny('参与结果待确认，请先核查原项目',502,'unknown')
-      }
-      const result=parseTopics(await response.json(),response)
-      if(!expected.every(n=>result.includes(n)))deny('GitHub 返回的主题不完整，请核查',502,'unknown')
-      const verified=(await get(path,token)).data
-      if(!identity(verified,actor,chosen.owner,chosen.repo,chosen.id))deny('项目身份已变化，请核查',502,'unknown')
-      const after=await readTopics(path,token)
-      if(!expected.every(n=>after.includes(n)))deny('项目主题回读不一致，请核查',502,'unknown')
-      store.invalidate(p.owner,p.repo)
-      return reply(receipt(s,chosen,'associated',after))
+      return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false},names)
     }catch(error){
       if(issued)return reply({state:'unknown',error:'参与结果待确认。请先核查项目主题，避免重复提交。',outcomeUnknown:true},502)
       const status=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:502

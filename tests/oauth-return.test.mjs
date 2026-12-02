@@ -88,3 +88,12 @@ test('#115 OAuth canonicalizes only static route segments and preserves reposito
   ]) assert.equal(validLoginReturnPath(input),'/',input)
 })
 
+
+test('activity creation OAuth return accepts only the canonical three-parameter route',()=>{
+ const path='/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo'
+ assert.equal(validLoginReturnPath(path),path)
+ const key=randomBytes(32),flow=newFlow(key,path)
+ assert.equal(readFlow(new Request('https://example.test/api/github-callback',{headers:{cookie:FLOW_COOKIE+'='+flow.cookie}}),key,flow.state)?.returnPath,path)
+ for(const value of [path+'&next=evil',path+'&topic=other',path.replace('topic=','Topic='),path.replace('labourchain','LabourChain'),path.replace('repo','%72epo'),path+'#x',path+'\n',path.replace('sourceRepo=repo','sourceRepo=..'),'/repository-create?sourceOwner=sample&sourceRepo=repo&topic=labourchain'])
+  assert.equal(validLoginReturnPath(value),'/')
+})

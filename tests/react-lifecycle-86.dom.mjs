@@ -3482,11 +3482,11 @@ async function participationJourney(state={}){
 test('Topic participation is explicit, cancel is read-only and association is not search inclusion',async()=>{
  const j=await participationJourney({actor:null})
  try{
-  assert.equal(j.data.lists,0);await j.click('参与主题')
+  assert.equal(j.data.lists,0);assert.ok(j.app.host.querySelector('a[href="/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo"]'));await j.click('添加已有项目')
   assert.match(j.dialog().textContent,/登录 GitHub/);assert.equal(j.data.lists,0)
   j.data.actor=42;await j.session();await j.select()
   assert.equal(j.data.posts,0);await j.click('关闭');assert.equal(j.data.posts,0)
-  await j.click('参与主题');await j.select();await j.click('确认参与')
+  await j.click('添加已有项目');await j.select();await j.click('确认参与')
   assert.equal(j.data.posts,1);assert.match(j.dialog().textContent,/公开收录待确认/)
   assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
  }finally{await j.app.close()}
@@ -3494,9 +3494,9 @@ test('Topic participation is explicit, cancel is read-only and association is no
 test('Topic unknown participation survives closing and is checked read-only without installation only by original actor',async()=>{
  const j=await participationJourney({unknown:true})
  try{
-  await j.click('参与主题');await j.select();await j.click('确认参与')
+  await j.click('添加已有项目');await j.select();await j.click('确认参与')
   assert.equal(j.data.posts,1);assert.equal(j.readWriteCheck(j.scope).state,'pending')
-  await j.click('关闭');j.data.actor=43;j.data.installation='not_installed';await j.session();await j.click('参与主题')
+  await j.click('关闭');j.data.actor=43;j.data.installation='not_installed';await j.session();await j.click('添加已有项目')
   assert.equal(buttonWith(j.app.host,'核查原参与结果'),undefined)
   j.data.actor=42;await j.session();assert.ok(buttonWith(j.app.host,'核查原参与结果'))
   await j.click('核查原参与结果');assert.equal(j.data.checks,1);assert.equal(j.data.posts,1)
@@ -3521,7 +3521,7 @@ test('participation malformed browser responses keep pending and prevent same op
  ]){
   const j=await participationJourney({postResponse})
   try{
-   await j.click('参与主题');await j.select();await j.click('确认参与')
+   await j.click('添加已有项目');await j.select();await j.click('确认参与')
    assert.equal(j.readWriteCheck(j.scope).state,'pending')
    assert.equal(j.data.posts,1);assert.ok(buttonWith(j.app.host,'核查原参与结果'))
    await j.click('选择其他独立操作');const before=j.data.previews;await j.select()
@@ -3533,7 +3533,7 @@ test('participation malformed browser responses keep pending and prevent same op
 test('participation verified rejection allows fresh selection without leaving an unknown lock',async()=>{
  const j=await participationJourney({postResponse:()=>Response.json({state:'topics_changed',error:'主题已变化',outcomeUnknown:false},{status:409})})
  try{
-  await j.click('参与主题');await j.select();await j.click('确认参与')
+  await j.click('添加已有项目');await j.select();await j.click('确认参与')
   assert.equal(j.readWriteCheck(j.scope),null);assert.equal(j.data.posts,1)
   j.data.postResponse=null;await j.select();assert.equal(j.data.posts,1)
   await j.click('确认参与');assert.equal(j.data.posts,2);assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
@@ -3546,7 +3546,7 @@ test('participation failed original check does not block independent stable-ID t
   const record={state:'pending',source:'https://github.com/member/old-project-name',priorTopics:['existing']}
   j.putWriteCheck(old,record)
   try{
-   await j.click('参与主题');assert.ok(j.dialog().querySelector('a[href="'+record.source+'"]'))
+   await j.click('添加已有项目');assert.ok(j.dialog().querySelector('a[href="'+record.source+'"]'))
    await j.click('核查原参与结果');assert.equal(j.data.checks,1);assert.deepEqual(j.readWriteCheck(old),record)
    await j.click('选择其他独立操作')
    assert.ok(j.dialog().querySelector('a[href="'+record.source+'"]'))
@@ -3566,7 +3566,7 @@ test('participation failed original check does not block independent stable-ID t
 test('participation pending inserted after preview is checked before POST even under old target name',async()=>{
  const j=await participationJourney()
  try{
-  await j.click('参与主题');await j.select()
+  await j.click('添加已有项目');await j.select()
   const old={...j.scope,targetRepo:'previous-name'}
   const record={state:'pending',source:'https://github.com/member/previous-name',priorTopics:['existing']}
   j.putWriteCheck(old,record)
