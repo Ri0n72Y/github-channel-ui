@@ -13,3 +13,5 @@ export { default as RepoAccessNotice, RepoAccessRequestProvider } from '../githu
 export { repoAccessReason, officialActionUrl, inspectRepoAccess, loginHref, readSessionStatus, readAppSession, parseAppSession, appSessionMessage, type AppSession } from '../github-access/src/access'
 export { repositoryCreate, createRepositoryCreatePlugin } from '../repository-create/src/index'
 export { subscribeSessionChanged } from '../shared/src/session-change'
+export { default as MyProjectsList } from '../github-access/src/MyProjectsList'
+export { createPersonalProjectsApi, personalProjectsApi, type PersonalProjectsApi, type PersonalProject, type PersonalProjectsPage } from '../github-access/src/personal-projects'
