@@ -3,6 +3,7 @@ import {subscribeSessionChanged} from '../../shared/src/session-change'
 import {Navigate} from 'react-router'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
+import {requestState,requestStatus} from '../../shared/src/browser-http'
 import {repoHomeApi,type RepoHomeApi} from './service'
 
 const Readiness=createContext(true)
@@ -10,7 +11,7 @@ export const useProjectReady=()=>useContext(Readiness)
 /** Keep interactive routes unavailable until current product state is verified.
  * Never use the route guard as a substitute for server-side authorization. */
 export default function ProjectGate({owner,repo,api=repoHomeApi,keepMounted=false,children}:{
-  owner:string;repo:string;api?:Pick<RepoHomeApi,'getHome'>;children:ReactNode;keepMounted?:boolean
+  owner:string;repo:string;api?:Pick<RepoHomeApi,'getHome'|'getReadiness'>;children:ReactNode;keepMounted?:boolean
 }){
   const [revision,setRevision]=useState(0)
   const scope=JSON.stringify([owner,repo,revision])
@@ -20,10 +21,18 @@ export default function ProjectGate({owner,repo,api=repoHomeApi,keepMounted=fals
   useEffect(()=>subscribeSessionChanged(()=>{active.current?.abort();setRevision(n=>n+1)}),[])
   useEffect(()=>{
     const abort=new AbortController();active.current=abort
+    if(api.getReadiness){
+      void api.getReadiness(owner,repo,abort.signal).then(value=>{
+        if(!abort.signal.aborted)setResult({scope,state:'ready',installed:value.repositoryAccess==='installed'})
+      }).catch(error=>{
+        if(!abort.signal.aborted)setResult({scope,state:requestStatus(error)===409&&requestState(error)==='project_unavailable'?'unavailable':'error',installed:false})
+      })
+      return()=>abort.abort()
+    }
     void api.getHome(owner,repo,'',abort.signal).then(value=>{
       if(abort.signal.aborted)return
       if(value.repository.full_name.toLowerCase()!==(owner+'/'+repo).toLowerCase())throw Error('项目身份未确认')
-      setResult({scope,state:value.venture?.state==='ready'?'ready':'unavailable',installed:value.repositoryAccess==='installed'})
+      setResult({scope,state:value.venture?.state==='ready'?'ready':value.venture?.state==='error'?'error':'unavailable',installed:value.repositoryAccess==='installed'})
     }).catch(()=>{if(!abort.signal.aborted)setResult({scope,state:'error',installed:false})})
     return()=>abort.abort()
   },[api,owner,repo,scope])

@@ -1,4 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
+import {parseProjectReadEvidence,type ProjectReadEvidence} from './project-read-evidence'
 import type { Member } from './domain.mjs'
 import {validCreationBranch} from '../../repository-create/src/domain.mjs'
 import {safeVentureCover} from './venture-domain.mjs'
@@ -28,7 +29,10 @@ export type MemberCapability = { readonly user: { readonly login: string; readon
 export type MemberSubmitResult = { readonly status: 'committed' | 'pending_pr';
   readonly url: string; readonly sha: string; readonly requestedBy: string }
 
+export type MemberReadData=ReadEvidence & Pick<RepoHomeData,'team'|'venture'>
 export interface RepoHomeApi {
+  readonly getReadiness?:(owner:string,repo:string,signal:AbortSignal)=>Promise<ProjectReadEvidence>
+  readonly getMembers?:(owner:string,repo:string,signal:AbortSignal)=>Promise<MemberReadData>
   readonly getHome: (owner: string, repo: string, branch: string, signal: AbortSignal) => Promise<RepoHomeData>
   readonly getFeed: (owner: string, repo: string, page: number, signal: AbortSignal,
     labelFilter?: readonly string[]) => Promise<RepoFeedPage>
@@ -176,6 +180,18 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
     const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,branch?{branch}:{}),signal)
     return withRepositoryAccess(parseHome(body,owner,repo),repositoryAccess(response))
   }
+  async function getReadiness(owner:string,repo:string,signal:AbortSignal){
+    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{view:'readiness'}),signal)
+    const value=responseObject(body)
+    if(Object.keys(value).some(k=>k!=='readiness'))throw repoHomeError('项目读取响应无效',502)
+    return parseProjectReadEvidence(value.readiness,owner,repo,response)
+  }
+  async function getMembers(owner:string,repo:string,signal:AbortSignal):Promise<MemberReadData>{
+    const {body,response}=await readResponse(request,'/api/repo-home?'+params(owner,repo,{view:'members'}),signal)
+    const value=responseObject(body),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
+    if(Object.keys(value).some(k=>!['readiness','team'].includes(k)))throw repoHomeError('成员读取响应无效',502)
+    return withRepositoryAccess({venture:readiness.project,team:parseTeam(value.team)},readiness.repositoryAccess)
+  }
   async function getFeed(owner:string,repo:string,page:number,signal:AbortSignal,
     labels:readonly string[]=[]){
     if(page!==1||labels.length)throw repoHomeError('运营动态不支持任意分页或标签',400)
@@ -217,6 +233,6 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
         502, { outcomeUnknown: true })
     }
   }
-  return Object.freeze({getHome,getFeed,getCapability,register})
+  return Object.freeze({getHome,getReadiness,getMembers,getFeed,getCapability,register})
 }
 export const repoHomeApi=createRepoHomeApi()

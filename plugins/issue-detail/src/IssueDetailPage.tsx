@@ -7,7 +7,7 @@ import { appSessionMessage, loginHref } from '../../github-access/src/access'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useHref, useLocation, useParams } from 'react-router'
+import { Navigate,useHref, useLocation, useParams } from 'react-router'
 import { formatLabourComment, summarizeIssueComments, validIssueTarget } from './domain.mjs'
 import { COMMENT_LIMIT, buildCommentReply, createQuoteReply, commentPermalink } from './quote-reply.mjs'
 import { loadIssueContent } from './load-issue.mjs'
@@ -24,7 +24,7 @@ type FormKind = 'comment' | 'labour'
 type Load = {
   key: string; loading: boolean; refreshing: boolean; issue: GithubIssue | null; comments: GithubComment[];
   page: number; hasMore: boolean; fetchingMore: boolean;
-  lastRead: string; error: { message: string; status: number } | null; pageError: string
+  lastRead: string; error: { message: string; status: number;state?:string } | null; pageError: string
 }
 const empty: Load = { key: '', loading: true, refreshing: false, issue: null, comments: [], page: 0, hasMore: false,
   fetchingMore: false, lastRead: '', error: null, pageError: '' }
@@ -43,7 +43,7 @@ function safeGitHubUrl(value: unknown): string | null {
 }
 function asIssueError(error: unknown) {
   return {message: error instanceof Error ? error.message : '请求失败',
-    status: issueRequestStatus(error)}
+    status: issueRequestStatus(error),state:requestState(error)}
 }
 function uniqueComments(items: readonly GithubComment[]) {
   const seen = new Set<number>()
@@ -56,8 +56,8 @@ function sameLabourDraft(a:LabourDraft,b:LabourDraft){
 }
 
 /** @summary Orchestrate URL-bound Issue requests, OAuth checks and writes; prepare data for the pure View. */
-export default function IssueDetailPage({ service }: { service: IssueDetailApi }) {
-  const projectReady=useProjectReady()
+export default function IssueDetailPage({ service,initialRead=false }: { service: IssueDetailApi;initialRead?:boolean }) {
+  const gateReady=useProjectReady(),wasReady=useRef(false)
   const { owner, repo, number } = useParams<'owner' | 'repo' | 'number'>()
   const location = useLocation()
   const [state, setState] = useState<Load>(empty)
@@ -132,6 +132,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
 
   const readInstalled=values.detail==='installed'&&values.comments==='installed'&&!accessReason
   const readUncertain=Object.values(values).includes('unknown')
+  const projectReady=gateReady&&(!initialRead||state.key===routeKey&&!!state.issue&&!state.loading&&!state.refreshing&&!state.error&&values.detail!==undefined&&values.comments!==undefined)
 
   useEffect(() => {
     const current = ++revision.current
@@ -143,7 +144,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     pageInFlight.current = null
     const abort = new AbortController()
     controller.current = abort
-    if(!projectReady)return()=>{abort.abort();revision.current++}
+    if(!gateReady)return()=>{abort.abort();revision.current++}
     // Keep the mounted reading surface and its scroll position during same-Issue refresh.
     setState(previous => previous.key === routeKey && previous.issue
       ? { ...previous, refreshing: true, fetchingMore: false }
@@ -156,7 +157,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
     void (async () => {
       try {
         // Generic Issue reading must not depend on Channel configuration.
-        const loaded = await loadIssueContent(service, owner, repo, numberValue, abort.signal)
+        const loaded = initialRead&&service.getInitial?await service.getInitial(owner,repo,numberValue,abort.signal):await loadIssueContent(service, owner, repo, numberValue, abort.signal)
         if (!loaded) throw issueRequestError('该地址不是有效的 GitHub Issue', 404)
         const { issue, first } = loaded
         if (current !== revision.current || abort.signal.aborted) return
@@ -174,6 +175,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
           hasMore = next.hasMore
         }
         if (current !== revision.current || abort.signal.aborted) return
+        wasReady.current=true
         observe('detail',issue.repositoryAccess)
         observe('comments',commentEvidence)
         if(published && publishedRefresh.current===published){setNotices(previous=>{
@@ -198,7 +200,7 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
       }
     })()
     return () => { abort.abort(); writeInFlight.current?.abort.abort(); revision.current++ }
-  }, [service, owner, repo, number, valid, numberValue, routeKey, reload, report, observe, projectReady])
+  }, [service, owner, repo, number, valid, numberValue, routeKey, reload, report, observe, gateReady,initialRead])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -527,7 +529,9 @@ export default function IssueDetailPage({ service }: { service: IssueDetailApi }
   const accessNotice=accessReason&&owner&&repo?<RepoAccessNotice owner={owner} repo={repo}
     reason={accessReason} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:
     owner&&repo&&(readOnly||readUncertain)&&issue?<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:null
-  if(!projectReady)return null
+  if(!gateReady)return null
+  const homePath=resourcePath(owner||'',repo||'')
+  if(initialRead&&!wasReady.current&&state.key===routeKey&&state.error?.status===409&&state.error.state==='project_unavailable'&&homePath)return <Navigate to={homePath} replace/>
   return <IssueDetailView key={routeKey} model={model} actions={actions} accessNotice={accessNotice}
     accessBlocked={Boolean(accessReason)} paginationBlocked={Boolean(accessReason||state.error)}/>
 }

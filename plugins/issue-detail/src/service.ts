@@ -1,4 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
+import { parseProjectReadEvidence,type ProjectReadEvidence } from '../../repo-home/src/project-read-evidence'
 import { readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
 export interface GithubIssue extends ReadEvidence {
   readonly number:number; readonly title:string; readonly body:string|null
@@ -24,7 +25,9 @@ export type GithubVerification = {
 import { browserRequest, readResponse, record, requestFailure, requestStatus,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
+export type InitialIssueRead={issue:GithubIssue;first:ReadEvidence & {readonly items:readonly GithubComment[];readonly hasMore:boolean};readiness:ProjectReadEvidence}
 export interface IssueDetailApi {
+  readonly getInitial?:(owner:string,repo:string,number:number,signal:AbortSignal)=>Promise<InitialIssueRead>
   readonly getIssue:(owner:string,repo:string,number:number,signal:AbortSignal)=>Promise<GithubIssue>
   readonly getConfig:(owner:string,repo:string,signal:AbortSignal)=>Promise<string>
   readonly getComments:(owner:string,repo:string,number:number,page:number,signal:AbortSignal)=>
@@ -120,6 +123,18 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number),signal)
     return withRepositoryAccess({...parseIssue(body),...(response.headers.get('X-LabourChain-Operations-Source')==='1'?{operationsSource:true}:{})},repositoryAccess(response))
   }
+  async function getInitial(owner:string,repo:string,number:number,signal:AbortSignal):Promise<InitialIssueRead>{
+    const {body,response}=await readResponse(request,'/api/issue-detail'+query(owner,repo,number)+'&view=initial',signal)
+    const data=responseObject(body),readiness=parseProjectReadEvidence(data.readiness,owner,repo,response)
+    const issue=parseIssue(data.issue),first=responseObject(data.firstComments)
+    if(issue.number!==number||issue.pull_request||issue.html_url.toLowerCase()!==('https://github.com/'+owner+'/'+repo+'/issues/'+number).toLowerCase()||
+      typeof data.operationsSource!=='boolean'||first.page!==1||typeof first.hasMore!=='boolean'||!Array.isArray(first.items)||first.items.length>100||
+      Object.keys(data).some(k=>!['readiness','issue','operationsSource','firstComments'].includes(k))||
+      Object.keys(first).some(k=>!['items','page','hasMore'].includes(k)))
+      throw issueRequestError('Issue 首读响应无法确认',502)
+    return {readiness,issue:withRepositoryAccess({...issue,operationsSource:data.operationsSource},readiness.repositoryAccess),
+      first:withRepositoryAccess({items:first.items.map(parseComment),hasMore:first.hasMore},readiness.repositoryAccess)}
+  }
   async function getConfig(owner:string,repo:string,signal:AbortSignal){
     const {body}=await readResponse(request,'/api/issue-config'+query(owner,repo),signal)
     const config=responseObject(body)
@@ -149,6 +164,6 @@ export function createIssueDetailApi(request:RequestFn=browserRequest):Readonly<
     })
     return parseComment(responseObject(body).comment)
   }
-  return Object.freeze({getIssue,getConfig,getComments,getSession,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),verify,postComment})
+  return Object.freeze({getInitial,getIssue,getConfig,getComments,getSession,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),verify,postComment})
 }
 export const issueDetailApi=createIssueDetailApi()

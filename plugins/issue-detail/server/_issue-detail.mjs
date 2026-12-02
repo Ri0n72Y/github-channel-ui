@@ -24,7 +24,7 @@ export default {
         const first=await issueGitHubGet(access,path+'/comments?per_page=100&page=1')
         if(!Array.isArray(first.data)||first.data.length>100)throw new IssueAccessError('Invalid comments response',502)
         return issueResponse({readiness,issue:data,operationsSource:project.config.updates===number,
-          firstComments:{items:first.data,page:1,hasMore:/<[^>]+>;\\s*rel="next"/i.test(first.link)}},'',access)
+          firstComments:{items:first.data,page:1,hasMore:/<[^>]+>;\s*rel="next"/i.test(first.link)}},'',access)
       }
       const response=issueResponse(data, '', access)
       if(project.config.updates===number)response.headers.set('X-LabourChain-Operations-Source','1')
