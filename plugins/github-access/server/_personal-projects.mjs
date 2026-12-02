@@ -29,7 +29,7 @@ export function createPersonalProjectsHandler({fetcher=(...args)=>fetch(...args)
       if(p.get('view')!=='personal_projects'||[...new Set(p.keys())].some(k=>!['view','actorId','page'].includes(k)||p.getAll(k).length!==1)||
         !/^[1-9]\d*$/.test(p.get('actorId')||'')||!Number.isSafeInteger(Number(p.get('actorId')))||!(/^[1-5]$/.test(p.get('page')||'')))
         reject('个人项目请求参数无效',400)
-      let config;try{config=oauthConfig()}catch{reject('GitHub 登录尚未配置',503,'read_failed')}
+      let config;try{config=oauthConfig(request)}catch{reject('GitHub 登录尚未配置',503,'read_failed')}
       const origin=request.headers.get('origin'),referer=request.headers.get('referer')
       let refOrigin;try{if(referer!==null)refOrigin=new URL(referer).origin}catch{reject('请求来源无效',403)}
       if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site'||origin!==null&&origin!==config.origin||

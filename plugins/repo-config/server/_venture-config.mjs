@@ -1,5 +1,5 @@
 import { randomBytes, createHash } from 'node:crypto'
-import { readSession, oauthConfig, seal, unseal } from '../../github-access/server/_oauth.mjs'
+import { readSession, oauthCredentials, seal, unseal } from '../../github-access/server/_oauth.mjs'
 import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError, requirePersonalInstallation, assertSamePersonalActor } from '../../github-access/server/_installation-probe.mjs'
 import { writeContext } from '../../github-access/server/_issue-interaction.mjs'
 import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } from '../../github-access/server/_issue-access.mjs'
@@ -340,7 +340,7 @@ export async function saveVenture(args,actor,cap,current,text,{writeToken=args.t
 }
 function receiptFor(args,actor,issue,operation){
   return seal({repositoryId:actor.repositoryId,actorId:actor.user.id,owner:args.owner.toLowerCase(),repo:args.repo.toLowerCase(),
-    issueId:issue.id,number:issue.number,operation,branch:args.branch,exp:Date.now()+3600000},'venture-init',oauthConfig().key)
+    issueId:issue.id,number:issue.number,operation,branch:args.branch,exp:Date.now()+3600000},'venture-init',oauthCredentials().key)
 }
 function validateInitIssue(found,args,actor,operation){
   if(!found?.issue||found.raw.user?.id!==actor.user.id||typeof found.raw.body!=='string'||
@@ -386,7 +386,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     if(!positive(body.issueNumber))deny('请提供已核查的运营 Issue 编号',409,'source_invalid')
     issue=validateInitIssue(await inspectIssue(args,body.issueNumber),args,actor,operation)
     if(body.receipt!==undefined){
-      const value=unseal(body.receipt,'venture-init',oauthConfig().key)
+      const value=unseal(body.receipt,'venture-init',oauthCredentials().key)
       if(!value||value.exp<=Date.now()||value.repositoryId!==actor.repositoryId||value.actorId!==actor.user.id||
         value.owner!==args.owner.toLowerCase()||value.repo!==args.repo.toLowerCase()||value.operation!==operation||
         value.issueId!==issue.id||value.number!==issue.number||value.branch!==current.branch)deny('初始化凭证已失效或不匹配，请重新核查',409)

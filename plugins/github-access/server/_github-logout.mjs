@@ -9,7 +9,7 @@ export function createGithubLogoutHandler({ config = oauthConfig } = {}) {
       if (request.method !== 'POST') return Response.json({ error: 'Method not allowed' },
         { status: 405, headers })
       let origin
-      try { origin = config().origin }
+      try { origin = config(request).origin }
       catch { return Response.json({ error: 'GitHub logout unavailable' },
         { status: 503, headers }) }
       const requestOrigin = request.headers.get('origin')

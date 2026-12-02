@@ -13,7 +13,7 @@ export default {
     const headers = oauthHeaders()
     let config
     try {
-      config = oauthConfig()
+      config = oauthConfig(request)
     } catch {
       return fail(503, 'GitHub login is not configured', headers)
     }
@@ -24,20 +24,20 @@ export default {
     const params = new URL(request.url).searchParams
     if (params.has('error')) return fail(400, 'GitHub authorization was denied', headers)
     const code = params.get('code')
-    const flow = readFlow(request, config.key, params.get('state'))
+    const flow = readFlow(request, config.key, params.get('state'),config.origin)
     if (!flow || !code || !/^[A-Za-z0-9_-]{1,512}$/.test(code)) {
       return fail(400, 'Invalid or expired GitHub login attempt', headers)
     }
 
     try {
       const response = await fetch('https://github.com/login/oauth/access_token', {
-        method: 'POST',
+        method: 'POST', redirect:'error',
         headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           client_id: config.clientId,
           client_secret: config.clientSecret,
           code,
-          redirect_uri: config.callbackUrl,
+          redirect_uri: flow.redirectUri,
           code_verifier: flow.verifier,
         }),
         signal: AbortSignal.timeout(10000),
@@ -48,9 +48,9 @@ export default {
         return fail(502, 'GitHub token exchange failed', headers)
       }
 
-      headers.append('Set-Cookie', sessionCookie(result.access_token, result.expires_in, config.key))
+      headers.append('Set-Cookie', sessionCookie(result.access_token, result.expires_in, config.key,config.origin))
       headers.append('Set-Cookie', cookieHeader(FLOW_COOKIE, '', 0))
-      headers.set('Location', config.origin + validLoginReturnPath(flow.returnPath))
+      headers.set('Location', validLoginReturnPath(flow.returnPath))
       return new Response(null, { status: 303, headers })
     } catch {
       return fail(502, 'GitHub login failed', headers)

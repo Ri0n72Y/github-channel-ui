@@ -269,7 +269,7 @@ async function readCapability(request,fetcher,installationResolver){
   if(url.searchParams.get('capability')!=='1')return reply({error:'Method not allowed'},405)
   if(!validTopicRepository(owner,repo))return reply({state:'rejected',error:'仓库参数无效'},400)
   let config
-  try{config=oauthConfig()}catch{return reply({state:'rejected',error:'GitHub 登录尚未配置'},503)}
+  try{config=oauthConfig(request)}catch{return reply({state:'rejected',error:'GitHub 登录尚未配置'},503)}
   if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site'||(request.headers.has('origin')&&request.headers.get('origin')!==config.origin))return reply({state:'rejected',error:'请求来源校验失败'},403)
   try{
     const session=readSession(request)

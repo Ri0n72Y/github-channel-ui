@@ -151,7 +151,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     let issued=false
     try{
       const url=new URL(request.url),params=url.searchParams
-      let config;try{config=oauthConfig()}catch{deny('GitHub 登录尚未配置',503)}
+      let config;try{config=oauthConfig(request)}catch{deny('GitHub 登录尚未配置',503)}
       if(params.has('__lc_route')&&params.get('__lc_route')!=='topic-projects')deny('参与请求路由无效',400)
       if(url.origin!==config.origin||request.headers.get('sec-fetch-site')==='cross-site')deny('来源校验失败',403)
       let p,view
