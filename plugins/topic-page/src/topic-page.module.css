@@ -232,10 +232,15 @@
   object-fit:contain;align-self:center;background:var(--lc-surface-input)}
 .headCopy {flex:1;min-width:0;padding:12px 16px}
 .headCopy h1 {font-size:clamp(26px,2.6vw,32px);line-height:1.15;margin:3px 0 5px}
-.description {white-space:pre-line;line-height:1.45;margin:4px 0;font-size:14px;color:var(--lc-text-secondary)}
-.description[data-collapsed='true'] {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.description {line-height:1.45;margin:4px 0;font-size:14px;color:var(--lc-text-secondary);overflow-wrap:anywhere}
+.description[data-collapsed='true'] {max-height:4.35em;overflow:hidden}
+.description[data-collapsed='true'] :is(div,p,pre,blockquote,ul,ol,li,[role="heading"]) {font-size:inherit;line-height:inherit;margin-block:0;padding-block:0}
+.description[data-collapsed='true'] pre {white-space:pre-wrap;overflow-wrap:anywhere;border:0}
+.description[data-collapsed='true'] code {padding:0}
+.description[data-collapsed='true'] blockquote {border:0}
+.description[data-collapsed='true'] hr {margin:0}
+.description[data-collapsed='true'] a:focus-visible {outline-offset:-2px}
 .headActions,.headMeta {display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;font-size:13px}
-.headActions .sourceHint {margin:0;color:var(--lc-text-muted);font-size:12px;line-height:1.4}
 .headActions a {display:inline-flex;align-items:center;min-height:44px;color:var(--lc-link)}
 .headActions .readmeToggle {font-size:13px}
 .headMeta {color:var(--lc-text-muted);margin:0;padding:0;border:0}
