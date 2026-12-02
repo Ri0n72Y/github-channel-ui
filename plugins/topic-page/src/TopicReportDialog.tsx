@@ -52,7 +52,7 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
   return <div className={styles.dialogBackdrop}>
     <section ref={dialogRef} tabIndex={-1} className={styles.dialog} role="dialog" aria-modal="true"
       aria-labelledby="topic-report-heading">
-      <h2 id="topic-report-heading">向当前仓库提交错误报告</h2>
+      <div className={styles.dialogHeading}><h2 id="topic-report-heading">向当前仓库提交错误报告</h2><button type="button" className={styles.dialogClose} onClick={props.onCancel} disabled={props.pending} aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       {props.writeEnabled?<form onSubmit={props.onSubmit}>
         <label>标题
           <input required maxLength={256} value={props.title} readOnly={props.pending}
@@ -64,7 +64,6 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
         </label>
         <p className={styles.note}>请检查报告内容是否包含个人信息。离开页面或重新登录前请复制未提交草稿。系统不会主动加入令牌、Cookie 或服务端配置。</p>
         <div className={styles.errorActions}>
-          <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
           <button type="submit" disabled={props.pending}>{props.pending?'提交中…':'确认提交 Issue'}</button>
           <a href={props.githubNewIssueUrl} target="_blank" rel="noopener noreferrer">在 GitHub 手动提交</a>
         </div>
@@ -91,7 +90,6 @@ export default function TopicReportDialog(props: TopicReportDialogProps) {
         </div>}
         <p className={styles.note}>请检查报告内容是否包含个人信息。离开页面或重新登录前请复制未提交草稿。系统不会主动加入令牌、Cookie 或服务端配置。</p>
         <div className={styles.errorActions}>
-          <button type="button" onClick={props.onCancel} disabled={props.pending}>关闭</button>
           {!props.writeEnabled && !props.checking && !props.uncertain &&
             <><button type="button" onClick={props.onRecheck} disabled={!props.onRecheck||props.pending}>重新核验报告权限</button><a href={props.loginUrl}>重新登录 GitHub</a></>}
           <a href={props.githubNewIssueUrl} target="_blank" rel="noopener noreferrer">

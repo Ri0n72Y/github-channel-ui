@@ -43,8 +43,8 @@ function scopeFor(owner:string,repo:string,actor:number,receipt:ParticipationRec
   return {actor,owner,repo,kind:'topic-participation',fixture,sourceId:receipt.sourceId,targetId:receipt.target.id,
     topic:receipt.topic,targetOwner:receipt.target.owner,targetRepo:receipt.target.repo}
 }
-export default function TopicParticipation({owner,repo,api,snapshot,projects,listError,onRefresh}:{
-  owner:string;repo:string;api:ParticipationApi;snapshot:TopicSnapshot|null;projects:TopicRepository[];listError?:boolean;onRefresh():void
+export default function TopicParticipation({owner,repo,api,snapshot,projects,listError,onRefresh,settingsPath}:{
+  owner:string;repo:string;api:ParticipationApi;snapshot:TopicSnapshot|null;projects:TopicRepository[];listError?:boolean;settingsPath?:string;onRefresh():void
 }){
   const route={owner,repo},path='/topic/'+owner.toLowerCase()+'/'+repo.toLowerCase()
   const valid=!!snapshot?.config&&snapshot.configState==='ready'&&stableActor(snapshot.repository.id)
@@ -323,17 +323,16 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const title=result?'参与结果':preview?'确认参与':original?'核查上次参与':installed?'选择你的项目':'参与主题'
   const found=!!result&&projects.some(p=>p.id===result.target.id)
   return <>
-    {snapshot&&<TopicPageHead snapshot={snapshot} participation={valid?<>{!api.fixture&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>添加已有项目</button></>:undefined}/>}
+    {snapshot&&<TopicPageHead snapshot={snapshot} settingsPath={settingsPath} participation={valid?<>{!api.fixture&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>添加已有项目</button></>:undefined}/>}
     {open&&<div className={styles.dialogBackdrop+' '+styles.participationBackdrop}>
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="participation-heading" className={styles.dialog+' '+styles.participationDialog}>
-        <h2 id="participation-heading" ref={heading} tabIndex={-1}>{title}</h2>
+        <div className={styles.dialogHeading}><h2 id="participation-heading" ref={heading} tabIndex={-1}>{title}</h2><button type="button" className={styles.dialogClose} onClick={close} aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
         {message&&<p role="alert" className={styles.errorText}>{message}</p>}
         {busy&&<p role="status">{preview?'正在确认…关闭仅停止等待，提交结果仍需核查。':'正在核验参与条件…'}</p>}
         {storageFailed&&<p role="alert">{WRITE_CHECK_ERROR}</p>}
         {result?<><p>项目：<a href={result.target.html_url} target="_blank" rel="noopener noreferrer">{result.target.full_name}</a></p>
           <p role="status">{result.state==='already_associated'?'项目已关联此主题，无需重复操作。':'项目已关联此主题。'}</p>
-          <p>{!result.registered?'尚未满足活动登记条件，请联系活动管理者。':found?'已在当前公开项目列表中找到。':listError?'项目已关联，暂时无法更新公开列表。':'公开收录待确认；当前列表尚未显示。'}</p>
-          <p>主题关联不代表已获得参赛资格。</p>
+          {!result.registered?<p>尚未满足活动登记条件，请联系活动管理者。</p>:found?<p>已在当前公开项目列表中找到。</p>:listError?<p>项目已关联，暂时无法更新公开列表。</p>:null}
         </>:original?<><p>参与结果待确认：<a href={original.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(original.scope).full_name}</a></p>
           <p>原主题：{original.scope.topic}。此操作仍需核查；关闭或选择其他项目不会解除待核查记录。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>void check(original)}>核查原参与结果</button>
@@ -359,7 +358,6 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
             <button type="button" disabled={!selected||busy||storageFailed||!valid} onClick={()=>void prepare()}>下一步</button>
           </div>
           <p>仅显示当前授权范围内你拥有且可管理的公开项目；活动登记条件在确认前核验。</p></>}
-        <div className={styles.errorActions}><button type="button" onClick={close}>{result?'完成':'关闭'}</button></div>
       </section>
     </div>}
   </>

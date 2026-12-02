@@ -323,3 +323,10 @@ a.cardSource:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px
 
 .headActions .participateSecondary{background:var(--lc-surface);color:var(--lc-link);border:1px solid var(--lc-stroke-strong)}
 .headActions .participateSecondary:hover{background:var(--lc-surface-raised)}
+
+.headHeading,.dialogHeading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.headHeading>div,.dialogHeading h2{flex:1;min-width:0;overflow-wrap:anywhere}
+.headHeading .headSettings,.dialog .dialogClose{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;padding:0;border:1px solid var(--lc-stroke);border-radius:8px;color:var(--lc-text-secondary);background:transparent;text-decoration:none}
+.headHeading .headSettings:hover,.dialog .dialogClose:hover:not(:disabled){background:var(--lc-surface-raised);color:var(--lc-text)}
+.headSettings:focus-visible,.dialogClose:focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
+.dialogHeading h2{margin:0}
