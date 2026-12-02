@@ -298,7 +298,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         </div>
         <div className={styles.divider}/>
         <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success} aria-hidden="true">✓</span> 项目介绍</span><span><span className={styles.success} aria-hidden="true">✓</span> 项目讨论</span></div>
-        {activityRoute&&<div className={styles.notice}><p>{onlyCreate?'仅创建公开项目，不关联活动主题。':'创建公开项目后自动关联 '+activityRoute.topic+'；主题关联不保证活动收录。外部并发仍可能影响主题集合。'}</p><label><input type="checkbox" checked={onlyCreate} disabled={pending||!!activityResult} onChange={e=>{setOnlyCreate(e.target.checked);setError('')}}/> 仅创建项目</label></div>}
+        {activityRoute&&<div className={styles.notice}><p>{onlyCreate?'仅创建公开项目，不关联活动主题。':'创建公开项目后自动关联 '+activityRoute.topic+'；主题关联不保证活动收录。外部并发仍可能影响主题集合。'}</p><label className={styles.onlyCreate}><input type="checkbox" checked={onlyCreate} disabled={pending||!!activityResult} onChange={e=>{setOnlyCreate(e.target.checked);setError('')}}/> 仅创建项目</label></div>}
         <div className={styles.footer}>
           <small>项目保存在 GitHub，任何人均可阅读。默认不设置作品使用许可。<br/>离开或重新登录前，请复制尚未提交的内容。</small>
           <div className={styles.actions}>

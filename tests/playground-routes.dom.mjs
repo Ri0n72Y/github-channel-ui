@@ -757,3 +757,93 @@ test('existing Repo Panel Playground can show controlled MyProjectsList without 
   assert.match(view.host.textContent,/已归档/)
  }finally{await view?.close();await runtime.dispose();window.history.replaceState(null,'',prior)}
 }))
+
+test('registered activity creation route keeps distinct receipts, explicit confirmation and only-create fallback',isolatedFixture(async()=>{
+ const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
+ const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
+ const {readWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const path='/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo'
+ const source={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Controlled Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ const actor={id:42,login:'member',type:'User'}
+ const repository={id:77,name:'demo',owner:actor,full_name:'member/demo',html_url:'https://github.com/member/demo',private:false,visibility:'public',has_issues:true,default_branch:'develop'}
+ const target={id:77,owner:'member',repo:'demo',full_name:'member/demo',html_url:'https://github.com/member/demo'}
+ const createScope={actor:42,owner:'member',repo:'demo',kind:'repository-create'}
+ const joinScope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'demo'}
+ let currentActor=42,mode='success',actions=[],confirmations=0,releaseJoin
+ const api=createRepositoryCreateApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test'),method=init.method||'GET'
+  if(u.pathname==='/api/github-session')return Response.json(sessionWire(!!currentActor,currentActor,'member'))
+  if(u.pathname==='/api/topic-page'){assert.equal(method,'GET');return Response.json(source)}
+  assert.equal(method,'POST');const p=JSON.parse(init.body)
+  if(u.pathname==='/api/repos'){actions.push('ordinary');assert.equal(p.confirmed,true);return Response.json({state:'created',repository},{status:201})}
+  assert.equal(u.pathname,'/api/topic-projects')
+  actions.push(p.action);assert.equal(p.actorId,42);assert.equal(p.sourceId,50);assert.equal(p.sourceHead,source.headSha);assert.equal(p.expectedTopic,'labourchain')
+  if(p.action==='preview_create_topic'){
+   assert.equal(p.confirmed,undefined)
+   if(mode==='grant')return Response.json({state:'administration_required',error:'当前暂不支持为项目添加主题',outcomeUnknown:false},{status:403})
+   return Response.json({state:'create_ready',sourceId:50,sourceHead:source.headSha,topic:'labourchain',targetName:'member/demo',proof:'creation-proof'})
+  }
+  if(p.action==='create_topic_repository'){
+   assert.equal(p.proof,'creation-proof');assert.equal(p.confirmed,true);assert.equal(readWriteCheck(createScope).state,'pending')
+   assert.equal(readWriteCheck(joinScope),null)
+   if(mode==='bad201')return Response.json({state:'created',repository:{...repository,id:0},association:{state:'not_ready'}},{status:201})
+   if(mode==='conflict')return Response.json({state:'name_conflict',error:'name conflict',outcomeUnknown:false},{status:422})
+   return Response.json({state:'created',repository,association:mode==='partial'?{state:'not_ready'}:{state:'ready',sourceId:50,topic:'labourchain',names:['existing'],proof:'join-proof'}},{status:201})
+  }
+  assert.equal(p.action,'join_created_repository');assert.equal(p.proof,'join-proof');assert.equal(p.targetId,77)
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending')
+  if(mode==='unknown')return Response.json({state:'unknown',error:'lost',outcomeUnknown:false},{status:502})
+  if(mode==='late')return new Promise(resolve=>{releaseJoin=resolve})
+  return Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})
+ })
+ const runtime=await pluginRuntime([createRepositoryCreatePlugin(api)])
+ let view
+ const open=async(p=path)=>{
+  view=await mounted(h(MemoryRouter,{initialEntries:[p]},h(App,{ui:runtime.ui})))
+  if(p===path){await expectLoaded(view.host,/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
+ }
+ const fill=async()=>act(async()=>{
+  const field=view.host.querySelector('#repository-name')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'demo');field.dispatchEvent(new Event('input',{bubbles:true}))
+ })
+ const submit=()=>act(async()=>view.host.querySelector('button[type=submit]').click())
+ async function reset(){await view?.close();view=null;window.sessionStorage.clear();actions=[];confirmations=0;currentActor=42}
+ try{
+  window.sessionStorage.clear();currentActor=0;await open()
+  await expectLoaded(view.host,/登录 GitHub/,'anonymous')
+  const login=view.host.querySelector('a[href^="/api/github-login?"]')
+  assert.equal(new URL(login.href).searchParams.get('return_to'),path);assert.deepEqual(actions,[])
+  await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
+  await reset();mode='success';await open();await fill()
+  window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
+  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/主题已关联/,'double receipt')
+  assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository']);assert.equal(confirmations,2)
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
+  assert.ok(view.host.querySelector('a[href="/member/demo"]'));assert.ok(view.host.querySelector('a[href="/topic/sample/repo"]'))
+  for(const variant of ['bad201','conflict','partial','unknown']){
+   await reset();mode=variant;await open();await fill();await submit()
+   assert.equal(confirmations,1);assert.deepEqual(actions,variant==='unknown'?['preview_create_topic','create_topic_repository','join_created_repository']:['preview_create_topic','create_topic_repository'])
+   assert.equal(readWriteCheck(createScope)?.state,variant==='conflict'?undefined:variant==='bad201'?'pending':'confirmed')
+   assert.equal(readWriteCheck(joinScope)?.state,variant==='unknown'?'pending':undefined)
+   if(variant==='partial'||variant==='unknown')assert.ok(view.host.querySelector('a[href="/member/demo"]'))
+  }
+  await reset();mode='grant';await open();await fill();await submit();await expectLoaded(view.host,/当前暂不支持/,'grant denial')
+  assert.deepEqual(actions,['preview_create_topic']);assert.equal(confirmations,0);assert.equal(readWriteCheck(createScope),null)
+  await act(async()=>view.host.querySelector('input[type=checkbox]').click());await submit()
+  await expectLoaded(view.host,/仅创建项目成功/,'only-create')
+  assert.deepEqual(actions,['preview_create_topic','ordinary']);assert.equal(confirmations,1);assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope),null)
+  await reset();mode='success';await open();await fill()
+  const proto=Object.getPrototypeOf(window.sessionStorage),set=proto.setItem
+  let writes=0
+  try{
+   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return set.apply(this,args)}
+   await submit();await expectLoaded(view.host,/核查记录保存失败/,'storage failure')
+   assert.deepEqual(actions,['preview_create_topic','create_topic_repository']);assert.equal(readWriteCheck(createScope).state,'pending');assert.equal(readWriteCheck(joinScope),null)
+  }finally{proto.setItem=set}
+  await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
+  currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/主题已关联/)
+  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+ }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:member/demo')}
+}))

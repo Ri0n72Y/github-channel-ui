@@ -52,3 +52,6 @@
 @container(min-width:720px){.fieldGrid{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}}
 @container(max-width:350px){.actions{width:100%;margin:0}.actions button{flex:1 1 auto}.notice .row button:not(.icon){flex:1 1 auto}}
 @media(max-width:600px){.page{width:calc(100% - 24px);padding-top:10px}.panelShell{padding:12px}.heading{margin-bottom:12px}}
+
+.onlyCreate{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.page .onlyCreate input{width:22px;height:22px;min-height:22px;flex:none;padding:0}

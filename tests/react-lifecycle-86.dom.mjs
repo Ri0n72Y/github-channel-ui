@@ -3482,7 +3482,7 @@ async function participationJourney(state={}){
 test('Topic participation is explicit, cancel is read-only and association is not search inclusion',async()=>{
  const j=await participationJourney({actor:null})
  try{
-  assert.equal(j.data.lists,0);await j.click('添加已有项目')
+  assert.equal(j.data.lists,0);assert.ok(j.app.host.querySelector('a[href="/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo"]'));await j.click('添加已有项目')
   assert.match(j.dialog().textContent,/登录 GitHub/);assert.equal(j.data.lists,0)
   j.data.actor=42;await j.session();await j.select()
   assert.equal(j.data.posts,0);await j.click('关闭');assert.equal(j.data.posts,0)
