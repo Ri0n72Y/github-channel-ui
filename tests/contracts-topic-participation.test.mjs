@@ -16,7 +16,7 @@ function getRequest(view,fields={},loggedIn=true){
     {headers:cookie?{cookie}:{}})
 }
 function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'],items,personalStatus=200,grant='write'}={}){
-  const state={names:[...initial],grant,personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],listed}
+  const state={names:[...initial],grant,personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],creates:[],createMode:'ok',listed}
   const calls=[]
   const fixture=topicReadFixture({config:'topic: labourchain\nwhitelist: '+whitelist+'\n',
     projects:projects??(whitelist?{'registered.yml':'repository: member/project\n'}:{}),
@@ -28,6 +28,15 @@ function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'
       if(path==='/users/member/installation'){
         http.assertApp(auth)
         return state.personalStatus===200?json({id:17,account,suspended_at:null,permissions:{administration:state.grant}}):json({},state.personalStatus)
+      }
+      if(path==='/user/repos'&&method==='POST'){
+        assert.equal(auth,'Bearer user-token')
+        state.creates.push(JSON.parse(init.body))
+        if(state.createMode==='conflict')return json({errors:[{field:'name',code:'already_exists'}]},422)
+        if(state.createMode==='unknown')throw Error('controlled create transport loss')
+        if(state.createMode==='bad201')return json({id:77},201)
+        if(state.createMode==='revoked')state.grant='read'
+        return json({...project,html_url:'https://github.com/member/project',visibility:'public',has_issues:true,default_branch:'develop'},201)
       }
       if(path==='/user/installations/17/repositories'){
         assert.equal(auth,'Bearer user-token')
@@ -153,5 +162,77 @@ test('unknown PUT and invalid readback are not confirmed; exact same actor can c
   assert.equal(s.state.puts.length,1)
   const wrong=await s.check({actorId:43});assert.equal(wrong.status,403)
   assert.equal((await s.check({sourceId:51})).status,409)
+ }
+})
+
+const createIntent={...source,expectedTopic:'labourchain',sourceId:50,sourceHead:'b'.repeat(40),expectedLogin:'member',name:'project',description:'A project'}
+const createReferer='https://labour.test/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo'
+function activityPost(s,action,extra={},referer=createReferer){
+ const req=http.post(root,{action,...createIntent,...extra})
+ const headers=new Headers(req.headers);if(referer!==null)headers.set('referer',referer)
+ return s.handler.fetch(new Request(req,{headers}))
+}
+async function activityPreview(s){
+ const res=await activityPost(s,'preview_create_topic');assert.equal(res.status,200,await res.clone().text())
+ const p=await res.json();assert.equal(p.state,'create_ready');assert.equal(p.sourceId,50);assert.equal(p.topic,'labourchain')
+ return p.proof
+}
+test('activity create uses exact referer, current source, personal grant and proof before any creation or Topic write',async()=>{
+ for(const [opts,change,referer,status] of [
+  [{grant:'read'},{},createReferer,403],
+  [{whitelist:true,projects:{'other.yml':'repository: member/other\n'}},{},createReferer,403],
+  [{},{actorId:99},createReferer,403],
+  [{},{sourceHead:'a'.repeat(40)},createReferer,409],
+  [{},{name:'..'},createReferer,400],
+  [{},{},null,403],
+  [{},{},createReferer+'&extra=1',403],
+  [{},{},'https://labour.test/topic/sample/repo',403]
+ ]){
+  const s=setup(opts),res=await activityPost(s,'preview_create_topic',change,referer)
+  assert.equal(res.status,status,await res.clone().text());assert.deepEqual(s.state.creates,[]);assert.deepEqual(s.state.puts,[])
+ }
+ const s=setup(),proof=await activityPreview(s)
+ for(const change of [{description:'changed'},{name:'other'},{actorId:43},{confirmed:false},{proof:'tampered'}]){
+  const res=await activityPost(s,'create_topic_repository',{proof,confirmed:true,...change});assert.ok(res.status>=400,JSON.stringify(change))
+  assert.deepEqual(s.state.creates,[]);assert.deepEqual(s.state.puts,[])
+ }
+ s.state.grant='read'
+ assert.equal((await activityPost(s,'create_topic_repository',{proof,confirmed:true})).status,403)
+ assert.deepEqual(s.state.creates,[])
+})
+test('activity creation real 201 and stable target proof precede independent full Topics PUT with readback',async()=>{
+ const s=setup(),proof=await activityPreview(s)
+ const created=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal(created.status,201,await created.clone().text())
+ const body=await created.json();assert.equal(body.state,'created');assert.equal(body.repository.id,77);assert.equal(body.repository.default_branch,'develop')
+ assert.equal(body.association.state,'ready');assert.deepEqual(body.association.names,['existing','alpha'])
+ assert.deepEqual(s.state.creates,[{name:'project',description:'A project',private:false,auto_init:true,has_issues:true}]);assert.deepEqual(s.state.puts,[])
+ const association={proof:body.association.proof,confirmed:true,targetId:77}
+ assert.equal((await activityPost(s,'join_created_repository',{...association,targetId:78})).status,403)
+ assert.equal((await activityPost(s,'join_created_repository',{...association,proof})).status,403)
+ assert.deepEqual(s.state.puts,[])
+ const result=await activityPost(s,'join_created_repository',association);assert.equal(result.status,200,await result.clone().text())
+ assert.equal((await result.json()).state,'associated')
+ assert.deepEqual(s.state.puts,[{names:['existing','alpha','labourchain']}])
+ assert.equal(s.state.creates.length,1)
+})
+test('activity creation rejection, unknown 201 or post-create grant revocation never authorize Topic write',async()=>{
+ for(const [mode,status,state] of [['conflict',422,'name_conflict'],['unknown',502,'unknown'],['bad201',502,'unknown'],['revoked',201,'created']]){
+  const s=setup(),proof=await activityPreview(s);s.state.createMode=mode
+  const result=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal(result.status,status,await result.clone().text())
+  const data=await result.json();assert.equal(data.state,state);assert.equal(s.state.creates.length,1);assert.deepEqual(s.state.puts,[])
+  if(status===201){assert.equal(data.repository.id,77);assert.deepEqual(data.association,{state:'not_ready'})}
+  else{assert.equal(data.outcomeUnknown,mode!=='conflict');assert.equal(data.association,undefined)}
+ }
+})
+test('activity association independently rejects changed Topics or grant and preserves unknown outcome on lost response',async()=>{
+ for(const [mode,expected] of [['topics','topics_changed'],['grant','administration_required'],['network','unknown']]){
+  const s=setup(),proof=await activityPreview(s)
+  const created=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal(created.status,201,await created.clone().text())
+  const data=await created.json();assert.equal(data.association.state,'ready')
+  if(mode==='topics')s.state.names.push('different')
+  if(mode==='grant')s.state.grant='read'
+  if(mode==='network')s.state.mode='network'
+  const res=await activityPost(s,'join_created_repository',{proof:data.association.proof,confirmed:true,targetId:77}),body=await res.json()
+  assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,mode==='network');assert.equal(s.state.puts.length,mode==='network'?1:0);assert.equal(s.state.creates.length,1)
  }
 })

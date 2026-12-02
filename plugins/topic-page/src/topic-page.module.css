@@ -313,3 +313,5 @@ a.cardSource:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px
 .participationDialog .errorActions a{display:inline-flex;align-items:center}
 @media(max-width:700px){.participationBackdrop{padding:12px}.participationDialog{padding:14px;max-height:calc(100dvh - 24px)}}
 @media(max-width:375px){.participationDialog .errorActions{display:grid;grid-template-columns:minmax(0,1fr)}}
+
+.headActions a.participateButton{box-sizing:border-box;color:var(--lc-on-primary);text-decoration:none}

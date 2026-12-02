@@ -11,14 +11,14 @@ import {displayBranchKey} from '../../repo-home/src/service'
 import {parseTopicCreationPath,resourcePath} from '../../repo-issues/src/target.mjs'
 import {readmeFields} from '../../topic-page/src/domain.mjs'
 import type {TopicSnapshot} from '../../topic-page/src/service'
-import type {ActivityCreated,ActivityIntent} from './activity-creation-service'
+import type {ActivityIntent} from './activity-creation-service'
 import {topicParticipationScopes} from '../../shared/src/write-check'
 import {ExternalIcon} from '../../shared/src/Presentation'
 import styles from './repository-create.module.css'
 type Item={scope:WriteCheckScope;record:WriteCheck}
 export default function RepositoryCreatePage({api,fixture=false}:{api:RepositoryCreateApi;fixture?:boolean}){
   const navigate=useNavigate(),location=useLocation()
-  const activityPath='/repository-create'+location.search
+  const activityPath=location.pathname+location.search
   const activityRoute=location.hash?null:parseTopicCreationPath(activityPath)
   const invalidActivity=!!(location.search||location.hash)&&!activityRoute
   const activityKey=activityRoute?activityPath:''
@@ -115,7 +115,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     if(!validCreationName(name)||!target){setNameError('请输入有效的 1–100 位仓库名称（字母、数字、点、下划线、连字符）。');nameRef.current?.focus();return}
     if(!validDescription(description)){setError('简介格式无效或超过 350 字符。');return}
     if(activityRoute&&!onlyCreate){await submitActivity(user);return}
-    if(!window.confirm('确认在当前 GitHub 个人账号创建公开仓库 '+targetLabel+'？仓库将公开，初始化 README 并启用 Issues。'))return
+    if(!window.confirm((activityRoute?'确认仅创建公开仓库（不关联活动主题） ':'确认在当前 GitHub 个人账号创建公开仓库 ')+targetLabel+'？仓库将公开，初始化 README 并启用 Issues。'))return
     if(!canUseApp||session.current.current!==user||flight.current||checkFlight.current)return
     const scope=scopeFor(user,name)
     try{
@@ -179,7 +179,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       catch{setUnsavedReceipt(receipt);setActivityResult({receipt,message:'仓库已创建；核查记录保存失败，未发送主题关联请求。'});return}
       loadRecords(user)
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
-      setActivityResult({receipt,message:'仓库已创建，主题尚未关联。'})
+      setActivityResult({receipt,message:'仓库已创建，主题尚未关联。请返回活动选择已有项目，重新核验后确认参与。'})
       if(created.association.state!=='ready'||!current())return
       const topicScope:WriteCheckScope={actor:user.id,owner:route.owner,repo:route.repo,kind:'topic-participation',fixture,sourceId:intent.sourceId,targetId:receipt.id,topic:route.topic,targetOwner:receipt.owner.login,targetRepo:receipt.name}
       const original={state:'pending' as const,source:receipt.html_url,priorTopics:created.association.names}
@@ -261,7 +261,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
-        {activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p><div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>返回活动</Link></div></section>}
+        {activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>返回活动</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('');setOnlyCreate(false)}}>创建其他项目</button></div>}</section>}
         {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}
         {confirmedHere&&<section role="status" className={styles.notice+' '+styles.confirmed}>
           <strong>仓库已创建：{confirmedHere.full_name}</strong>
