@@ -37,8 +37,12 @@ export async function createPersonalRepository(request){
     return rejected('当前 GitHub 账号已变化或无法确认，请重新核验',403,'actor_changed')
   try{await requirePersonalInstallation({token:session.token,actor:user})}
   catch(error){return personalInstallationRejection(error)}
+  return createVerifiedPersonalRepository(user,session.token,body)
+}
+/** Server-only primitive; caller must first verify current actor and installation. */
+export async function createVerifiedPersonalRepository(user,token,body,request=github){
   try{
-    const response=await github('/user/repos',session.token,{method:'POST',redirect:'manual',
+    const response=await request('/user/repos',token,{method:'POST',redirect:'manual',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:body.name,description:body.description,private:false,auto_init:true,has_issues:true})})
     if(response.status===401)return rejected('GitHub 授权已失效，请重新登录',401)

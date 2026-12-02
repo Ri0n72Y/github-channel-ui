@@ -112,7 +112,8 @@
       "fix/public-session-subscription-entry-20261201": false,
       "feat/topic-participation-20261202": false,
       "feat/personal-projects-20261202": false,
-      "fix/personal-project-path-policy-20261202": false
+      "fix/personal-project-path-policy-20261202": false,
+      "feat/topic-repository-create-20261202": false
     }
   }
 }

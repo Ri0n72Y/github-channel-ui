@@ -58,7 +58,19 @@ export function channelIssueCreatePath(owner,repo,label) {
   return base && typeof label==='string' && /^channel:[a-z0-9][a-z0-9._-]{0,91}$/.exec(label)?.[0]===label
     ? base+'?channel='+label.slice(8) : null
 }
+/** Exact activity creation URL; no arbitrary redirect or normalized query spelling. */
+export function topicCreationPath(topic,owner,repo){
+  return typeof topic==='string'&&/^[a-z0-9-]{1,50}$/.exec(topic)?.[0]===topic&&resourcePath(owner,repo,'topic')
+    ? '/repository-create?topic='+topic+'&sourceOwner='+owner+'&sourceRepo='+repo:null
+}
+export function parseTopicCreationPath(path){
+  if(typeof path!=='string')return null
+  const m=/^\/repository-create\?topic=([a-z0-9-]{1,50})&sourceOwner=([a-z\d-]{1,39})&sourceRepo=([a-z\d._-]{1,100})$/i.exec(path)
+  if(!m||m[0]!==path||topicCreationPath(m[1],m[2],m[3])!==path)return null
+  return {topic:m[1],owner:m[2],repo:m[3]}
+}
 export function validLoginReturnPath(path) {
+  if(parseTopicCreationPath(path))return path
   if(typeof path==='string' && path.includes('?')){
     const match=/^(\/[^?]+)\?channel=([a-z0-9][a-z0-9._-]{0,91})$/.exec(path)
     const base=match && match[0]===path && repositoryLinkPath(match[1])
