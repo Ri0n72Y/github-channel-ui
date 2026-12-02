@@ -15,7 +15,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
   const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const [blocked,setBlocked]=useState(false),[revision,setRevision]=useState(0)
   const active=useRef<AbortController|null>(null),verified=useRef<AppSession|null>(null)
-  const installIntent=useRef<number|null>(null),suppressList=useRef<string|null>(null)
+  const installIntent=useRef<number|null>(null),suppressList=useRef<{actor:number|null;message:string}|null>(null)
   function clearList(){setItems([]);setPage(0);setMore(false);setExhausted(false);setSearch('')}
   function invalidate(){
     active.current?.abort();active.current=null;verified.current=null
@@ -31,9 +31,10 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
     const detail=message+(v?.retryAfter?'；请至少等待 '+v.retryAfter+' 秒后重试':v?.rateLimitReset?'；限流解除时间 '+new Date(Number(v.rateLimitReset)*1000).toLocaleString():'')
     setError(detail)
     if(listRequest&&([401,403,404].includes(status)||state.startsWith('account_installation_')||state==='actor_changed'||state==='identity_unverified')){
+      const actor=verified.current?.actor??null
       clearList();setBlocked(true);verified.current=null
       // Revalidate shared Header state, but never loop the failed list request.
-      suppressList.current=detail
+      suppressList.current={actor,message:detail}
       emitSessionChanged()
     }
   }
@@ -59,7 +60,8 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false}:{
           else setError(fixture?'Fixture：未执行官方安装导航':'暂时无法打开安装页面，请重试')
           return
         }
-        if(suppressList.current!==null){const message=suppressList.current;suppressList.current=null;setBlocked(true);setError(message+'；请重读');return}
+        const denied=suppressList.current;suppressList.current=null
+        if(denied&&denied.actor===value.actor){setBlocked(true);setError(denied.message+'；请重读');return}
         if(value.authenticated&&value.actor!==null&&value.installation==='installed'){listRequest=true;await readPage(c,value.actor,1)}
       }catch(e){failure(e,c,listRequest)}finally{if(current(c)){active.current=null;setBusy(false)}}
     })()

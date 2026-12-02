@@ -744,3 +744,16 @@ test('registered configuration routes keep real parent links and local read reco
   assert.equal(searches,0);assert.equal(writes,0)
  }finally{await view.close();await runtime.dispose()}
 })
+
+test('existing Repo Panel Playground can show controlled MyProjectsList without real HTTP or extra routes',isolatedFixture(async()=>{
+ const prior=window.location.href
+ window.history.replaceState(null,'','/playground/repo-panel/sample/repo/issues?projectsCase=ready')
+ const runtime=await start('repo-panel')
+ let view
+ try{
+  assert.deepEqual(runtime.ui.getSnapshot().filter(r=>'path' in r).map(r=>r.path),expected['repo-panel'])
+  view=await mounted(h(MemoryRouter,{initialEntries:['/playground/repo-panel/sample/repo/issues?projectsCase=ready'],basename:'/playground/repo-panel'},h(App,{ui:runtime.ui})))
+  await expectLoaded(view.host,/2 个已加载项目/,'personal projects fixture')
+  assert.match(view.host.textContent,/已归档/)
+ }finally{await view?.close();await runtime.dispose();window.history.replaceState(null,'',prior)}
+}))

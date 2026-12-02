@@ -1,3 +1,5 @@
+import MyProjectsList from '../../../plugins/github-access/src/MyProjectsList'
+import {createPersonalProjectsFixture} from './personal-projects-fixture'
 import ProjectGate from '../../../plugins/repo-home/src/ProjectGate'
 import {createRepoFixtureService} from './repo-fixture'
 import {useParams} from 'react-router'
@@ -11,6 +13,7 @@ import type { Repo, Issue, RepoIssuesApi } from '../../../plugins/repo-issues/sr
 /** @summary Render the existing Repo Panel with in-memory data only. */
 export function createRepoPanelFixturePlugin(query: URLSearchParams, api = createRepoPanelFixtureApi(query)) {
   const projectApi=createRepoFixtureService(query)
+  const projectsDemo=query.has('projectsCase')?createPersonalProjectsFixture(query):null
   return {
     name: 'repo-panel-fixture',
     inject: ['reactUI'],
@@ -18,6 +21,7 @@ export function createRepoPanelFixturePlugin(query: URLSearchParams, api = creat
       const store = createRepoIssuesStore(api)
       function Entry() {
         const {owner='',repo=''}=useParams<'owner'|'repo'>()
+        if(projectsDemo)return <><h1>个人项目列表 Fixture</h1><MyProjectsList api={projectsDemo} fixture/></>
         return <ProjectGate owner={owner} repo={repo} api={projectApi}><RepoPanel store={store}/></ProjectGate>
       }
       ctx.effect(() => ctx.reactUI.registerPage({
