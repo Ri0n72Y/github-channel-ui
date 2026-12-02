@@ -6,18 +6,20 @@ import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
-import { readDisplayBranch, type RepoHomeApi, type RepoHomeData } from './service'
+import {requestState,requestStatus} from '../../shared/src/browser-http'
+import { readDisplayBranch, type RepoHomeApi, type MemberReadData } from './service'
 import { MemberManagementLink, MemberProfile, TeamStatus } from './Team'
 import styles from './RepoHome.module.css'
 import { useMemberWriteAccess } from './useMemberWriteAccess'
 /** @summary Read the selected branch team file and display cards in its exact stored order. */
-export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: RepoHomeApi; issueApi?:ParticipationApi }) {
+export default function MembersPage({ api, issueApi=repoIssuesApi,narrowRead=false }: { api: RepoHomeApi; issueApi?:ParticipationApi;narrowRead?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   const [revision, setRevision] = useState(0)
-  const [loaded, setLoaded] = useState<{scope:string;data:RepoHomeData}|null>(null)
+  const [loaded, setLoaded] = useState<{scope:string;data:MemberReadData}|null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const branch = readDisplayBranch(owner, repo,'')
+  const [unavailable,setUnavailable]=useState(false)
+  const branch = narrowRead?'':readDisplayBranch(owner, repo,'')
   const scope=JSON.stringify([owner,repo,branch,revision])
   const data=loaded?.scope===scope?loaded.data:null
   const {reason:accessReason,report,observe,values,readOnly}=useRepoAccess(owner+'/'+repo+'/'+branch+'/'+revision)
@@ -29,14 +31,15 @@ export default function MembersPage({ api, issueApi=repoIssuesApi }: { api: Repo
   useEffect(()=>subscribeSessionChanged(()=>setRevision(n=>n+1)),[])
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true); setError('')
-    void api.getHome(owner, repo, branch, controller.signal).then(result => {
+    setLoading(true); setError('');setUnavailable(false)
+    const read=narrowRead&&api.getMembers?api.getMembers(owner,repo,controller.signal):api.getHome(owner,repo,branch,controller.signal)
+    void read.then(result => {
       if (!controller.signal.aborted) {observe('home',result.repositoryAccess);setLoaded({scope,data:result})}
-    }).catch(e => { if (!controller.signal.aborted) {observe('home',undefined);if(!report(e))setError(e instanceof Error ? e.message : String(e))} })
+    }).catch(e => { if (!controller.signal.aborted) {observe('home',undefined);setUnavailable(requestStatus(e)===409&&requestState(e)==='project_unavailable');if(!report(e))setError(e instanceof Error ? e.message : String(e))} })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [api, owner, repo, branch, scope, revision, report, observe])
-  if(data&&data.venture?.state!=='ready')return <p role="status">团队暂不可用。<Link to={base}>返回项目</Link></p>
+  }, [api, owner, repo, branch, scope, revision, report, observe,narrowRead])
+  if(unavailable||data&&data.venture?.state!=='ready')return <p role="status">团队暂不可用。<Link to={base}>返回项目</Link></p>
   return <section className={[styles.page, styles.membersPage].join(' ')}>
     <nav className={styles.membersBreadcrumb} aria-label="成员页面导航">
       <Link to={base}>项目主页</Link><span aria-hidden="true"> / </span><span>团队成员</span>

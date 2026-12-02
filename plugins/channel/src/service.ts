@@ -1,4 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
+import {parseProjectReadEvidence,type ProjectReadEvidence} from '../../repo-home/src/project-read-evidence'
 export type ChannelIssue = {
   number: number
   title: string
@@ -27,6 +28,7 @@ export type ChannelSnapshot = ReadEvidence & {
 import { browserRequest, readResponse, record, requestFailure, responseObject,
   type RequestFn } from '../../shared/src/browser-http'
 export interface ChannelApi {
+  readonly getReadyChannels?:(owner:string,repo:string,signal:AbortSignal)=>Promise<ChannelSnapshot & {readiness:ProjectReadEvidence}>
   readonly getChannels:(owner:string,repo:string,signal:AbortSignal)=>Promise<ChannelSnapshot>
 }
 export function channelError(message:string,status:number){return requestFailure(message,status)}
@@ -62,6 +64,17 @@ export function createChannelApi(request:RequestFn=browserRequest):Readonly<Chan
     const {body,response}=await readResponse(request,'/api/repo-channels?'+params,signal)
     return withRepositoryAccess(parseChannels(body),repositoryAccess(response))
   }
-  return Object.freeze({getChannels})
+  async function getReadyChannels(owner:string,repo:string,signal:AbortSignal){
+    const params=new URLSearchParams({owner,repo,view:'ready'})
+    const {body,response}=await readResponse(request,'/api/repo-channels?'+params,signal)
+    const value=responseObject(body),snapshot=parseChannels(value),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
+    if(!['ready','no_channels','snapshot_incomplete'].includes(snapshot.state)||snapshot.branch!==readiness.project.branch||
+      snapshot.headSha!==readiness.project.headSha||
+      (snapshot.state!=='snapshot_incomplete'&&snapshot.fileSha!==readiness.project.fileSha)||
+      (snapshot.state!=='ready'&&snapshot.channels.length))
+      throw channelError('频道读取证据无法确认',502)
+    return withRepositoryAccess({...snapshot,readiness},readiness.repositoryAccess)
+  }
+  return Object.freeze({getChannels,getReadyChannels})
 }
 export const channelApi=createChannelApi()

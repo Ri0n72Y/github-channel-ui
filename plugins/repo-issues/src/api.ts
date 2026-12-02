@@ -1,4 +1,5 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
+import {parseProjectReadEvidence,type ProjectReadEvidence} from '../../repo-home/src/project-read-evidence'
 import { officialActionUrl, readSessionStatus,readAppSession,type AppSession } from '../../github-access/src/access'
 import { browserRequest, readResponse, record, requestFailure,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
@@ -35,6 +36,7 @@ export type CreatedChannelState = 'associated' | 'not_associated' | 'unconfirmed
 export interface RepoIssuesApi {
   /** Read only the explicitly selected public target; no global Installation listing. */
   readonly getRepositories:(signal:AbortSignal,target?:Repo)=>Promise<readonly Repo[]>
+  readonly getReadyIssues?:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence & {readonly readiness:ProjectReadEvidence}>
   readonly getIssues:(owner:string,repo:string,signal:AbortSignal)=>Promise<readonly Issue[] & ReadEvidence>
   readonly getSession:(signal:AbortSignal)=>Promise<boolean>
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
@@ -112,6 +114,14 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
       '/api/issues?'+new URLSearchParams({owner,repo}),signal)
     return withRepositoryAccess(parseIssues(body),repositoryAccess(response))
   }
+  async function getReadyIssues(owner:string,repo:string,signal:AbortSignal){
+    const {body,response}=await readResponse(request,'/api/issues?'+new URLSearchParams({owner,repo,view:'ready'}),signal)
+    const value=responseObject(body),readiness=parseProjectReadEvidence(value.readiness,owner,repo,response)
+    if(Object.keys(value).some(k=>!['issues','readiness'].includes(k)))throw requestFailure('Issue 列表响应无效',502)
+    const items=parseIssues(value)
+    if(items.some(item=>!trustedCreatedIssueUrl(item.html_url,item.number,{owner,name:repo,full_name:owner+'/'+repo})))throw requestFailure('Issue 来源无法确认',502)
+    return Object.assign(withRepositoryAccess(items,readiness.repositoryAccess),{readiness})
+  }
   async function getSession(signal:AbortSignal){return readSessionStatus(signal,request)}
   async function verify(owner:string,repo:string,signal:AbortSignal){
     const {body}=await readResponse(request,
@@ -155,6 +165,6 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
       throw requestFailure('创建结果无法核实，请先去 GitHub 检查',502,{outcomeUnknown:true})
     return {number:issue.number,html_url:issue.html_url,...(channel?{channelState:result!.state as CreatedChannelState}:{})}
   }
-  return Object.freeze({getRepositories,getIssues,getSession,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),verify,createIssue})
+  return Object.freeze({getRepositories,getIssues,getReadyIssues,getSession,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),verify,createIssue})
 }
 export const repoIssuesApi=createRepoIssuesApi()
