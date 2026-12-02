@@ -59,9 +59,10 @@ function channelLabels(values){
   return labels
 }
 export function validateVentureConfig(data,owner,repo){
-  if(!shape(data,['version','description','cover','updates','team','namespaces'])||data.version!==1||!positive(data.updates))fail('需要 version: 1、正整数 updates 和 team 数组')
+  if(!shape(data,['version','description','banner','cover','updates','team','namespaces'])||![1,2].includes(data.version)||!positive(data.updates)||data.version===1&&Object.hasOwn(data,'banner'))fail('需要 version: 1 或 2、正整数 updates 和 team 数组；v1 不支持 banner')
   if(data.description!==undefined&&(typeof data.description!=='string'||Array.from(data.description).length>350||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.description)))fail('Venture 简介格式无效')
-  if(data.cover!==undefined&&!safeVentureCover(data.cover,owner,repo))fail('Venture 封面必须是同仓固定提交的安全图片 URL')
+  if(data.banner!==undefined&&!safeVentureCover(data.banner,owner,repo))fail('项目横幅（Banner）必须是同仓固定提交的安全图片 URL')
+  if(data.cover!==undefined&&!safeVentureCover(data.cover,owner,repo))fail((data.version===1?'项目横幅（Banner，v1 cover）':'项目封面（Cover，可选）')+'必须是同仓固定提交的安全图片 URL')
   const team=validateTeam(data.team)
   const namespaces={}
   if(data.namespaces!==undefined){
@@ -69,6 +70,40 @@ export function validateVentureConfig(data,owner,repo){
     if(Object.hasOwn(data.namespaces,'channel'))namespaces.channel=channelLabels(data.namespaces.channel)
   }
   return {state:'ready',config:data,team,namespaces}
+}
+/** The v1 cover was the home banner; never reinterpret it as a portrait cover. */
+export function ventureImages(config){
+  return {banner:config.version===1?config.cover:config.banner,cover:config.version===2?config.cover:undefined}
+}
+/** Read a single editable YAML draft, even while the user is typing an invalid image URL.
+ * All non-image fields and the YAML structure must still pass the production validator.
+ */
+function editableImages(text,owner,repo){
+  const data=plainYaml(text)
+  if(!shape(data,['version','description','banner','cover','updates','team','namespaces'])||
+    data.version===1&&Object.hasOwn(data,'banner'))fail('先修复设置文件')
+  const {banner,cover,...other}=data
+  if([banner,cover].some(value=>value!==undefined&&typeof value!=='string'))fail('图片字段必须是 URL 字符串')
+  validateVentureConfig(other,owner,repo)
+  return data
+}
+export function readVentureImageDraft(text,owner,repo){
+  try{const data=editableImages(text,owner,repo);return {version:data.version,...ventureImages(data)}}catch{return null}
+}
+export function updateVentureImageDraft(text,owner,repo,field,value){
+  const data=editableImages(text,owner,repo)
+  const {banner,cover}=ventureImages(data)
+  const next={...data,version:2}
+  delete next.banner;delete next.cover
+  if(banner!==undefined)next.banner=banner
+  if(cover!==undefined)next.cover=cover
+  if(field!==undefined){
+    if(!['banner','cover'].includes(field)||typeof value!=='string'||value.length>2048)fail('图片草稿无效')
+    if(value==='')delete next[field];else next[field]=value
+  }
+  const yaml=stringify(next,{aliasDuplicateObjects:false,lineWidth:0})
+  if(new TextEncoder().encode(yaml).length>VENTURE_LIMIT)fail('Venture YAML 过大')
+  return yaml
 }
 export function parseVentureConfig(text,owner,repo){
   if(text===null)return {state:'config_missing'}

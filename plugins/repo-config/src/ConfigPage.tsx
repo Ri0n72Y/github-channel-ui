@@ -4,11 +4,12 @@ import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import {requestState} from '../../shared/src/browser-http'
 import {loginHref} from '../../github-access/src/access'
-import {parseVentureConfig,serializeVentureConfig} from '../../repo-home/src/venture-domain.mjs'
+import {parseVentureConfig,serializeVentureConfig,ventureImages,readVentureImageDraft,updateVentureImageDraft} from '../../repo-home/src/venture-domain.mjs'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
 import type {VentureWriteKind,WriteCheck} from '../../shared/src/write-check'
 import {definitiveVentureRejection,ventureContext,type ConfigActionResult,type ConfigSnapshot,type RepoConfigApi} from './service'
 import styles from './ConfigPage.module.css'
+import VentureImageFields from './VentureImageFields'
 const kinds=['venture-init','venture-config','venture-channel-sync'] as const
 const locked=(r:WriteCheck|null|undefined)=>!!r&&r.state!=='confirmed'
 const message=(e:unknown)=>e instanceof Error?e.message:'Venture 请求失败'
@@ -54,8 +55,16 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const effective=parseVentureConfig(snapshot?.configText??null,owner,repo)
   const validation=parseVentureConfig(draft,owner,repo)
   const changed=draft!==(snapshot?.configText??'')
+  const downgrade=effective.state==='ready'&&effective.config.version===2&&validation.state==='ready'&&validation.config.version===1
+  const imageDraft=readVentureImageDraft(draft,owner,repo)
+  const imageEditable=effective.state==='ready'&&snapshot?.state!=='invalid_config'&&!blocked&&!anyLock&&cap?.canSaveConfig===true&&!downgrade
+  function changeImage(field?:'banner'|'cover',value?:string){
+    if(!imageEditable||!imageDraft)return
+    try{const next=updateVentureImageDraft(draft,owner,repo,field,value);dirty.current=true;setDraft(next)}
+    catch(e){setError(message(e))}
+  }
   const plan=snapshot?.plan
-  const canSave=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&cap?.canSaveConfig===true&&changed&&validation.state==='ready'&&snapshot?.configText!=null
+  const canSave=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&cap?.canSaveConfig===true&&changed&&!downgrade&&validation.state==='ready'&&snapshot?.configText!=null
   const canSync=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
   function reload(discard=false){
     if(writes.pending||loading)return
@@ -173,7 +182,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {snapshot&&['source_invalid','source_unlocked','error'].includes(snapshot.state)&&<p role="alert">项目互动暂未开通：{snapshot.error||'当前来源无法核验'}。请 <a href={github} target="_blank" rel="noreferrer">在 GitHub 检查设置与运营记录</a>，修复后重新读取。</p>}
     {snapshot?.state==='label_conflict'&&<p role="alert">{snapshot.error} <a href={github+'/labels'} target="_blank" rel="noreferrer">在 GitHub 核查标签</a></p>}
     {snapshot?.state==='invalid_config'&&<div className={styles.warningPanel}><p role="alert">{snapshot.error||'Venture 配置无效。'} 请由有权限的维护者在 GitHub 按分支保护规则修复后重新读取。{snapshot.headSha&&/^[a-f\d]{40}$/i.test(snapshot.headSha)&&<a href={github+'/blob/'+snapshot.headSha+'/venture.config.yaml'} target="_blank" rel="noreferrer">查看实际默认分支的配置文件</a>}</p></div>}
-    {effective.state==='ready'&&<><dl className={styles.overview}><div><dt>项目简介</dt><dd>{effective.config.description||'未设置'}</dd></div><div><dt>封面</dt><dd>{effective.config.cover?'已设置安全封面':'未设置'}</dd></div><div><dt>团队成员</dt><dd>{effective.config.team.length} 人 · <Link to={base+'/members'}>查看团队</Link></dd></div><div><dt>讨论频道</dt><dd>{effective.namespaces.channel===undefined?'未管理':effective.namespaces.channel.length?effective.namespaces.channel.length+' 个 · '+effective.namespaces.channel.join('、'):'明确设为空（0 个）'}</dd></div></dl><details className={styles.secondaryDetails}><summary>查看技术详情</summary><p>venture.config.yaml · 默认分支 {snapshot?.branch} · 配置引用 Issue #{effective.config.updates}（锁定状态需另行核验）</p></details></>}
+    {effective.state==='ready'&&<><dl className={styles.overview}><div><dt>项目简介</dt><dd>{effective.config.description||'未设置'}</dd></div><div><dt>项目横幅（Banner）</dt><dd>{ventureImages(effective.config).banner?'已设置':'未设置'}</dd></div><div><dt>项目封面（Cover，可选）</dt><dd>{ventureImages(effective.config).cover?'已设置':'未设置'}</dd></div><div><dt>团队成员</dt><dd>{effective.config.team.length} 人 · <Link to={base+'/members'}>查看团队</Link></dd></div><div><dt>讨论频道</dt><dd>{effective.namespaces.channel===undefined?'未管理':effective.namespaces.channel.length?effective.namespaces.channel.length+' 个 · '+effective.namespaces.channel.join('、'):'明确设为空（0 个）'}</dd></div></dl><details className={styles.secondaryDetails}><summary>查看技术详情</summary><p>venture.config.yaml · 默认分支 {snapshot?.branch} · 配置引用 Issue #{effective.config.updates}（锁定状态需另行核验）</p></details></>}
     {snapshot?.state==='config_missing'&&<>{init?.state==='pending'&&<p role="status">{init.issueNumber?'动态发布位置 #'+init.issueNumber+' 已创建，设置尚未生效；仍需核验锁定。':'创建结果尚未确认，请核查原操作，不要重复创建。'}</p>}<ol className={styles.initSteps}>
       <li><strong>1. 读取迁移预览</strong><span>显式读取 main 的旧团队与 Channel 配置；不迁移 status 或覆盖 LabourChain 配置。</span></li>
       <li><strong>2. 建立运营 Issue</strong><span>建立或核查原运营 Issue，并核验锁定。</span></li>
@@ -186,8 +195,10 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     </section>
     <div className={styles.configGrid}>
     {(snapshot?.configText!=null||draft)&&<section className={styles.panel}><h2>编辑项目设置</h2>
+      {imageEditable&&(imageDraft?<VentureImageFields images={imageDraft} owner={owner} repo={repo} onChange={changeImage}/>:<p role="status">请先修正设置文件，再编辑项目图片。</p>)}
       <label className={styles.editorLabel} htmlFor="repo-config-source">设置文件（高级 YAML）</label><textarea id="repo-config-source" className={styles.editor} value={draft} readOnly={snapshot?.state==='invalid_config'||effective.state!=='ready'||blocked||anyLock||cap?.canSaveConfig!==true} onChange={e=>{dirty.current=true;setDraft(e.target.value)}}/>
       {validation.state==='invalid_config'&&<p role="alert">{validation.error}</p>}
+      {downgrade&&<p role="alert">不允许将已生效的 Venture v2 降级为 v1。</p>}
       <p>离开或重新登录前，请复制尚未提交的草稿。</p>{snapshot?.state!=='invalid_config'&&<div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>提交设置</button></div>}
     </section>}
     {snapshot&&snapshot.state!=='config_missing'&&snapshot.state!=='invalid_config'&&snapshot.state!=='sync_branch_missing'&&<section className={styles.panel}><h2>讨论频道</h2>

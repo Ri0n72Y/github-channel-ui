@@ -49,7 +49,7 @@ export function createRepoConfigFixtureService(query:URLSearchParams,isAuthentic
     write(signal);issueNumber=number??12
     const common={operation,issueNumber,issueUrl:'https://github.com/'+owner+'/'+repo+'/issues/'+issueNumber}
     if(query.get('initCase')==='partial'&&!number)return {...common,state:'partial_failure',outcomeUnknown:true,error:'受控锁定失败'}
-    content=CONFIG.replace('updates: 12','updates: '+issueNumber);return {...common,state:'sync_pending',commitSha:'d'.repeat(40)}
+    content=CONFIG.replace('version: 1','version: 2').replace('updates: 12','updates: '+issueNumber);return {...common,state:'sync_pending',commitSha:'d'.repeat(40)}
   },
   async publish(owner,repo,number,body,signal){
     write(signal)

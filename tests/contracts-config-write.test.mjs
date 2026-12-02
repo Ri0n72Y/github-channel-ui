@@ -260,10 +260,12 @@ test('Config saves exactly the reviewed bytes to unprotected actual default bran
 })
 
 test('Config protected actual default branch receives only a reviewed PR with the exact maintenance branch and content', async () => {
+  const image='https://raw.githubusercontent.com/'+OWNER+'/'+REPO+'/'+'a'.repeat(40)+'/'
+  const next=NEXT_CONFIG.replace('version: 1','version: 2')+'banner: '+image+'banner.png\ncover: '+image+'portrait.webp\n'
   const mock=mockFetcher()
   const handler=createRepoConfigHandler({fetcher:mock.fetcher})
   const response=await handler.fetch(http.post('/api/repo-config',{
-    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:NEXT_CONFIG,
+    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:next,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
   }))
   const data=await response.json()
@@ -280,7 +282,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
   const update=JSON.parse(put.body)
   assert.equal(update.branch,data.branch)
   assert.equal(update.sha,FILE_SHA)
-  assert.equal(Buffer.from(update.content,'base64').toString('utf8'),NEXT_CONFIG)
+  assert.equal(Buffer.from(update.content,'base64').toString('utf8'),next)
   assert.deepEqual([pr.method,pr.path],['POST',BASE+'/pulls'])
   const opened=JSON.parse(pr.body)
   assert.equal(opened.head,data.branch)
@@ -289,7 +291,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
   assert.match(opened.body,/@fixture-operator/)
   assert.equal(mock.getMainContent(),CONFIG)
   assert.equal(mock.getMainHead(),HEAD)
-  assert.deepEqual(mock.getBranch(data.branch),{content:NEXT_CONFIG,fileSha:NEW_FILE_SHA,head:COMMIT_SHA})
+  assert.deepEqual(mock.getBranch(data.branch),{content:next,fileSha:NEW_FILE_SHA,head:COMMIT_SHA})
   const verification=mock.calls.slice(mock.calls.indexOf(put)+1,mock.calls.indexOf(pr))
   assert.ok(verification.some(call=>call.method==='GET'&&call.path===BASE+'/branches/'+data.branch))
 })
@@ -357,6 +359,9 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
   assert.equal(mock.getMainContent(),CONFIG)
   assert.equal(mock.getMainHead(),HEAD)
  }
+ const v2=mockFetcher({content:CONFIG.replace('version: 1','version: 2')})
+ const downgrade=await submit(v2,savePayload)
+ assert.equal(downgrade.status,422);assert.equal((await downgrade.json()).state,'invalid_config');assert.deepEqual(writes(v2.calls),[])
  const mock=mockFetcher()
  const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest(
   'https://example.test/api/repo-config?owner=octocat&repo=demo&branch=feature'))
@@ -500,7 +505,7 @@ test('Venture initialization imports explicit main sources, creates and locks on
  assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
  checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
  const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
- assert.equal(parsed.state,'ready');assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
+ assert.equal(parsed.state,'ready');assert.equal(parsed.config.version,2);assert.equal(parsed.config.banner,undefined);assert.equal(parsed.config.cover,undefined);assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
  assert.ok(!mock.getMainContent().includes('status:'))
 })
 test('Venture lock or unknown create interruption resumes only the verified original Issue, never creates a second Issue',async()=>{

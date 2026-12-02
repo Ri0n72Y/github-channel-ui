@@ -346,7 +346,9 @@ test('home distinguishes actual and display branches without extra probes or wri
   [{branchResponse:reply(404),readmeResponse:readme},'feature','sync_branch_missing','ready'],
   [{displayResponse:reply(404)},'feature','ready','branch_missing'],
   [{ventureResponse:reply(404)},'main','config_missing','missing'],
-  [{},'main','ready','missing']
+  [{},'main','ready','missing'],
+  [{ventureResponse:reply(200,ventureFile('version: 1\nupdates: 12\nteam: []\ncover: https://raw.githubusercontent.com/collective/ledger/'+ 'a'.repeat(40)+'/legacy.png\n'))},'main','ready','missing'],
+  [{ventureResponse:reply(200,ventureFile('version: 2\nupdates: 12\nteam: []\ncover: https://raw.githubusercontent.com/collective/ledger/'+ 'a'.repeat(40)+'/portrait.png\n'))},'main','ready','missing']
  ]){
   const mock=fakeGitHub({missingInstallation:true,...options})
   await visitor(mock,async()=>{
@@ -360,7 +362,11 @@ test('home distinguishes actual and display branches without extra probes or wri
     assert.ok(!mock.calls.some(c=>c.path===prefix+'/contents/venture.config.yaml'||c.path===prefix+'/issues/12'))
    }
    if(readmeState==='branch_missing')assert.ok(!mock.calls.some(c=>c.path===prefix+'/readme'))
-   if(ventureState==='ready')assert.deepEqual(body.team.members,[])
+   if(ventureState==='ready'){
+    assert.deepEqual(body.team.members,[])
+    if(options.ventureResponse&&body.venture.version===1){assert.match(body.venture.banner,/legacy\.png$/);assert.equal(body.venture.cover,undefined)}
+    if(body.venture.version===2){assert.equal(body.venture.banner,undefined);assert.match(body.venture.cover,/portrait\.png$/)}
+   }
    assert.ok(mock.calls.every(c=>c.method==='GET'&&!c.path.split('/').includes('commits')&&!c.path.includes('/git/refs')))
   })
  }

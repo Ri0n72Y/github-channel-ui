@@ -320,15 +320,43 @@ test('Config help entry is optional and belongs to the caller; reading and editi
  }
 })
 
-test('Config preserves a dirty draft across permission reads, rejects stale writes, and discards only after a successful confirmed refresh',async()=>{
- let snapshot=configSnapshot(),nextRead=null
+test('Config preserves a migrated image/YAML draft across permission reads, rejects stale writes, and discards only after a successful confirmed refresh',async()=>{
+ const banner='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/legacy.png'
+ const cover=banner.replace('legacy.png','portrait.webp')
+ const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
+ let snapshot=configSnapshot(configSnapshot().configText+'cover: '+banner+'\n'),nextRead=null
  const j=await configJourney({read:()=>nextRead?nextRead():Response.json(snapshot),
   write:()=>{throw Error('Unexpected write')}})
  const {app}=j
- const initial=snapshot.configText,draft=initial+'\n# local work'
+ const initial=snapshot.configText
  const confirm=window.confirm
+ let draft
  try{
-  await act(async()=>input(app.host.querySelector('textarea'),draft))
+  const field=key=>app.host.querySelector('#venture-image-'+key)
+  const yaml=()=>app.host.querySelector('textarea')
+  assert.equal(field('banner').value,banner);assert.equal(field('cover').value,'')
+  assert.equal(yaml().value,initial)
+  assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
+  await act(async()=>input(field('cover'),cover))
+  const migrated=parseVentureConfig(yaml().value,'sample','repo').config
+  assert.equal(migrated.version,2);assert.equal(migrated.banner,banner);assert.equal(migrated.cover,cover)
+  assert.deepEqual(migrated.namespaces,{channel:['todo']})
+  assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
+  await act(async()=>buttonWith(app.host,'预览项目封面').click())
+  const preview=app.host.querySelector('img[alt*="项目封面"]')
+  assert.equal(preview.getAttribute('src'),cover)
+  await act(async()=>preview.dispatchEvent(new Event('error')))
+  assert.match(app.host.textContent,/图片加载失败/)
+  assert.equal(buttonWith(app.host,'提交设置').disabled,false)
+  await act(async()=>input(field('cover'),'https://untrusted.test/portrait.png'))
+  assert.equal(buttonWith(app.host,'提交设置').disabled,true)
+  assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
+  await act(async()=>buttonWith(app.host,'清除项目封面').click())
+  assert.equal(parseVentureConfig(yaml().value,'sample','repo').config.cover,undefined)
+  await act(async()=>input(field('cover'),cover))
+  draft=yaml().value+'\n# local work'
+  await act(async()=>input(yaml(),draft))
+  assert.equal(field('cover').value,cover)
   assert.equal(buttonWith(app.host,'提交设置').disabled,false)
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()

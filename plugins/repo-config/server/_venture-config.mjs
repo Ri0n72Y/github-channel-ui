@@ -231,7 +231,7 @@ async function readLegacy(args){
   let data
   try{data=previewVentureImport(values[0].text,values[1].text)}catch(error){deny(error.message,422,'invalid_import')}
   // Preflight the entire merged document before creating any Issue.
-  try{serializeVentureConfig({version:1,updates:Number.MAX_SAFE_INTEGER,...data},args.owner,args.repo)}catch(error){deny(error.message,422,'invalid_import')}
+  try{serializeVentureConfig({version:2,updates:Number.MAX_SAFE_INTEGER,...data},args.owner,args.repo)}catch(error){deny(error.message,422,'invalid_import')}
   return {data,importId:digest(values.map(x=>x.sha)),source:'main',headSha:head}
 }
 async function readWorkFile(args,branch){
@@ -280,6 +280,7 @@ export async function saveVenture(args,actor,cap,current,text,{writeToken=args.t
   const latest=await currentSource({...args,actor})
   if(latest.branch!==current.branch||latest.headSha!==current.headSha||latest.fileSha!==current.fileSha)
     deny('Venture 配置已变化',409,'stale_preview')
+  if(latest.config?.version===2&&parsed.config.version!==2)deny('不允许将已生效的 Venture v2 降级为 v1',422,'invalid_config')
   const checked=await capability(args,actor,latest)
   if(checked.protectedBranch!==cap.protectedBranch)deny('默认分支保护状态已变化',409,'stale_preview')
   if(!checked.canSaveConfig)deny('Venture 配置维护权限已变化',403,'permission_denied')
@@ -423,7 +424,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     if(now.state!=='config_missing')throw Error('已有 Venture 配置，禁止覆盖')
     const importedNow=await readLegacy({...args,actor})
     if(importedNow.importId!==imported.importId)throw Error('历史数据已变化，请重新预览')
-    const text=serializeVentureConfig({version:1,updates:issue.number,...imported.data},args.owner,args.repo)
+    const text=serializeVentureConfig({version:2,updates:issue.number,...imported.data},args.owner,args.repo)
     return {...await saveVenture(args,actor,cap,now,text),...confirmed}
   }catch(error){return {state:'partial_failure',error:error.message,...confirmed,outcomeUnknown:true}}
 }
