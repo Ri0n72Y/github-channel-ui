@@ -111,13 +111,9 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
   if(store.readyRead&&!s.loading&&s.availability==='project_unavailable'&&owner&&repo){const base=resourcePath(owner,repo);if(base)return <Navigate to={base} replace/>}
   return <div className={styles.shell}>
     <header><h1>全部讨论</h1><div className={styles.actions}>
-      {session === 'connected'
+      {session === 'connected'||session === 'checking'||session === 'blocked'
         ? null
-        : session === 'checking'
-          ? null
-          : session === 'blocked'
-            ? null
-          : session === 'error'
+        : session === 'error'
             ? <button type="button" onClick={()=>setSessionRevision(n=>n+1)}>登录状态检查失败，重试</button>
             : <a href={loginHref(location.pathname)}>使用 GitHub 登录</a>}
       {!accessReason && <button type="button" disabled={!s.targetUrl || s.loading} onClick={refreshRepository}>重新核验</button>}
@@ -138,7 +134,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
       前往 GitHub 安装或管理授权</a></p>}
     {session==='connected'&&s.availability==='connected'&&verification.status==='error'&&<div role="status">
       <p>暂时无法确认参与权限。{verification.relogin&&<> · <a href={loginHref(location.pathname)}>重新登录</a></>}</p>
-      <button type="button" onClick={()=>void verifyUserAndRepo()}>重新确认权限</button>
+      <button type="button" disabled={!s.selected} onClick={()=>void verifyUserAndRepo()}>重新确认权限</button>
     </div>}
     {session==='connected'&&s.availability==='connected'&&verification.status==='success'&&verification.data&&!verifiedParticipation(verification.data,workspaceTarget?.owner??'',workspaceTarget?.name??'')&&<button type="button" onClick={()=>void verifyUserAndRepo()}>重新确认权限</button>}
     {s.loading && s.availability === 'connected' && <p role="status">正在读取讨论…</p>}

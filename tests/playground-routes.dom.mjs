@@ -1056,7 +1056,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
-  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建项目并参与活动/,'double receipt')
+  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并参与活动/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository']);assert.equal(confirmations,2)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
   assert.ok(view.host.querySelector('a[href="/member/demo"]'));assert.ok(view.host.querySelector('a[href="/topic/sample/repo"]'))
@@ -1121,7 +1121,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     assert.deepEqual(actions,preview?['preview_create_topic']:partial?['preview_create_topic','create_topic_repository']:['preview_create_topic','create_topic_repository','join_created_repository'])
     assert.equal(confirmations,preview?0:1);assert.equal(readWriteCheck(createScope)?.state,preview?undefined:'confirmed')
     assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
-    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建项目并参与活动/)
+    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建并参与活动/)
     assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('项目已创建，暂未加入活动')??false,false)
     if(changed||anonymous){
      assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
@@ -1166,7 +1166,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
   currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
-  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建项目并参与活动/)
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建并参与活动/)
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
  }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:member/demo')}
 }))

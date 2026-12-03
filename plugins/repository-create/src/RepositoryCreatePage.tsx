@@ -204,7 +204,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(!current())return
         if(joined.sourceId!==intent.sourceId||joined.topic!==route.topic||joined.target.id!==receipt.id||!joined.names.includes(route.topic)||!original.priorTopics.every(n=>joined.names.includes(n)))throw Error('关联结果待确认')
         putWriteCheck(topicScope,{...original,state:'confirmed'})
-        setActivityResult({receipt,message:'项目已创建项目并参与活动。'})
+        setActivityResult({receipt,message:'项目已创建并参与活动。'})
       }catch(e){
         if(!current())return
         if(definitiveCreationRejection(e)){

@@ -14,6 +14,7 @@ type ReadState = {
   loading: boolean
   snapshot: ChannelSnapshot | null
   error: string
+  errorStatus?:number
   unavailable?:boolean
   revision?:number
 }
@@ -46,6 +47,7 @@ export default function ChannelPage({ owner, repo, api, issueApi=repoIssuesApi, 
       if (!abort.signal.aborted) {observe('channels',undefined);setState(previous=>({
         ...previous, snapshot:null, loading: false,revision,
         unavailable:requestStatus(error)===409&&requestState(error)==='project_unavailable',
+        errorStatus:requestStatus(error),
         error: report(error)?'':error instanceof Error ? error.message : '频道读取失败',
       }))}
     })
