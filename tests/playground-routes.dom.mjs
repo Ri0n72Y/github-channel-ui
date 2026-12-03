@@ -340,7 +340,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  const media='https://example.test/intro.png'
  const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
-  coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\n',
+  coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\nwhitelist: false\n',
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied'
  const api=createTopicPageApi(async(address,init={})=>{
