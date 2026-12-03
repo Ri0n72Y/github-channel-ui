@@ -193,7 +193,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   function resolve(adopt:boolean){
    if(disabled||adopt&&!canAdopt||!window.confirm(adopt?'确认已核对原版本与当前版本，保留草稿并采用当前版本？':'放弃此文件的原草稿，使用当前文件内容？'))return
    setEditor(old=>{
-    if(old!==active)return old
+    if(!old||old!==active)return old
     const fresh=seed(old.snapshot,owner,repo)
     return path==='venture.config.yaml'?{...old,profile:adopt?old.profile:fresh.profile,profileConflict:undefined}:{...old,readme:adopt?old.readme:fresh.readme,readmeConflict:undefined}
    })
