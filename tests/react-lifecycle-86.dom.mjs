@@ -195,7 +195,7 @@ test('RepoHome unopened compact card defers full README and keeps exact admin in
   assert.equal(app.host.querySelector('img'),null)
   assert.equal(init(),null);assert.equal(verifies,0)
   const before=reads
-  const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整 README')
+  const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整项目介绍')
   await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'))});await flush()
   assert.match(app.host.textContent,/LAST README CONTENT/)
   assert.ok(app.host.querySelector('a[href="https://example.com/path"]'))
@@ -359,7 +359,7 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   await act(async()=>input(description(),'retained description'))
   assert.equal(field('banner').value,banner);assert.equal(field('cover').value,cover)
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
-  await act(async()=>buttonWith(app.host,'预览项目封面').click())
+  await act(async()=>app.host.querySelector('button[aria-label^="预览项目封面"]').click())
   const preview=app.host.querySelector('img[alt*="项目封面"]')
   assert.equal(preview.getAttribute('src'),cover)
   await act(async()=>preview.dispatchEvent(new Event('error')))
@@ -367,7 +367,7 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   await act(async()=>input(field('cover'),'javascript:alert(1)'))
   assert.equal(save().disabled,true);assert.equal(description().value,'retained description')
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
-  await act(async()=>buttonWith(app.host,'清除项目封面').click())
+  await act(async()=>app.host.querySelector('button[aria-label^="清除项目封面"]').click())
   assert.equal(field('cover').value,'')
   await act(async()=>input(field('cover'),cover))
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
@@ -385,9 +385,34 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   const delay=deferred();nextRead=()=>delay.promise
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
   assert.equal(save(),undefined)
-  delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
-  assert.match(app.host.textContent,/GitHub temporarily unavailable/)
+  delay.resolve(Response.json({state:'account_installation_required',error:'GitHub temporarily unavailable'},{status:503}));await flush()
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/暂时无法读取项目设置/)
+  assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,/请安装 APP/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/GitHub temporarily unavailable/)
   assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
+  // HTTP status must agree with the account-specific recovery message.
+  for(const [status,state,expected,unexpected] of [
+   [401,'account_installation_unknown',/请登录 GitHub/,/暂时无法确认个人 APP 授权/],
+   [403,'account_installation_required',/请安装 APP/,/暂时无法读取项目设置/],
+   [502,'rate_limited',/暂时无法读取项目设置/,/读取次数暂时受限/],
+  ]){
+   const diagnostic='controlled config '+status
+   nextRead=()=>Response.json({state,error:diagnostic},{status})
+   const before=j.requests.length
+   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+   assert.match(app.host.querySelector('[role="alert"] > p').textContent,expected)
+   assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,unexpected)
+   assert.ok(app.host.querySelector('[role="alert"] details:not([open])').textContent.includes(diagnostic))
+   assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
+   assert.equal(j.requests.length,before+1);assert.equal(j.posts().length,0)
+  }
+  // An explicit re-read can return a partial rate-limited settings snapshot.
+  nextRead=()=>Response.json({state:'error',status:429,error:'controlled config throttle'})
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  assert.match(app.host.textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled config throttle/)
+  assert.doesNotMatch(app.host.textContent,/项目动态发布位置异常/)
+  assert.equal(save(),undefined);assert.equal(j.posts().length,0)
   nextRead=null
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
   assert.equal(description().value,'');assert.equal(field('cover').value,'');assert.equal(field('banner').value,banner)
@@ -537,7 +562,7 @@ test('Config combined form save retains all fields; definitive rejection and mai
  }finally{window.confirm=confirm;await readback.app.close()}
 })
 
-async function memberJourney(write){
+async function memberJourney(write,read){
  const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
  const requests=[]
  const api=createRepoHomeApi(async(address,init={})=>{
@@ -546,7 +571,7 @@ async function memberJourney(write){
    signal:init.signal,body:init.body?JSON.parse(init.body):undefined,credentials:init.credentials,
    write:init.headers?.['X-LabourChain-Write']}
   requests.push(entry)
-  if(entry.path==='/api/repo-member-permission'&&entry.method==='GET')return Response.json({
+  if(entry.path==='/api/repo-member-permission'&&entry.method==='GET')return read?read(entry):Response.json({
    user:{login:'operator',id:12},branch:'main',protected:false,mode:'commit'})
   if(entry.path==='/api/repo-member-register'&&entry.method==='POST')return write(entry)
   throw Error('Unexpected member HTTP request')
@@ -715,7 +740,7 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
  const app=await mount('/','/',RepoPanel,{store})
  try{
   assert.deepEqual(calls.lookups,[],'initial root must not enumerate repositories')
-  assert.match(app.host.textContent,/GitHub 仓库 URL/)
+  assert.match(app.host.textContent,/GitHub 项目链接/)
   assert.ok(!app.host.textContent.includes('受控公开 Issue'))
   const field=app.host.querySelector('input[type="url"]')
   assert.ok(field)
@@ -726,7 +751,7 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
   assert.deepEqual(calls.lookups,[],'successful read must not probe Installation')
   assert.deepEqual(calls.reads,['sample/repo'])
   assert.match(app.host.textContent,/受控公开 Issue/)
-  assert.match(app.host.textContent,/可阅读公开项目/)
+  assert.doesNotMatch(app.host.textContent,/可阅读公开项目/)
   const create=app.host.querySelector('a[href="/sample/repo/issues/new"]')
   assert.equal(create,null,'anonymous users cannot see the publication link')
   assert.equal(app.host.querySelector('section form'),null)
@@ -814,7 +839,7 @@ test('Member pending PR prioritizes the exact external GitHub link with accessib
   assert.ok(heading)
   assert.match(heading.textContent,/等待管理员审核/)
   assert.equal(document.activeElement,heading)
-  const cta=[...app.host.querySelectorAll('a')].find(x=>x.textContent.includes('查看 GitHub 审核记录'))
+  const cta=[...app.host.querySelectorAll('a')].find(x=>x.textContent.includes('查看修改记录'))
   assert.ok(cta)
   assert.equal(cta.href,'https://github.com/sample/repo/pull/17')
   assert.equal(cta.target,'_blank')
@@ -882,14 +907,14 @@ test('Config local preview cannot redirect member write branch across pages',asy
   const registration=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api})
   try{
    assert.ok(registration.host.querySelector('form'))
-   assert.match(registration.host.textContent,/登记写入实际默认分支 main/)
+   assert.doesNotMatch(registration.host.textContent,/写入详情|登记写入实际默认分支/)
    await act(async()=>input(registration.host.querySelector('input[required]'),'Alice'))
    await act(async()=>registration.host.querySelector('form').dispatchEvent(
     new Event('submit',{bubbles:true,cancelable:true})))
    await flush()
    assert.equal(memberWrites,1)
    const result=registration.host.querySelector('section[role="status"]')
-   assert.match(result.textContent,/合并到实际默认分支后.*生效/)
+   assert.match(result.textContent,/审核并合并后.*生效/)
    assert.doesNotMatch(result.textContent,/本机展示分支切换为 main/)
    assert.equal(localStorage.getItem(key),'feature/docs')
    assert.deepEqual(submitted.map(x=>[x.owner,x.repo,x.branch]),[['sample','repo','main']])
@@ -994,7 +1019,7 @@ test('Issue Detail Markdown image fallback and keyboard tabs preserve current-pa
   assert.ok(![...app.host.querySelectorAll('strong')].some(el=>el.textContent==='literal labour work'))
   assert.match(app.host.textContent,/Commit 冲突/)
   assert.match(app.host.textContent,/1 条候选劳动评论格式无效/)
-  assert.match(app.host.textContent,/非完整汇总/)
+  assert.match(app.host.textContent,/工时可能不完整/)
   assert.equal(app.host.querySelector('[id="'+discussion.getAttribute('aria-controls')+'"]').hidden,true)
   await act(async()=>labour.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Home',bubbles:true})))
   assert.equal(document.activeElement,discussion)
@@ -1177,7 +1202,7 @@ test('confirmed comment and labour writes refresh only the viewed discussion pre
    assert.match(app.host.textContent,/third page/)
    assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/1#issuecomment-999"]')?.textContent,
     kind==='labour'?'查看已登记劳动':'查看已发表评论')
-   assert.match(summary().textContent,/非完整汇总/)
+   assert.match(summary().textContent,/工时可能不完整/)
    if(fails){
     assert.match(app.host.textContent,/old first/)
     assert.doesNotMatch(app.host.textContent,/fresh first/)
@@ -1191,7 +1216,7 @@ test('confirmed comment and labour writes refresh only the viewed discussion pre
     assert.equal(summary().querySelector('strong').textContent,'1.5')
     assert.match(app.host.textContent,/已发表；讨论列表已重新读取/)
     await act(async()=>button('加载下一页评论').click());await flush()
-    assert.match(diagnostic().textContent,/5 \/ 5/)
+    assert.equal(diagnostic(),null)
     assert.match(summary().textContent,/已读取全部评论/)
     assert.match(app.host.textContent,/fourth page/)
    }
@@ -1229,7 +1254,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
  const latePage={items:[record(302,'late old labour',9),replyComment(303,'late old comment')],hasMore:true}
  try{
   for(let i=0;i<2;i++){await act(async()=>button('加载下一页评论').click());await flush()}
-  assert.match(diagnostic().textContent,/3 \/ 3/)
+  assert.equal(diagnostic(),null)
   assert.match(summary().textContent,/已读取全部评论/)
   assert.equal(summary().querySelector('strong').textContent,'0.5')
   const originalReading=reading()
@@ -1244,7 +1269,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
   assert.match(originalReading.textContent,/original first page/)
   assert.match(originalReading.textContent,/original third page/)
   assert.doesNotMatch(originalReading.textContent,/uncommitted refresh first page/)
-  assert.match(summary().textContent,/非完整汇总/)
+  assert.match(summary().textContent,/工时可能不完整/)
   assert.doesNotMatch(summary().textContent,/已读取全部评论/)
   assert.equal(summary().querySelector('strong').textContent,'0.5')
   assert.ok(publishedLink(),'confirmed write has its own source before the read completes')
@@ -1267,7 +1292,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
   assert.match(reading().textContent,/new session first page/)
   assert.doesNotMatch(reading().textContent,/original first page|original third page|uncommitted refresh first page/)
   assert.equal(summary().querySelector('strong').textContent,'2')
-  assert.match(summary().textContent,/非完整汇总/)
+  assert.match(summary().textContent,/工时可能不完整/)
   assert.equal(publishedLink(),null)
   assert.doesNotMatch(app.host.textContent,/GitHub 已确认发表|已发表；讨论列表已重新读取/)
   assert.equal(replyArea(app).value,'')
@@ -1444,7 +1469,7 @@ test('structured repository denial coalesces read failures and retry adds no suc
    getFeed:async(o,r,page)=>{if(!allowed)throw ordinary?Error('ordinary feed failure'):denial();return {repositoryAccess:'installed',page,items:[],hasMore:false}},
    getCapability:async()=>{capability++;throw Error('denied')}}
  function Page(){return h(RepoAccessRequestProvider,{request},h(Home,{api,issueApi:authorizedIssueApi}))}
- const originalLinks=app=>[...app.host.querySelectorAll('a')].filter(a=>['在 GitHub 查看原仓库','查看项目来源'].includes(a.textContent))
+ const originalLinks=app=>[...app.host.querySelectorAll('a')].filter(a=>['在 GitHub 查看项目','查看项目来源'].includes(a.textContent))
  function assertSource(app){
    const links=originalLinks(app)
    assert.equal(links.length,1)
@@ -1638,7 +1663,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
  const app=await mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{owner:'sample',repo:'repo',api,configOnly:true})
  const field=()=>app.host.querySelector('#topic-config-topic')
  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
- const save=()=>button('确认提交配置')
+ const save=()=>button('保存设置')
  const recheck=()=>button('重新检查默认分支配置')
  const authorize=async()=>{await act(async()=>button('检查活动管理权限').click());await flush()}
  try{
@@ -1738,7 +1763,7 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   assert.ok(app.host.querySelector('a[href="https://github.com/api/project-1"]'))
   assert.equal(app.host.querySelector('a[href="/api/project-1"]'),null)
   assert.equal(app.host.querySelector('a[href="/member/project-2"],a[href="https://github.com/other/project-2"]'),null)
-  const more=button('加载更多项目')
+  const more=button('加载更多')
   assert.ok(more)
   await act(async()=>{more.dispatchEvent(new MouseEvent('click',{bubbles:true}));more.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
   assert.equal(page2Calls,1)
@@ -1754,8 +1779,8 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   const projectLink=app.host.querySelector('a[href="/member/project-10"]')
   assert.ok(projectLink?.querySelector('h3'))
   assert.equal(projectLink.querySelector('a'),null)
-  assert.equal(projectLink.parentElement.querySelector('a[href="https://github.com/member/project-10"]').textContent,'GitHub 来源')
-  assert.equal(button('加载更多项目'),undefined)
+  assert.equal(projectLink.parentElement.querySelector('a[href="https://github.com/member/project-10"]').textContent,'在 GitHub 查看')
+  assert.equal(button('加载更多'),undefined)
   assert.match(app.host.textContent,/1000 条可访问上限/)
   assert.deepEqual(requests,[1,2,2]);assert.equal(adminReads,1)
   await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click());await flush()
@@ -1824,7 +1849,7 @@ test('Topic report controller blocks duplicate and unknown POSTs until explicit 
  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
  const submit=()=>dialog().querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))
  try{
-  await act(async()=>button('编辑问题报告').click());await flush()
+  await act(async()=>button('报告问题').click());await flush()
   assert.equal(proofs,1)
   const title='Edited report',body='Keep this draft'
   await act(async()=>{input(dialog().querySelector('input'),title);input(dialog().querySelector('textarea'),body)})
@@ -1873,7 +1898,7 @@ test('Topic denied report preflight cannot dispatch a write and offers the exact
  })
  const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{owner:'sample',repo:'repo',api})
  try{
-  const opener=[...app.host.querySelectorAll('button')].find(x=>x.textContent==='编辑问题报告')
+  const opener=[...app.host.querySelectorAll('button')].find(x=>x.textContent==='报告问题')
   assert.ok(opener)
   await act(async()=>opener.click());await flush()
   const dialog=app.host.querySelector('[role="dialog"]')
@@ -2138,7 +2163,7 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
    if(!authorized){
     assert.equal(replyArea(app),null)
     assert.equal(quoteButtons(app).length,0)
-    assert.match(app.host.textContent,/提交仍需要相应项目权限/)
+    assert.match(app.host.textContent,/登录 GitHub 后参与讨论或登记劳动/)
     assert.ok([...app.host.querySelectorAll('a')].some(a=>new URL(a.href).searchParams.get('return_to')==='/sample/repo/issues/1'))
    }else{
     await act(async()=>quoteButtons(app)[0].click())
@@ -2215,7 +2240,7 @@ test('channel publication preserves the scoped login and distinguishes confirmed
    }else{
     await app.settleRoute()
     assert.equal(app.location().pathname,state==='associated'?'/sample/repo/issues/52':'/sample/repo/issues/new')
-    assert.match(app.host.textContent,state==='associated'?/讨论已创建 · #52/:/讨论已创建 · #52/)
+    assert.match(app.host.textContent,state==='associated'?/讨论已发布 · #52/:/讨论已发布 · #52/)
     assert.match(app.host.textContent,state==='associated'?/已关联频道 ideas/:state==='not_associated'?/未正确关联频道/:/频道关联结果尚未确认/)
     assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/52"]'))
     assert.equal(app.host.querySelector('#create-issue-title'),null)
@@ -2253,7 +2278,7 @@ test('Issue publication submits the latest restored draft once and clears only t
    pending.resolve(createdIssue(47,'sample/repo','Reviewed title'));await flush()
    await page.settleRoute()
    assert.equal(page.location().pathname,'/sample/repo/issues/47')
-   assert.match(page.host.textContent,/讨论已创建 · #47/)
+   assert.match(page.host.textContent,/讨论已发布 · #47/)
    assert.ok(page.host.querySelector('a[href="https://github.com/sample/repo/issues/47"]'))
    assert.equal(page.host.querySelector('#create-issue-title'),null)
    assert.deepEqual(JSON.parse(localStorage.getItem(publishKey)),changedDuringWrite?{title:'Newer title',description:'Newer body'}:null)
@@ -2271,23 +2296,23 @@ test('confirmed publication navigates before reads succeed, retains scoped recei
   await fillPublication(app,'New issue','Body')
   await act(async()=>formSubmit(app.host));await app.settleRoute()
   assert.equal(app.location().pathname,'/sample/repo/issues/48')
-  assert.match(app.host.textContent,/讨论已创建，内容暂未加载，请稍候再刷新页面/)
+  assert.match(app.host.textContent,/讨论已发布，内容暂未加载，请稍候再刷新页面/)
   assert.match(app.host.textContent,/controlled read failure/)
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/48"]'))
   const receipt=app.location().state
   status=429
   await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试读取').click());await flush()
-  assert.match(app.host.textContent,/讨论已创建 · #48/)
+  assert.match(app.host.textContent,/讨论已发布 · #48/)
   assert.match(app.host.textContent,/429/)
   assert.doesNotMatch(app.host.textContent,/内容暂未加载，请稍候/)
   status=0
   await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试读取').click());await flush()
   assert.match(app.host.textContent,/Issue 48/)
-  assert.match(app.host.textContent,/讨论已创建 · #48/)
+  assert.match(app.host.textContent,/讨论已发布 · #48/)
   assert.equal(remote.posts().length,1)
   status=404
   await app.go('/sample/repo/issues/49',{state:receipt})
-  assert.doesNotMatch(app.host.textContent,/讨论已创建/)
+  assert.doesNotMatch(app.host.textContent,/讨论已发布/)
   assert.match(app.host.textContent,/404/)
  }finally{await app.close();localStorage.removeItem(publishKey)}
 })
@@ -2417,7 +2442,7 @@ test('dedicated publication invalidates authorization and pending writes on sess
    assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
    pending.resolve({number:73,html_url:'https://github.com/sample/repo/issues/73'})
    await flush()
-   assert.doesNotMatch(page.host.textContent,/讨论已创建/)
+   assert.doesNotMatch(page.host.textContent,/讨论已发布/)
    await session(true)
    assert.match(page.host.textContent,/发布结果尚未确认/)
    assert.equal(page.host.querySelector('form'),null)
@@ -2451,7 +2476,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>formSubmit(page.host));await flush()
   await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/讨论已创建 · #74/)
+  assert.match(page.host.textContent,/讨论已发布 · #74/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(page.host.querySelector('#unsaved-issue-body'),null)
   assert.equal(remote.posts().length,1)
@@ -2469,7 +2494,7 @@ test('dedicated publication reports storage failures without discarding edits or
   const oldDraft=localStorage.getItem(publishKey)
   cleared.resolve(createdIssue(76,'sample/repo','Saved title'));await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/讨论已创建 · #76/)
+  assert.match(page.host.textContent,/讨论已发布 · #76/)
   assert.match(page.host.textContent,/无法清除本机草稿/)
   assert.equal(localStorage.getItem(publishKey),oldDraft)
   assert.equal(clearing.posts().length,1)
@@ -2485,7 +2510,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await fillPublication(page,'Newer title','Newer unsaved body')
   pending.resolve(Response.json({issue:{number:75,title:'ideas',html_url:'https://github.com/sample/repo/issues/75'},channel:{label:'channel:ideas',state:'not_associated'}},{status:201}));await flush()
   assert.equal(page.location().pathname,'/sample/repo/issues/new')
-  assert.match(page.host.textContent,/讨论已创建 · #75/)
+  assert.match(page.host.textContent,/讨论已发布 · #75/)
   assert.match(page.host.textContent,/无法保存本机草稿/)
   assert.equal(page.host.querySelector('form'),null)
   for(const [id,value] of [['#unsaved-issue-title',''],['#unsaved-issue-body','Newer unsaved body']]){
@@ -2503,7 +2528,7 @@ test('dedicated publication reports storage failures without discarding edits or
   await act(async()=>resultLink.click());await page.settleRoute()
   assert.equal(page.location().pathname,'/sample/repo/issues/75')
   assert.equal(page.location().state.publicationReceipt.channelState,'not_associated')
-  assert.match(page.host.textContent,/讨论已创建，内容暂未加载，请稍候再刷新页面/)
+  assert.match(page.host.textContent,/讨论已发布，内容暂未加载，请稍候再刷新页面/)
   assert.match(page.host.textContent,/未正确关联频道/)
   assert.ok(page.host.querySelector('a[href="https://github.com/sample/repo/issues/75"]'))
   assert.equal(next.posts().length,1)
@@ -2529,7 +2554,7 @@ test('publication rejects a late pre-logout permission read and rechecks on sess
   stale.resolve(true);await flush()
   assert.equal(page.host.querySelector('form'),null)
   current.resolve(false);await flush()
-  assert.match(page.host.textContent,/登录 GitHub 后才能发起讨论/)
+  assert.match(page.host.textContent,/登录 GitHub 后发起讨论/)
   phase='login'
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()
@@ -2598,7 +2623,7 @@ test('missing repository evidence cannot authorize an already logged-in discussi
  const app=await mount('/sample/repo/issues/1','/:owner/:repo/issues/:number',Issue,{service:svc})
  try{
   assert.match(app.host.textContent,/Issue 1/)
-  assert.match(app.host.textContent,/仓库授权状态暂无法确认/)
+  assert.ok(buttonWith(app.host,'重新确认权限')||app.host.querySelector('[aria-label="仓库只读访问"]'))
   assert.equal(replySend(app),null)
   assert.deepEqual(svc.writes,[])
  }finally{await app.close()}
@@ -2651,12 +2676,12 @@ test('project home keeps public data while conflicting read evidence blocks inte
   const image=app.host.querySelector('img[src="'+banner+'"]')
   assert.ok(image);assert.equal(image.getAttribute('referrerpolicy'),'no-referrer')
   await act(async()=>image.dispatchEvent(new Event('error')));assert.equal(app.host.querySelector('img[src="'+banner+'"]'),null)
-  assert.equal(app.host.querySelectorAll('[aria-label="仓库只读访问"]').length,1)
+  assert.equal(app.host.querySelectorAll('[aria-label="仓库只读访问"]').length,0);assert.ok(buttonWith(app.host,'重新确认权限'))
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
   assert.equal(calls.includes('/api/repo-member-permission'),false)
   state='installed'
-  await act(async()=>buttonWith(app.host,'重新核验并读取').click())
+  await act(async()=>buttonWith(app.host,'重新确认权限').click())
   await flush()
   assert.equal(app.host.querySelector('[aria-label="仓库只读访问"]'),null)
   assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
@@ -2707,7 +2732,8 @@ test('temporary discussion list refresh failure keeps visible discussions and hi
   failure=429
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
   assert.match(app.host.textContent,/Previously loaded discussion/)
-  assert.match(app.host.textContent,/Controlled upstream 429/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/Controlled upstream 429/)
   assert.match(app.host.textContent,/上次读取的讨论/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
   failure=0
@@ -2827,13 +2853,21 @@ test('L01 Issue definitive permission denial closes tools; in-flight session cha
 })
 
 test('L01 member permission denial preserves read-only fields and requires manual fresh capability',async()=>{
- const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}))
+ let limited=true
+ const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}),()=>limited?Response.json({error:'controlled member throttle'},{status:429}):Response.json({user:{login:'operator',id:12},branch:'main',protected:false,mode:'commit'}))
  const {app}=j
  try{
+  assert.equal(app.host.querySelector('form'),null)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled member throttle/)
+  assert.equal(j.posts().length,0)
+  limited=false;await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
   await act(async()=>input(app.host.querySelector('input[required]'),'Alice'))
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(app.host.querySelector('form'),null)
   assert.match(app.host.querySelector('[aria-label="保留的成员草稿"]').textContent,/Alice/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/提交成员资料未完成.*权限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/permission revoked/)
   await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
   assert.equal(app.host.querySelector('input[required]').value,'Alice')
   assert.equal(j.posts().length,1)
@@ -2854,7 +2888,7 @@ test('L01 Topic report 403 invalidates proof, close/reopen and manual check reta
  })
  const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
  const dialog=()=>app.host.querySelector('[role="dialog"]')
- const open=async()=>{await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()}
+ const open=async()=>{await act(async()=>buttonWith(app.host,'报告问题').click());await flush()}
  try{
   await open()
   await act(async()=>input(dialog().querySelector('textarea'),'retain my edited report'))
@@ -2939,7 +2973,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
   assert.equal(app.host.querySelector('#topic-config-cover').value,image)
   await act(async()=>buttonWith(app.host,'清除横幅').click());assert.equal(app.host.querySelector('#topic-config-cover').value,'')
   await act(async()=>input(field(),'changed'))
-  await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
+  await act(async()=>buttonWith(app.host,'保存设置').click());await flush()
   assert.equal(field(),null);assert.match(app.host.textContent,/permission revoked/)
   assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
   // The saved source changes while the old snapshot and same-actor draft remain in memory.
@@ -3034,7 +3068,7 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
  try{
   await authorize()
   await act(async()=>input(app.host.querySelector('#topic-config-topic'),'private-draft'))
-  await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
+  await act(async()=>buttonWith(app.host,'保存设置').click());await flush()
   assert.equal(writes,1)
   assert.equal(app.host.querySelector('#topic-config-topic'),null)
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
@@ -3044,11 +3078,11 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   await app.close();app=null;login='renamed';app=await mountTopic()
   assert.doesNotMatch(app.host.textContent,/private-draft/)
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
-  await authorize();assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'));assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
+  await authorize();assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'));assert.equal(buttonWith(app.host,'保存设置').disabled,true)
   await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
   assert.equal(writes,1);await authorize()
-  assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
-  await act(async()=>input(app.host.querySelector('#topic-config-topic'),'new-draft'));assert.equal(buttonWith(app.host,'确认提交配置').disabled,false)
+  assert.equal(buttonWith(app.host,'保存设置').disabled,true)
+  await act(async()=>input(app.host.querySelector('#topic-config-topic'),'new-draft'));assert.equal(buttonWith(app.host,'保存设置').disabled,false)
   await app.close();app=null;actor=8;login='renamed';app=await mountTopic()
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
   const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
@@ -3061,7 +3095,7 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
    await authorize()
    await act(async()=>input(app.host.querySelector('#topic-config-topic'),'retained-draft'))
    const before=writes
-   await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
+   await act(async()=>buttonWith(app.host,'保存设置').click());await flush()
    assert.equal(writes,before+1)
    assert.equal(app.host.querySelector('a[href^="https://github.com/sample/other/"]'),null)
    assert.equal(app.host.querySelector('#topic-config-topic'),null)
@@ -3110,7 +3144,7 @@ test('Topic report cross-document lock and confirmed link use stable ID, not log
  })
  const openApp=()=>mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
  let app=await openApp()
- const open=async()=>{await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()}
+ const open=async()=>{await act(async()=>buttonWith(app.host,'报告问题').click());await flush()}
  const dialog=()=>app.host.querySelector('[role="dialog"]')
  try{
   await open();await act(async()=>input(dialog().querySelector('textarea'),'do not persist this body'))
@@ -3236,6 +3270,8 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(posts.length,1);assert.equal(posts[0].issueNumber,12)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
   assert.equal(app.host.querySelector('form'),null)
+  assert.match(app.host.textContent,/暂时无法确认发布动态的结果/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/Venture 写入结果未知，请核查 GitHub/)
   await app.close();number=27;app=await open();await flush()
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'))
@@ -3271,8 +3307,9 @@ test('registered home keeps confirmed publication source through failed persiste
   let writes=0
   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
   try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
-  assert.equal(posts,1);assert.match(app.host.textContent,/运营动态已发布，但核查记录保存失败/)
-  assert.match(app.host.textContent,/controlled readback failure/)
+  assert.equal(posts,1);assert.match(app.host.textContent,/动态已发布，但核查记录保存失败/)
+  assert.match(app.host.textContent,/暂时无法读取动态/)
+  assert.match(app.host.querySelector('[aria-labelledby="feed-heading"] [role="alert"] details:not([open])').textContent,/controlled readback failure/)
   assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'))
   assert.deepEqual(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}),{state:'pending',issueNumber:12,source})
   assert.equal(app.host.querySelector('form'),null)
@@ -3434,11 +3471,11 @@ test('project home exposes actual default branch failure independently of README
  })
  const app=await mount('/sample/branch-test','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('unexpected verify')}}})
  try{
-  assert.match(app.host.textContent,/实际默认分支 main 不存在/);const readme=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整 README');await act(async()=>{readme.open=true;readme.dispatchEvent(new Event('toggle'))});await flush();assert.match(app.host.textContent,/Existing README/)
+  assert.match(app.host.textContent,/项目暂时无法完整显示，请联系项目管理者/);const readme=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整项目介绍');await act(async()=>{readme.open=true;readme.dispatchEvent(new Event('toggle'))});await flush();assert.match(app.host.textContent,/Existing README/)
   assert.equal(app.host.querySelector('a[href="/sample/branch-test/config"],a[href="/sample/branch-test/channels"],#team-heading'),null)
   assert.equal(buttonWith(app.host,'使用默认分支'),undefined);assert.equal(localStorage.getItem(key),'feature')
   mode='display_missing';await act(async()=>buttonWith(app.host,'重新读取').click());await flush()
-  assert.match(app.host.textContent,/展示分支 feature 不存在/);assert.doesNotMatch(app.host.textContent,/实际默认分支 main 不存在/)
+  assert.match(app.host.textContent,/展示分支 feature 不存在/);assert.doesNotMatch(app.host.textContent,/项目暂时无法完整显示，请联系项目管理者/)
   assert.equal(localStorage.getItem(key),'feature')
   await act(async()=>buttonWith(app.host,'使用默认分支 main 阅读').click());await flush()
   assert.equal(localStorage.getItem(key),'main');assert.match(app.host.textContent,/暂无项目说明/)
@@ -3589,17 +3626,17 @@ test('Topic report prior pending record remains visible for read-only check with
  try{
   for(const next of ['not_installed','unknown']){
    installation=next;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-   await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+   await act(async()=>buttonWith(app.host,'报告问题').click());await flush()
    assert.ok(dialog().querySelector('a[href="https://github.com/sample/repo/issues"]'))
    assert.equal(dialog().querySelector('form'),null);assert.equal(buttonWith(dialog(),'我已在 GitHub 核查，允许再次提交').disabled,true)
    assert.equal(proofs,0);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
   }
   installation='installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+  await act(async()=>buttonWith(app.host,'报告问题').click());await flush()
   assert.match(dialog().textContent,/创建结果未知/);assert.equal(dialog().querySelector('form'),null)
   assert.deepEqual(readWriteCheck(scope),{state:'pending'});assert.equal(posts,0)
   actor=43;installation='not_installed';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.equal(dialog(),null);assert.equal(buttonWith(app.host,'编辑问题报告'),undefined);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  assert.equal(dialog(),null);assert.equal(buttonWith(app.host,'报告问题'),undefined);assert.deepEqual(readWriteCheck(scope),{state:'pending'})
  }finally{await app.close()}
 })
 
@@ -3622,10 +3659,10 @@ test('stale Topic report page cannot acquire new proof for the different current
  const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
  try{
   actor=43
-  await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+  await act(async()=>buttonWith(app.host,'报告问题').click());await flush()
   assert.deepEqual(attempts,[42]);assert.equal(app.host.querySelector('[role="dialog"] form'),null);assert.equal(posts,0)
   for(const id of [42,43])assert.equal(readWriteCheck({actor:id,owner:'sample',repo:'repo',kind:'topic-report'}),null)
-  await act(async()=>buttonWith(app.host,'编辑问题报告').click());await flush()
+  await act(async()=>buttonWith(app.host,'报告问题').click());await flush()
   assert.deepEqual(attempts,[42,43]);assert.ok(app.host.querySelector('[role="dialog"] form'));assert.equal(posts,0)
  }finally{await app.close()}
 })
@@ -3707,7 +3744,7 @@ test('Topic participation is explicit, cancel is read-only and association is no
   j.data.actor=42;j.data.admin=true;await j.session();assert.equal(j.data.adminReads,1);assert.equal(gear().getAttribute('href'),'/sample/repo/config/topic');await j.select()
   assert.equal(j.data.posts,0);await j.click('关闭');assert.equal(j.data.posts,0)
   await j.click('添加已有项目');await j.select();await j.click('确认参与')
-  assert.equal(j.data.posts,1);assert.match(j.dialog().textContent,/项目已关联此主题/);assert.doesNotMatch(j.dialog().textContent,/公开收录待确认|主题关联不代表已获得参赛资格/);assert.equal(buttonWith(j.dialog(),'完成'),undefined);assert.ok(j.dialog().querySelector('button[aria-label="关闭"]'));await j.click('关闭');assert.equal(j.dialog(),null)
+  assert.equal(j.data.posts,1);assert.match(j.dialog().textContent,/已加入活动/);assert.doesNotMatch(j.dialog().textContent,/公开收录待确认|主题关联不代表已获得参赛资格/);assert.equal(buttonWith(j.dialog(),'完成'),undefined);assert.ok(j.dialog().querySelector('button[aria-label="关闭"]'));await j.click('关闭');assert.equal(j.dialog(),null)
   assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
   j.data.adminPending=deferred();await j.session();assert.equal(gear(),null)
   const pending=j.data.adminPending;j.data.adminPending=null;j.data.actor=null;await j.session()
@@ -3750,7 +3787,7 @@ test('participation malformed browser responses keep pending and prevent same op
    await j.click('添加已有项目');await j.select();await j.click('确认参与')
    assert.equal(j.readWriteCheck(j.scope).state,'pending')
    assert.equal(j.data.posts,1);assert.ok(buttonWith(j.app.host,'核查原参与结果'))
-   await j.click('选择其他独立操作');const before=j.data.previews;await j.select()
+   await j.click('选择其他项目');const before=j.data.previews;await j.select()
    assert.equal(j.data.previews,before);assert.equal(buttonWith(j.app.host,'确认参与'),undefined)
    assert.equal(j.data.posts,1);assert.equal(j.readWriteCheck(j.scope).state,'pending')
   }finally{await j.app.close();window.sessionStorage.clear()}
@@ -3774,11 +3811,11 @@ test('participation failed original check does not block independent stable-ID t
   try{
    await j.click('添加已有项目');assert.ok(j.dialog().querySelector('a[href="'+record.source+'"]'))
    await j.click('核查原参与结果');assert.equal(j.data.checks,1);assert.deepEqual(j.readWriteCheck(old),record)
-   await j.click('选择其他独立操作')
+   await j.click('选择其他项目')
    assert.ok(j.dialog().querySelector('a[href="'+record.source+'"]'))
    if(!changed){
     await j.select();assert.ok(buttonWith(j.app.host,'核查原参与结果'));assert.equal(j.data.previews,0);assert.equal(j.data.posts,0)
-    await j.click('选择其他独立操作')
+    await j.click('选择其他项目')
    }
    await j.select(changed?0:1)
    assert.equal(j.data.posts,0);assert.ok(buttonWith(j.app.host,'确认参与'))
@@ -3869,7 +3906,7 @@ test('MyProjectsList preserves partial same-generation reads, but not invalidate
   assert.equal(j.app.host.querySelector('a'),null);assert.match(j.app.host.textContent,/安装已撤销/)
   assert.deepEqual(j.calls.map(c=>c.page),[1,2,2])
   j.state.response=(actor,page,project,payload)=>Response.json(payload(actor,page,[]))
-  await j.click('重新读取');assert.match(j.app.host.textContent,/当前授权范围内暂无公开项目/)
+  await j.click('刷新我的项目');assert.match(j.app.host.textContent,/当前授权范围内暂无公开项目/)
   assert.deepEqual(j.calls.map(c=>c.page),[1,2,2,1])
  }finally{await j.app.close()}
 })

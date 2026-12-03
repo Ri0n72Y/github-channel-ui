@@ -1,4 +1,4 @@
-import {ArrowRightIcon} from '../../shared/src/Presentation'
+import {ArrowRightIcon,RefreshIcon} from '../../shared/src/Presentation'
 import { useEffect,useId,useRef,useState } from 'react'
 import { appSessionMessage,officialActionUrl,type AppSession } from './access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
@@ -84,7 +84,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false,is
   return <section className={styles.panel} aria-labelledby={heading}>
     <header className={styles.heading}><h2 id={heading}>我的项目</h2>
       {installed&&!blocked&&<span>{items.length} 个已加载项目</span>}
-      <button type="button" onClick={()=>{suppressList.current=null;emitSessionChanged()}}>重新读取</button>
+      <button type="button" aria-label="刷新我的项目" title="刷新我的项目" onClick={()=>{suppressList.current=null;emitSessionChanged()}}><RefreshIcon/></button>
     </header>
     {busy&&<p role="status">正在核验并读取项目…</p>}
     {error&&<p role="alert">{error}{items.length>0?'；已加载列表可能不完整。':''}</p>}

@@ -3,7 +3,8 @@ import type { CommentItemView, IssueDetailViewActions, IssueDetailViewModel, Iss
   LabourField, LabourItemView, PermissionView, FormNotice } from './view-model'
 import { SafeMarkdown } from '../../shared/src/SafeMarkdown'
 import styles from './IssueDetailView.module.css'
-import { ExternalIcon, ReplyIcon, LocalTime } from '../../shared/src/Presentation'
+import {ProblemNotice,readProblem} from '../../shared/src/RequestProblem'
+import { ExternalIcon, ReplyIcon, LocalTime, ArrowDownIcon } from '../../shared/src/Presentation'
 
 type Props = { model: IssueDetailViewModel; actions: IssueDetailViewActions }
 
@@ -18,7 +19,7 @@ export function issueTabForKey(current: IssueTab, key: string): IssueTab | null 
 }
 
 function PermissionHint({ permission }: { permission: PermissionView }) {
-  if (permission.allowed) return <p className={styles.permission}>以 GitHub 身份公开提交，以确认结果为准。离开页面或重新登录前请复制未提交草稿。</p>
+  if (permission.allowed) return null
   return <p className={styles.permission} role={permission.state === 'error' ? 'alert' : 'status'}>
     {permission.reason}
     {permission.loginHref && <> · <a href={permission.loginHref}>{permission.loginText}</a></>}
@@ -90,7 +91,7 @@ function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRe
 
     </div>
     <div className={styles.commentComposerRow}>
-      <label>写下你的评论
+      <label>写下评论
         <textarea ref={inputRef} rows={3} maxLength={20000} value={form.draft} readOnly={form.permission.state!=='authorized'}
           onChange={event => actions.onCommentChange(event.target.value)} />
       </label>
@@ -115,7 +116,7 @@ function LabourHistoryView({ model, actions }: Props) {
   const update = (field: LabourField, value: string) => actions.onLabourChange(field, value)
   return <>
     <h2>当前讨论的劳动历史</h2>
-    <p className={styles.meta}>仅展示当前讨论中的有效劳动登记；没有可靠关联的独立 Commit 不计入。</p>
+    
     <ul className={styles.list}>{issue.labour.records.map((item: LabourItemView) =>
       <li key={item.id} className={styles.listItem}>
         <article className={styles.record}>
@@ -138,7 +139,7 @@ function LabourHistoryView({ model, actions }: Props) {
       {issue.labour.invalidCount} 条候选劳动评论格式无效，仍保留在普通讨论中；统计不能视为完整。
     </p>}
     {!form.permission.allowed?<>
-      {(form.labour.hours!=='0.5'||form.labour.work||form.labour.outcome||form.labour.commits||form.labour.start||form.labour.end)&&<section aria-label="保留的劳动草稿"><p>当前不可提交，已保留劳动草稿。</p><pre>{Object.entries(form.labour).map(([key,value])=>key+': '+value).join('\n')}</pre></section>}
+      {(form.labour.hours!=='0.5'||form.labour.work||form.labour.outcome||form.labour.commits||form.labour.start||form.labour.end)&&<section aria-label="保留的劳动草稿"><p>当前不可提交，已保留劳动草稿。</p><dl><dt>主观估时（小时）</dt><dd>{form.labour.hours}</dd><dt>工作内容</dt><dd>{form.labour.work}</dd><dt>成果</dt><dd>{form.labour.outcome}</dd><dt>关联代码提交</dt><dd>{form.labour.commits}</dd><dt>开始时间</dt><dd>{form.labour.start}</dd><dt>结束时间</dt><dd>{form.labour.end}</dd></dl></section>}
       <FormFeedback notice={form.notices.labour} kind="labour"/>
     </>:<form className={styles.composer} onSubmit={(event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
@@ -150,7 +151,7 @@ function LabourHistoryView({ model, actions }: Props) {
         <textarea rows={4} required value={form.labour.work}
           onChange={event => update('work', event.target.value)}/>
       </label>
-      <label>主观估时 / 小时（0.5 递增）
+      <label>主观估时（小时，0.5 递增）
         <input type="number" required min="0.5" step="0.5" value={form.labour.hours}
           onChange={event => update('hours', event.target.value)}/>
       </label>
@@ -159,7 +160,7 @@ function LabourHistoryView({ model, actions }: Props) {
           onChange={event => update('outcome', event.target.value)}/>
       </label>
       <details ref={advancedRef} className={styles.secondaryDetails}><summary>关联提交与时间（可选）</summary>
-      <label>关联 Commit SHA（可选；逗号或换行分隔）
+      <label>关联代码提交（选填；提交编号以逗号或换行分隔）
         <textarea rows={3} value={form.labour.commits}
           onChange={event => update('commits', event.target.value)}/>
       </label>
@@ -300,12 +301,12 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     setCanScrollDown(false)
   }
   const publication=model.publication && <section className={styles.publicationReceipt} role="status" aria-live="polite">
-    <strong>讨论已创建 · #{model.publication.number}</strong>
+    <strong>讨论已发布 · #{model.publication.number}</strong>
     {model.load.phase==='error'&&model.load.statusCode===404&&!accessBlocked&&
-      <p>讨论已创建，内容暂未加载，请稍候再刷新页面。</p>}
+      <p>讨论已发布，内容暂未加载，请稍候再刷新页面。</p>}
     {model.publication.channelMessage&&<p>{model.publication.channelMessage}</p>}
     {model.publication.draftClearFailed&&<p>已发布，但无法清除本机草稿，旧内容可能仍会恢复。</p>}
-    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已创建讨论</a>
+    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已发布讨论</a>
   </section>
   const navigation = <nav className={styles.top} aria-label="Issue 导航">
     {model.navigation.repositoryHref!==model.navigation.homeHref &&
@@ -319,8 +320,8 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     {!ready && accessNotice}
     {model.load.phase === 'loading' && <p role="status">正在读取讨论与相关记录…</p>}
     {model.load.phase === 'error' && !accessBlocked && <section className={styles.errorPanel}>
-      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'404 · Issue 不存在' : 'Issue 无法加载'}</h1>
-      <p role="alert">{model.load.error}（HTTP {model.load.statusCode}）</p>
+      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'讨论不存在或无法访问' : model.load.statusCode===429?'读取次数暂时受限':model.load.statusCode===403?'暂时无法访问讨论':'暂时无法读取讨论'}</h1>
+      <ProblemNotice problem={readProblem('读取讨论',{...model.load.failure,status:model.load.statusCode??undefined,error:(model.load.error??'')+'（HTTP '+model.load.statusCode+'）'})}/>
       <button type="button" onClick={actions.onRetry}>重试读取</button>
     </section>}
     {model.load.phase === 'ready' && model.issue && <div ref={shellRef} className={styles.conversationShell} role="region" aria-label="Issue 讨论面板" tabIndex={0}>
@@ -347,7 +348,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
       {model.form.refreshing&&<p role="status" className={styles.meta}>正在重新读取讨论，暂保留上次读取内容。</p>}
       {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessBlocked&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}
       {!accessBlocked&&(model.load.error||!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore)&&<div>
-        {model.load.error&&<p className={styles.error} role="alert">重新读取失败：{model.load.error}。</p>}
+        {model.load.error&&<ProblemNotice problem={readProblem('重新读取讨论',{...model.load.failure,status:model.load.statusCode??undefined,error:model.load.error})}/>}
         <button type="button" onClick={actions.onRetry} disabled={model.form.pending||model.form.refreshing}>重新读取讨论</button>
       </div>}
       <div className={styles.tabs} role="tablist" aria-label="Issue 内容">
@@ -362,7 +363,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
       </div>
         <section className={styles.issueBody} aria-label="Issue 正文">
           <h2>话题背景</h2>
-          <DiscussionMarkdown body={model.issue.body} empty="此 Issue 暂无正文。"/>
+          <DiscussionMarkdown body={model.issue.body} empty="此讨论暂无正文。"/>
         </section>
       <section role="tabpanel" id={panelId('discussion')} aria-labelledby={tabId('discussion')}
         tabIndex={0} hidden={tab !== 'discussion'} className={styles.tabpanel}>
@@ -392,11 +393,11 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
         <LabourHistoryView model={model} actions={actions}/>
       </section>
       <section className={styles.readStatus} aria-label="读取状态">
-        <details className={styles.secondaryDetails}><summary>读取时间与来源</summary>
+        {(!model.issue.pagination.complete||!!model.load.error||!!model.issue.pagination.error)&&<details className={styles.secondaryDetails}><summary>读取时间与来源</summary>
           <p>已读取 {model.issue.pagination.loaded} / {model.issue.pagination.expected} 条评论。</p>
           <p className={styles.meta}>评论读取时间：<LocalTime value={model.issue.pagination.lastRead}/>。GitHub Issue 更新时间：<LocalTime value={model.issue.updated}/>。</p>
           {paginationBlocked && model.issue.pagination.error && <p>上次读取错误：{model.issue.pagination.error}</p>}
-        </details>
+        </details>}
 
         {model.issue.pagination.hasMore && !model.issue.pagination.error && !paginationBlocked && !model.form.refreshing &&
           <p role="status" className={styles.meta}>还有未加载的评论，可继续加载。</p>}
@@ -405,15 +406,15 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
           {model.issue.pagination.fetchingMore ? '加载中…' : '加载下一页评论'}
         </button>}
 
-        {model.issue.pagination.error && !paginationBlocked && <p className={styles.error} role="alert">
-          分页失败：{model.issue.pagination.error}。
+        {model.issue.pagination.error && !paginationBlocked && <div className={styles.error}>
+          <ProblemNotice problem={readProblem('加载更多评论',{...model.issue.pagination.failure,error:model.issue.pagination.error})}/>
           {model.issue.pagination.hasMore && <button type="button" disabled={model.form.refreshing || model.issue.pagination.fetchingMore} onClick={actions.onLoadMore}>重试本页</button>}
-        </p>}
+        </div>}
       </section>
       </div>
       <div ref={dockRef} className={styles.composerDock} hidden={tab!=='discussion'||(!model.form.permission.allowed&&!model.form.draft&&!model.form.quote&&!model.form.notices.comment&&!canScrollDown)}>
         {ready&&tab==='discussion'&&canScrollDown&&<button type="button" className={styles.scrollBottom}
-          aria-label="滚动到底部" title="滚动到底部" onClick={scrollToBottom}>↓</button>}
+          aria-label="滚动到底部" title="滚动到底部" onClick={scrollToBottom}><ArrowDownIcon/></button>}
         <CommentComposer model={model} actions={actions} inputRef={inputRef} hidden={tab !== 'discussion'}/>
       </div>
     </div>}

@@ -1,3 +1,4 @@
+import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
 import {useProjectReady} from '../../repo-home/src/ProjectGate'
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, WRITE_CHECK_ERROR, type WriteCheckScope } from '../../shared/src/write-check'
 import { mergeRepositoryAccess } from '../../github-access/src/repository-access'
@@ -24,10 +25,10 @@ type FormKind = 'comment' | 'labour'
 type Load = {
   key: string; loading: boolean; refreshing: boolean; issue: GithubIssue | null; comments: GithubComment[];
   page: number; hasMore: boolean; fetchingMore: boolean;
-  lastRead: string; error: { message: string; status: number;state?:string } | null; pageError: string
+  lastRead: string; error: ({ message: string; status: number;state?:string } & ProblemDetails) | null; pageError: string; pageFailure?:ProblemDetails
 }
 const empty: Load = { key: '', loading: true, refreshing: false, issue: null, comments: [], page: 0, hasMore: false,
-  fetchingMore: false, lastRead: '', error: null, pageError: '' }
+  fetchingMore: false, lastRead: '', error: null, pageError: '',pageFailure:undefined }
 type Auth = {
   key: string; status: 'checking' | 'anonymous' | 'authorized' | 'denied' | 'error'; message: string;installationBlocked?:boolean
   userId?: number; epoch?: number; readEpoch?:number
@@ -42,7 +43,7 @@ function safeGitHubUrl(value: unknown): string | null {
   } catch { return null }
 }
 function asIssueError(error: unknown) {
-  return {message: error instanceof Error ? error.message : '请求失败',
+  return {...problemDetails(error),message: error instanceof Error ? error.message : '请求失败',
     status: issueRequestStatus(error),state:requestState(error)}
 }
 function uniqueComments(items: readonly GithubComment[]) {
@@ -184,7 +185,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         });publishedRefresh.current=null}
         setState({ key: routeKey, loading: false, refreshing: false, issue, comments: uniqueComments(comments),
           page, hasMore, fetchingMore: false,
-          lastRead: new Date().toISOString(), error: null, pageError: '' })
+          lastRead: new Date().toISOString(), error: null, pageError: '',pageFailure:undefined })
       } catch (error) {
         if (current !== revision.current || abort.signal.aborted) return
         observe('detail',undefined)
@@ -195,7 +196,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         });publishedRefresh.current=null}
         const failure=asIssueError(error)
         setState(previous=>(error as {state?:string})?.state!=='project_unavailable'&&previous.key===routeKey&&previous.issue
-          ? {...previous,refreshing:false,fetchingMore:false,error:failure,pageError:failure.message}
+          ? {...previous,refreshing:false,fetchingMore:false,error:failure,pageError:failure.message,pageFailure:failure}
           : {...empty,key:routeKey,loading:false,error:failure})
       }
     })()
@@ -286,7 +287,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
     reason: issue?.operationsSource===true?'此讨论仅供阅读，请通过项目动态查看运营记录。':readOnly||readUncertain ? '当前仅可阅读，暂不能提交。' : accessReason ? '仓库访问授权需要恢复；已读内容暂时保留，禁止提交。'
       : state.error && issue ? '重新读取失败；已读内容可能过时，暂不能提交。'
       : authStatus === 'checking' ? '正在检查登录和提交权限。'
-      : authStatus === 'anonymous' ? '登录 GitHub 后可参与讨论或登记劳动，提交仍需要相应项目权限。'
+      : authStatus === 'anonymous' ? '登录 GitHub 后参与讨论或登记劳动。'
       : authStatus === 'denied' ? (auth.message||'当前账号没有此项目的访问授权，不能提交。')
       : authStatus === 'error' ? '无法确认写入权限：' + auth.message + '。'
       : state.refreshing ? '正在刷新讨论，暂不能提交。'
@@ -302,7 +303,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
     const page = state.page + 1
     pageInFlight.current = page
     const current = revision.current
-    setState(previous => ({ ...previous, fetchingMore: true, pageError: '' }))
+    setState(previous => ({ ...previous, fetchingMore: true, pageError: '',pageFailure:undefined }))
     try {
       const next = await service.getComments(owner, repo, numberValue, page,
         controller.current?.signal || new AbortController().signal)
@@ -311,14 +312,14 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
       setState(previous => previous.key !== routeKey || previous.page !== page - 1
         ? previous : ({ ...previous, fetchingMore: false, page,
           comments: uniqueComments([...previous.comments, ...next.items]),
-          lastRead: new Date().toISOString(), hasMore: next.hasMore, pageError: '' }))
+          lastRead: new Date().toISOString(), hasMore: next.hasMore, pageError: '',pageFailure:undefined }))
     } catch (error) {
       if (current === revision.current) {
         if (pageInFlight.current === page) pageInFlight.current = null
         observe('comments',undefined)
         report(error)
         setState(previous => ({
-          ...previous, fetchingMore: false, pageError: asIssueError(error).message,
+          ...previous, fetchingMore: false, pageError: asIssueError(error).message,pageFailure:problemDetails(error),
         }))
       }
     } finally {
@@ -433,6 +434,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         : state.error && !issue ? 'error' : 'ready',
       error: state.key === routeKey ? state.error?.message || null : null,
       statusCode: state.key === routeKey ? state.error?.status || null : null,
+      failure:state.key===routeKey?state.error??undefined:undefined,
     },
     issue: issue ? {
       number: issue.number, title: issue.title, state: issue.state === 'open' ? 'Open' : 'Closed',
@@ -442,20 +444,20 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
       labourSummary: {
         hours: summary.hours, complete: summary.complete,
         statusText: summary.complete
-          ? '已读取全部评论；仅合计无冲突的有效主观登记工时。'
-          : '仅为已读取评论中的无冲突主观登记工时，非完整汇总。',
+          ? '已读取全部评论；仅计入有效、无冲突的主观工时。'
+          : '部分记录尚未加载，工时可能不完整；冲突记录不计入。',
         outcome: latestOutcome ? {
           text: latestOutcome.outcome!, author: latestOutcome.comment.user?.login || '未知',
           time: latestOutcome.comment.created_at,
           sourceUrl: safeGitHubUrl(latestOutcome.comment.html_url),
         } : null,
         outcomeEmptyText: summary.complete
-          ? '当前 Issue 没有已登记的有效成果。'
-          : '目前已读取的记录中暂无可确认的成果；评论尚可能不完整。',
+          ? '暂无成果。'
+          : '已读取记录中暂无成果，部分记录可能尚未加载。',
       },
       pagination: {
         loaded: state.comments.length, expected: issue.comments, hasMore: state.hasMore,
-        fetchingMore: state.fetchingMore, error: state.pageError, lastRead: state.lastRead,
+        fetchingMore: state.fetchingMore, error: state.pageError, failure:state.pageFailure,lastRead: state.lastRead,
         warnings, complete: completePages,
       },
       discussion: {
@@ -464,7 +466,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
           body: item.body || '（空评论）', sourceUrl: commentPermalink(item.html_url, owner || '', repo || '', numberValue, item.id),
         })),
         emptyText: completePages
-          ? '当前 Issue 没有普通讨论评论。'
+          ? '暂无评论。'
           : '已读取的评论中尚无普通讨论；还有评论可能未取得。',
       },
       labour: {
@@ -480,7 +482,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
           })),
         })),
         emptyText: completePages
-          ? '当前 Issue 没有有效 Labour Record 登记。'
+          ? '暂无劳动记录。'
           : '已读取的评论中尚无有效劳动记录；仍有评论可能未取得。',
         invalidCount: summary.invalidCandidates.length,
       },
@@ -528,7 +530,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
   }
   const accessNotice=accessReason&&owner&&repo?<RepoAccessNotice owner={owner} repo={repo}
     reason={accessReason} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:
-    owner&&repo&&(readOnly||readUncertain)&&issue?<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing}/>:null
+    owner&&repo&&(readOnly||readUncertain)&&issue?<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={retryRead} retryDisabled={Boolean(pendingKind)||state.refreshing} compact={completePages&&!model.form.draft&&!model.form.quote&&!model.form.labour.work&&!model.form.labour.outcome&&!model.form.labour.commits&&!model.form.labour.start&&!model.form.labour.end&&model.form.labour.hours==='0.5'}/>:null
   if(!gateReady)return null
   const homePath=resourcePath(owner||'',repo||'')
   if(initialRead&&!wasReady.current&&state.key===routeKey&&state.error?.status===409&&state.error.state==='project_unavailable'&&homePath)return <Navigate to={homePath} replace/>

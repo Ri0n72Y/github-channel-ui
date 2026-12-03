@@ -2,7 +2,8 @@ import {RefreshIcon} from '../../shared/src/Presentation'
 import {useEffect,useRef,useState} from 'react'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
-import {requestState} from '../../shared/src/browser-http'
+import {ProblemNotice,ProblemDiagnostic,problemDetails,readProblem,writeProblem,type Problem} from '../../shared/src/RequestProblem'
+import {requestState,requestFailure} from '../../shared/src/browser-http'
 import {loginHref} from '../../github-access/src/access'
 import {parseVentureConfig,type VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {readSettingsDraft,prepareSettingsDraft,draftChannels,draftImages,changedSettings,type VentureSettingsDraft} from './venture-settings-draft'
@@ -20,7 +21,9 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const [channelName,setChannelName]=useState('')
   const [snapshot,setSnapshot]=useState<ConfigSnapshot|null>(null),[draft,setDraft]=useState<VentureSettingsDraft|null>(null),[loading,setLoading]=useState(true)
   const [recovery,setRecovery]=useState(false)
-  const [error,setError]=useState(''),[result,setResult]=useState<ConfigActionResult|null>(null),[revision,setRevision]=useState(0)
+  const [error,setErrorText]=useState(''),[problem,setProblem]=useState<Problem|null>(null),[result,setResult]=useState<ConfigActionResult|null>(null),[revision,setRevision]=useState(0)
+  function setError(value:string){setErrorText(value);setProblem(null)}
+  function showReadFailure(e:unknown,subject='读取项目设置'){setErrorText(message(e));setProblem(readProblem(subject,problemDetails(e)))}
   const [checked,setChecked]=useState<{operation:string;actor:number;branch:string;head:string}|null>(null)
   const [confirmed,setConfirmed]=useState(false),[issue,setIssue]=useState(''),[imported,setImported]=useState<ConfigSnapshot|null>(null),[importLoading,setImportLoading]=useState(false)
   const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false),discardOnSuccess=useRef(false),draftBase=useRef<{head?:string;file?:string|null;branch?:string}|null>(null)
@@ -41,7 +44,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     if(!writes.canUseApp){setLoading(false);setError(writes.sessionMessage);return()=>abort.abort()}
     void api.get(owner,repo,abort.signal,undefined,writes.actor??undefined).then(value=>{
       if(abort.signal.aborted)return
-      if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
+      if(value.repositoryAccess!=='installed')throw requestFailure('当前账号未确认管理权限',403)
       const readContext=writes.actor?ventureContext(value,writes.actor):null
       if(readContext?.expectedFileSha){
         const key=readbackKey(readContext.actorId,readContext.branch),pending=pendingReadbacks.current.get(key)
@@ -58,7 +61,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       savedDraft.current=null
       if(discardOnSuccess.current||!dirty.current){setDraft(incoming);setChannelName('');dirty.current=false;discardOnSuccess.current=false;draftBase.current={head:value.headSha,file:value.fileSha,branch:value.branch}}
       else if(draftBase.current?.head!==value.headSha||draftBase.current?.file!==value.fileSha||draftBase.current?.branch!==value.branch){setError('GitHub 配置版本已变化。未保存的修改已保留，请重新读取后再编辑。');setSnapshot({...value,capability:undefined})}
-    }).catch(e=>{if(!abort.signal.aborted){setError(message(e));setRecovery(requestState(e)==='repo_access_required')}}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
+    }).catch(e=>{if(!abort.signal.aborted){showReadFailure(e);setRecovery(requestState(e)==='repo_access_required')}}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
     return ()=>abort.abort()
   },[api,owner,repo,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,revision])
   useEffect(()=>()=>importAbort.current?.abort(),[])
@@ -101,7 +104,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       if(abort.signal.aborted)return
       if(!next.importPreview||next.headSha!==snapshot.headSha||next.fileSha!==snapshot.fileSha||next.branch!==snapshot.branch||next.capability?.user?.id!==writes.actor)throw Error('迁移预览或身份已变化，请重新读取')
       setImported(next)
-    }catch(e){if(!abort.signal.aborted)setError(message(e))}
+    }catch(e){if(!abort.signal.aborted)showReadFailure(e,'读取开通资料')}
     finally{if(!abort.signal.aborted)setImportLoading(false)}
   }
   const originalBranch=init?.defaultBranch
@@ -119,7 +122,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       }else if(next.state==='operation_not_found')setChecked({operation:init.operation,actor:context.actorId,branch:context.branch,head:context.expectedHeadSha})
       else throw Error('原操作核查结果无效')
       setResult(next)
-    }catch(e){if(writes.isCurrent(job)){setError(message(e));setSnapshot(s=>s?{...s,capability:undefined}:s)}}
+    }catch(e){if(writes.isCurrent(job)){showReadFailure(e,'核查原操作');setSnapshot(s=>s?{...s,capability:undefined}:s)}}
     finally{writes.finish(job)}
   }
   async function checkStoredInitialization(){
@@ -133,7 +136,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       else if(next.state!=='operation_not_found')throw Error('原操作核查结果无效')
       // An absent result remains pending; only the installed flow may explicitly unlock.
       setResult(next)
-    }catch(e){if(writes.isCurrent(job)){setError(message(e));if(requestState(e)==='actor_changed')writes.refresh()}}
+    }catch(e){if(writes.isCurrent(job)){showReadFailure(e,'核查原操作');if(requestState(e)==='actor_changed')writes.refresh()}}
     finally{writes.finish(job)}
   }
   function releaseMissing(){
@@ -159,7 +162,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       }else{if(anyLock)return;operation=crypto.randomUUID()}
     }
     if(!window.confirm(kind==='venture-init'?(resume?'确认继续原开通操作？':'确认开通项目互动？'):
-      kind==='venture-config'?'确认保存：'+changedGroups.join('、')+'？保存可能调整设置文件格式及移除注释。':
+      kind==='venture-config'?'确认保存：'+changedGroups.join('、')+'？保存会整理配置格式，原注释可能移除。':
       createOnlyChannel?'确认启用 '+createOnlyChannel.slice(8)+' 频道？不会移除关联。':
       '确认应用频道变更？'+(plan?.requiresConfirmation?'将从 '+plan.impact.issues+' 条讨论中移除 '+plan.impact.removals+' 项频道关联，讨论内容及其他频道不会删除。':'')))return
     setChecked(null)
@@ -186,11 +189,11 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     }catch(e){
       if(writes.isCurrent(job)){
         if(definitiveVentureRejection(e)&&!resume)writes.clear(kind,job)
-        setError(message(e));setSnapshot(s=>s?{...s,capability:undefined}:s)
+        setErrorText(message(e));setProblem(writeProblem(kind==='venture-init'?'开通项目互动':kind==='venture-config'?'保存设置':'应用频道变更',problemDetails(e),!definitiveVentureRejection(e)||resume));setSnapshot(s=>s?{...s,capability:undefined}:s)
       }
     }finally{writes.finish(job)}
   }
-  return <main className={styles.page+' '+styles.venturePage}>
+  return <section className={styles.page+' '+styles.venturePage} aria-label="项目互动设置">
     <nav className={styles.breadcrumb} aria-label="面包屑"><RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">项目互动</span></nav>
     <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目互动设置</h1>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">项目互动状态</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><RefreshIcon/></button></div>
@@ -198,19 +201,20 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
     {!writes.authenticated&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
     {recovery&&<><RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>reload()}/></>}
-    {snapshot?.capability?.error&&<p role="status">{snapshot.capability.error}{snapshot.capability.retryAfter&&' 请至少等待 '+snapshot.capability.retryAfter+' 秒后重试。'}</p>}
-    {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
+    {snapshot?.capability?.error&&<ProblemNotice role="status" problem={readProblem('确认管理权限',snapshot.capability)}/>}
+    {error&&(problem?<ProblemNotice problem={problem}/>:<p role="alert">{error}</p>)}{writes.error&&<ProblemNotice problem={{summary:'暂时无法确认账号或核查记录，不能提交。',diagnostic:writes.error}}/>}
     {kinds.map(kind=>{const record=writes.records[kind];return record&&record.state!=='confirmed'&&<div key={kind}><p>{kind==='venture-init'?'开通项目互动':kind==='venture-config'?'保存设置':'应用频道变更'}：{record.state==='pending'?'写入结果未知，请先核查':kind==='venture-init'?'开通申请已提交，合并后生效':'修改已提交，等待合并后生效'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">查看上次修改</a>}</p>
     {record.operation&&record.issueNumber&&<p><a href={github+'/issues/'+record.issueNumber} target="_blank" rel="noreferrer">查看原动态发布位置</a></p>}
     {kind==='venture-init'&&record.state==='pending'&&writes.canUseApp&&record.operation&&!record.issueNumber&&<p><a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a></p>}
     {kind==='venture-init'&&record.state==='pending'&&!writes.canUseApp&&<p>原默认分支：{record.defaultBranch} · <a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a>{!record.issueNumber&&api.checkOriginalInitialization&&<button type="button" disabled={writes.checking||writes.pending||!!writes.error} onClick={()=>void checkStoredInitialization()}>核查原初始化</button>}。核查不会创建 Issue 或解除原操作锁；恢复初始化仍需安装 APP。</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
     {saved&&!result&&<p role="status">设置已保存</p>}
-    {result&&<div role="status"><p>{saved?'设置已保存':result.state==='operation_found'?'已找到原动态发布位置，请确认继续开通':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?(result.issueNumber?'项目动态发布位置已建立，开通尚未完成':'操作尚未全部完成，请核查'):result.state==='sync_pending'?'设置已提交，请核对频道变更':result.state==='ready'?'操作已确认，请核对重新读取的设置':'操作已提交，请重新读取确认'}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看修改</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看动态发布位置</a>}</p>{result.failed?.map((failure,index)=><p key={index}>{failure.name?.replace(/^channel:/,'')??failure.label?.replace(/^channel:/,'')??(failure.number?'讨论 #'+failure.number:'操作失败')}：{failure.error}{failure.retryAfter?' 请至少等待 '+failure.retryAfter+' 秒后重试。':''}</p>)}</div>}
+    {result&&<div role="status"><p>{saved?'设置已保存':result.state==='operation_found'?'已找到原动态发布位置，请确认继续开通':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?(result.issueNumber?'项目动态发布位置已建立，开通尚未完成':'操作尚未全部完成，请核查'):result.state==='sync_pending'?'设置已提交，请核对频道变更':result.state==='ready'?'操作已确认，请核对重新读取的设置':'操作已提交，请重新读取确认'}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看修改</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看动态发布位置</a>}</p>{(result.error||result.retryAfter)&&<ProblemNotice role="status" problem={{summary:result.outcomeUnknown?'结果仍需核查，避免重复提交。':'请核对操作结果。',diagnostic:result.error,retryAfter:result.retryAfter??undefined}}/>}{result.failed?.map((failure,index)=><div key={index}><p>{failure.name?.replace(/^channel:/,'')??failure.label?.replace(/^channel:/,'')??(failure.number?'讨论 #'+failure.number:'操作失败')}：尚未完成。{failure.retryAfter&&/^\d{1,12}$/.test(failure.retryAfter)?' 请至少等待 '+failure.retryAfter+' 秒后再次检查。':''}</p><ProblemDiagnostic diagnostic={failure.error}/></div>)}</div>}
     {snapshot?.state==='sync_branch_missing'&&<p role="alert">项目默认分支不存在。请 <a href={github+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。分支修正前不能开通项目互动。</p>}
-    {snapshot&&['source_invalid','source_unlocked','error'].includes(snapshot.state)&&<p role="alert">项目动态发布位置异常：{snapshot.error||'当前来源无法核验'}。请 <a href={github} target="_blank" rel="noreferrer">在 GitHub 检查设置与运营记录</a>，修复后重新读取。</p>}
-    {snapshot?.state==='label_conflict'&&<p role="alert">{snapshot.error} <a href={github+'/labels'} target="_blank" rel="noreferrer">在 GitHub 核查频道</a></p>}
-    {snapshot?.state==='invalid_config'&&<div className={styles.warningPanel}><p role="alert">{snapshot.error||'项目设置无法读取。'} 请由有权限的维护者在 GitHub 按分支保护规则修复后重新读取。{snapshot.headSha&&/^[a-f\d]{40}$/i.test(snapshot.headSha)&&<a href={github+'/blob/'+snapshot.headSha+'/venture.config.yaml'} target="_blank" rel="noreferrer">查看实际默认分支的配置文件</a>}</p></div>}
+    {snapshot?.state==='error'&&<ProblemNotice problem={readProblem('读取项目设置',snapshot)}/>}
+    {snapshot&&['source_invalid','source_unlocked'].includes(snapshot.state)&&<div role="alert"><p>{snapshot.state==='source_invalid'?'动态发布位置无法确认。':'动态发布位置尚未满足发布条件。'}请 <a href={github} target="_blank" rel="noreferrer">在 GitHub 检查设置与运营记录</a>，修复后重新读取。</p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}
+    {snapshot?.state==='label_conflict'&&<div role="alert"><p>频道设置存在冲突。 <a href={github+'/labels'} target="_blank" rel="noreferrer">在 GitHub 核查频道</a></p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}
+    {snapshot?.state==='invalid_config'&&<div className={styles.warningPanel}><p role="alert">项目设置格式有误。请由有权限的维护者在 GitHub 按分支保护规则修复后重新读取。{snapshot.headSha&&/^[a-f\d]{40}$/i.test(snapshot.headSha)&&<a href={github+'/blob/'+snapshot.headSha+'/venture.config.yaml'} target="_blank" rel="noreferrer">查看实际默认分支的配置文件</a>}</p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}
     {snapshot?.state==='config_missing'&&<>
       <p>开通后可以管理团队、发布项目动态和设置讨论频道。</p>
       {init?.state==='pending'&&<p role="status">{init.issueNumber?'项目动态发布位置已建立，开通尚未完成。':'创建结果尚未确认，请核查原操作。'}</p>}
@@ -227,7 +231,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         <label className={styles.formField}>新频道名称<input value={channelName} onChange={e=>setChannelName(e.target.value)} disabled={formDisabled}/></label><button disabled={formDisabled||! /^[a-z0-9][a-z0-9._-]{0,91}$/.test(channelName.trim().toLowerCase())||(channels??[]).includes(channelName.trim().toLowerCase())} onClick={stageChannel}>添加频道</button>
       </>}
       {!plan?<p role="status">暂时无法确认频道变更，请重新读取。</p>:plan.hasChanges&&<div className={styles.planGroup}>
-        <p>{changed?'请先保存设置，实际生效后再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
+        <p>{changed?'保存并生效后，再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
         {plan.createLabels.map(label=>cap?.canCreateLabels===true&&<button key={label.name} disabled={!canCreateOnly(label.name)} onClick={()=>void execute('venture-channel-sync',false,label.name)}>启用频道 {label.name.slice(8)}</button>)}
         {plan.requiresConfirmation&&cap?.canRemoveLabels===true&&<><details className={styles.secondaryDetails}><summary>查看受影响的讨论</summary><p>将从 {plan.impact.issues} 条讨论中移除 {plan.impact.removals} 项频道关联，讨论内容及其他频道不会删除。</p><ul>{plan.removeIssueLabels.map(x=><li key={x.number}><a href={github+'/issues/'+x.number} target="_blank" rel="noreferrer">讨论 #{x.number}</a>：{x.labels.map(label=>label.replace(/^channel:/,'')).join('、')}</li>)}</ul></details><label className={styles.confirm}><input type="checkbox" checked={confirmed} disabled={blocked||anyLock||changed||!channelReadbackReady} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述频道关联</label></>}
         {(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&<button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}>应用频道变更</button>}
@@ -238,5 +242,5 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       {writes.pending?<p role="status">正在处理…</p>:changed&&<p role="status">有未保存的修改</p>}
       <div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>保存设置</button>{changed&&<button type="button" disabled={writes.pending||loading} onClick={()=>reload(true)}>放弃修改</button>}</div>
     </section>}
-  </main>
+  </section>
 }

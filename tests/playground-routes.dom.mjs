@@ -109,7 +109,7 @@ const expected = {
   'repository-create':['/repository-create'],
 }
 const visible = {
-  'repo-panel': /LabourChain/,
+  'repo-panel': /全部讨论/,
   'repo-home': /repo|项目主页/i,
   'repo-config': /项目设置|项目互动设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
@@ -334,7 +334,7 @@ test('Topic registered settings route clears old draft and aborts previous metad
     for(const invalid of ['invalid','null-sha','invalid-sha']){
       betaMode=invalid;await refresh()
       assert.equal(view.host.querySelector('#topic-config-topic'),null)
-      assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='确认提交配置').disabled)
+      assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存设置').disabled)
       assert.match(view.host.textContent,/现有配置无法编辑/)
     }
   }finally{await view?.close();await runtime.dispose()}
@@ -379,7 +379,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(view.host.querySelector('#topic-config-topic'),null)
   assert.equal(view.host.querySelector('#topic-config-cover'),null)
   assert.equal(view.host.querySelector('[role="switch"]'),null)
-  assert.ok(![...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'))
+  assert.ok(![...view.host.querySelectorAll('button')].some(b=>b.textContent==='保存设置'))
   assert.equal(view.host.querySelector('textarea'),null)
   assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
  }
@@ -433,6 +433,11 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   await act(async()=>window.dispatchEvent(new Event('resize')))
   assert.equal(toggle(),undefined)
   assert.ok(intro.querySelector('a[href="https://example.test/details"]'))
+  const originalReadme=snapshot.readme;snapshot.readme='# Activity'
+  await act(async()=>view.host.querySelector('button[aria-label="刷新项目"]').click());await expectLoaded(view.host,/暂无项目/,'empty introduction')
+  assert.equal(view.host.querySelector('[aria-label="活动简介"]'),null);assert.equal(toggle(),undefined)
+  snapshot.readme=originalReadme
+  await act(async()=>view.host.querySelector('button[aria-label="刷新项目"]').click());await expectLoaded(view.host,/First soft line/,'restored introduction')
   assert.equal(checks,0)
   const gear=()=>view.host.querySelector('a[aria-label="活动设置"]')
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))}
@@ -448,7 +453,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
   assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
   assert.equal(back().getAttribute('href'),'/topic/sample/repo')
-  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,banner);assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'));assert.equal(view.host.querySelector('textarea'),null)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/保存设置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,banner);assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='保存设置'));assert.equal(view.host.querySelector('textarea'),null)
   await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from authorized settings')
   assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor()
   // Fresh settings entries must have a real destination, independent of history or permission.
@@ -522,7 +527,7 @@ test('Topic slug direct/refresh/back/forward and invalid slug remain isolated', 
     }, h(Controls), h(App, props)))
     try {
       await expectLoaded(direct.host, /GitHub Topic：dsh-plugin/, 'slug direct')
-      assert.doesNotMatch(direct.host.textContent, /确认提交配置|编辑问题报告/)
+      assert.doesNotMatch(direct.host.textContent, /保存设置|报告问题/)
       const slugList=await expectMasonry(direct.host, 'source-less Topic Masonry')
       assert.ok(slugList.querySelectorAll('[data-topic-masonry-item]').length > 0)
       assert.ok([...slugList.children].every(child => child.getAttribute('role') === 'listitem'))
@@ -559,7 +564,7 @@ test('Topic slug direct/refresh/back/forward and invalid slug remain isolated', 
     }, h(App, props)))
     try {
       await expectLoaded(invalid.host, /GitHub Topic slug 无效/, 'invalid slug')
-      assert.doesNotMatch(invalid.host.textContent, /确认提交配置|编辑问题报告/)
+      assert.doesNotMatch(invalid.host.textContent, /保存设置|报告问题/)
     } finally { await invalid.close() }
   } finally { await runtime.dispose() }
 }))
@@ -771,10 +776,10 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   actor=43;await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));await expectLoaded(view.host,/@sample/,'new actor')
   assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/);assert.equal(view.host.querySelector('#repository-name').value,'')
   await fill('#repository-name','demo')
-  mode='success';await submit();await expectLoaded(view.host,/仓库已创建/,'verified receipt')
+  mode='success';await submit();await expectLoaded(view.host,/项目已创建/,'verified receipt')
   await expectLoaded(view.host,/暂时无法打开此项目/,'independent read failure')
   assert.ok(view.host.querySelector('a[href="https://github.com/sample/demo"]'))
-  assert.match(view.host.textContent,/develop/)
+  assert.doesNotMatch(view.host.textContent,/默认分支|develop/)
   assert.deepEqual(branches,[['sample','demo','develop']])
   assert.deepEqual(readWriteCheck({...scope,actor:43}),{state:'confirmed',source:'https://github.com/sample/demo',defaultBranch:'develop'})
   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
@@ -783,18 +788,18 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   await view.close();let releaseSession
   sessionWait=new Promise(resolve=>{releaseSession=resolve})
   view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'public read before session')
-  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  assert.doesNotMatch(view.host.textContent,/项目已创建/)
   assert.deepEqual(branches.at(-1),['sample','demo','develop'])
   await act(async()=>releaseSession());sessionWait=null
-  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  assert.doesNotMatch(view.host.textContent,/项目已创建/)
   await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectLoaded(view.host,/Created project README/,'independent README')
-  await expectLoaded(view.host,/仓库已创建/,'same actor handoff receipt survives README')
+  await expectLoaded(view.host,/项目已创建/,'same actor handoff receipt survives README')
   assert.equal(view.host.querySelector('a[href="/sample/demo/channels"]'),null)
-  await view.close();view=await open('/sample/demo');await expectLoaded(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/仓库已创建/);homeAvailable=false
+  await view.close();view=await open('/sample/demo');await expectLoaded(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/项目已创建/);homeAvailable=false
   await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'different actor public read')
-  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  assert.doesNotMatch(view.host.textContent,/项目已创建/)
   await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'anonymous public read')
-  assert.doesNotMatch(view.host.textContent,/仓库已创建/)
+  assert.doesNotMatch(view.host.textContent,/项目已创建/)
   // Test definitive and contradictory responses against the real browser decoder and ledger.
   await view.close();actor=45;view=await open();await expectLoaded(view.host,/@sample/,'third actor')
   await fill('#repository-name','verify')
@@ -816,8 +821,8 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
     await submit();await expectLoaded(view.host,/核查记录保存失败/,'confirmed creation with storage failure')
     assert.equal(sets,2);assert.equal(posts,before+1)
     assert.ok(view.host.querySelector('a[href="https://github.com/sample/verify"]'))
-    assert.match(view.host.textContent,/仓库已创建：sample\/verify/)
-    assert.match(view.host.textContent,/develop/)
+    assert.match(view.host.textContent,/项目已创建：sample\/verify/)
+    assert.doesNotMatch(view.host.textContent,/默认分支|develop/)
     assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/)
     assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
     assert.deepEqual(readWriteCheck(verifyScope),{state:'pending'})
@@ -850,7 +855,7 @@ test('registered configuration routes keep real parent links and local read reco
  try{
   const crumbs=(host=view.host)=>host.querySelectorAll('nav[aria-label="面包屑"]')
   function check(current,parents,host=view.host){
-   assert.equal(crumbs(host).length,1)
+   assert.equal(host.querySelectorAll('main').length,1);assert.equal(crumbs(host).length,1)
    assert.equal(crumbs(host)[0].querySelector('[aria-current="page"]').textContent,current)
    assert.deepEqual([...crumbs(host)[0].querySelectorAll('a')].map(a=>a.getAttribute('href')),parents)
    assert.equal(host.querySelector('h1').closest('header').querySelector('button'),null)
@@ -858,7 +863,7 @@ test('registered configuration routes keep real parent links and local read reco
   await expectLoaded(view.host,/已配置/,'module summary')
   check('项目设置',['/sample/repo'])
   const refresh=()=>view.host.querySelector('button[aria-label="重新读取模块状态"]')
-  assert.ok(refresh().closest('section').textContent.includes('功能模块'))
+  assert.ok(refresh().closest('section').textContent.includes('项目功能'))
   const before=summaries;await act(async()=>refresh().click())
   await expectLoaded(view.host,/已配置/,'module summary retry');assert.equal(summaries,before+1)
   assert.equal(view.host.querySelector('a[aria-label="查看劳动协作"],a[href="/sample/repo/config/labourchain"]'),null)
@@ -868,18 +873,18 @@ test('registered configuration routes keep real parent links and local read reco
   check('劳动协作',['/sample/repo','/sample/repo/config'])
   assert.ok(view.host.querySelector('button[aria-label="重新读取劳动协作状态"]').closest('section'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
-  await expectLoaded(view.host,/功能模块/,'return to settings')
+  await expectLoaded(view.host,/项目功能/,'return to settings')
   await act(async()=>view.host.querySelector('a[aria-label="查看项目互动"]').click())
   await expectLoaded(view.host,/项目互动设置/,'Venture settings')
   check('项目互动',['/sample/repo','/sample/repo/config'])
   assert.ok(view.host.querySelector('button[aria-label="重新读取当前设置"]').closest('section'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
-  await expectLoaded(view.host,/功能模块/,'return from Venture')
+  await expectLoaded(view.host,/项目功能/,'return from Venture')
   await act(async()=>view.host.querySelector('a[aria-label="查看活动设置"]').click())
   await expectLoaded(view.host,/controlled Topic read failure/,'Topic controlled error')
   check('活动设置',['/topic/sample/repo'])
   const retry=view.host.querySelector('button[aria-label="重新读取活动配置"]')
-  assert.equal(retry.closest('section').getAttribute('aria-label'),'活动权限核验')
+  assert.equal(retry.closest('section').getAttribute('aria-label'),'管理权限')
   await act(async()=>retry.click())
   await expectLoaded(view.host,/登录 GitHub 后核验活动管理权限/,'Topic read recovery')
   assert.equal(topicReads,2);assert.equal(searches,0)
@@ -1051,7 +1056,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
-  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/主题已关联/,'double receipt')
+  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并参与活动/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository']);assert.equal(confirmations,2)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
   assert.ok(view.host.querySelector('a[href="/member/demo"]'));assert.ok(view.host.querySelector('a[href="/topic/sample/repo"]'))
@@ -1065,7 +1070,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();mode='grant';await open();await fill();await submit();await expectLoaded(view.host,/当前暂不支持/,'grant denial')
   assert.deepEqual(actions,['preview_create_topic']);assert.equal(confirmations,0);assert.equal(readWriteCheck(createScope),null)
   assert.equal(view.host.querySelector('input[type=checkbox]'),null)
-  assert.match(view.host.querySelector('button[type=submit]').textContent,/创建并参与活动/)
+  assert.match(view.host.querySelector('button[type=submit]').textContent,/创建项目并参与活动/)
   assert.doesNotMatch(view.host.textContent,/仅创建项目|默认不设置作品使用许可|请复制尚未提交/)
   assert.equal(readWriteCheck(joinScope),null)
   for(const [variant,expected,expectedActions,creationState,joinState] of [
@@ -1076,7 +1081,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     ['preview-missing-field',/无法核实活动参与权限/,['preview_create_topic'],undefined,undefined],
     ['preview-extra-field',/请重新登录 GitHub/,['preview_create_topic'],undefined,undefined],
     ['preview-unknown-outcome',/无法核实活动参与权限/,['preview_create_topic'],undefined,undefined],
-    ['partial-invalid-reason',/主题尚未关联/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
+    ['partial-invalid-reason',/暂未加入活动/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
     ['create-rate',/18 秒/,['preview_create_topic','create_topic_repository'],undefined,undefined],
     ['create-unknown-rate',/创建结果尚未确认/,['preview_create_topic','create_topic_repository'],'pending',undefined],
     ['partial',/19 秒/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
@@ -1111,13 +1116,13 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    try{
     await submit()
     const preview=variant.startsWith('preview-'),partial=variant.startsWith('partial-'),changed=variant.endsWith('actor-changed'),anonymous=variant==='preview-unauthenticated'
-    await expectLoaded(view.host,changed?/@other/:anonymous?/登录 GitHub/:/个人 GitHub 账号尚未安装 APP/,'shared revalidation after definite identity denial')
+    await expectLoaded(view.host,changed?/@other/:anonymous?/登录 GitHub/:/未安装APP/,'shared revalidation after definite identity denial')
     assert.equal(events,1);assert.ok(sessionReads>before)
     assert.deepEqual(actions,preview?['preview_create_topic']:partial?['preview_create_topic','create_topic_repository']:['preview_create_topic','create_topic_repository','join_created_repository'])
     assert.equal(confirmations,preview?0:1);assert.equal(readWriteCheck(createScope)?.state,preview?undefined:'confirmed')
     assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
-    assert.doesNotMatch(view.host.textContent,/仓库已创建，主题关联未完成|主题已关联/)
-    assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('仓库已创建，主题关联未完成')??false,false)
+    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建并参与活动/)
+    assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('项目已创建，暂未加入活动')??false,false)
     if(changed||anonymous){
      assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
      assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
@@ -1139,7 +1144,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return set.apply(this,args)}
     await submit()
     const changed=variant==='partial-actor-changed',revoked=variant==='partial-installation-required'
-    await expectLoaded(view.host,changed?/@other/:revoked?/个人 GitHub 账号尚未安装 APP/:/核查记录保存失败/,'storage failure with association evidence')
+    await expectLoaded(view.host,changed?/@other/:revoked?/未安装APP/:/核查记录保存失败/,'storage failure with association evidence')
     assert.equal(events,changed||revoked?1:0)
     if(changed||revoked)assert.ok(sessionReads>before)
     else assert.equal(sessionReads,before)
@@ -1161,7 +1166,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
   currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
-  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/主题已关联/)
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建并参与活动/)
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
  }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:member/demo')}
 }))
@@ -1319,7 +1324,7 @@ test('formal installed Issue initial read rejects invalid states and restores ac
   for(const invalid of ['unexpected',undefined,null,'OPEN']){
    state=invalid;await view?.close();requests.length=0
    view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/issues/1']},h(App,{ui:runtime.ui})))
-   await expectLoaded(view.host,/Issue 无法加载/,'invalid installed issue')
+   await expectLoaded(view.host,/暂时无法读取讨论/,'invalid installed issue')
    assert.deepEqual(business(),[initial])
    assert.doesNotMatch(view.host.textContent,/Installed combined Issue|Installed first comment/)
    assert.equal(view.host.querySelector('textarea'),null)
@@ -1365,11 +1370,11 @@ test('formal home preserves public ready data but stops automatic feed fanout af
  try{
   runtime=await startRuntime()
   view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo']},h(App,{ui:runtime.ui})))
-  await expectLoaded(view.host,/限制解除后重新读取运营动态/,'partial home stops feed')
+  await expectLoaded(view.host,/读取次数暂时受限/,'partial home stops feed')
   assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
   const retry=view.host.querySelector('button[aria-label="重新读取动态"]')
   assert.ok(retry);await act(async()=>retry.click())
-  await expectLoaded(view.host,/动态读取失败/,'rate deadline blocks premature retry')
+  await expectLoaded(view.host,/读取次数暂时受限/,'rate deadline blocks premature retry')
   assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })

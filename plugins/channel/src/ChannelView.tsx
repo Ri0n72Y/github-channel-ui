@@ -11,6 +11,7 @@ type Props = {
   loading: boolean
   snapshot: ChannelSnapshot | null
   error: string
+  errorStatus?:number
   accessBlocked?: boolean
   interactionBlocked?: boolean
   onRetry(): void
@@ -18,8 +19,8 @@ type Props = {
 const stateText: Record<string, string> = {
   config_missing: '尚未配置频道。',
   invalid_config: '频道配置无效。',
-  sync_branch_missing: 'Venture 默认分支不存在。',
-  no_channels: '尚未配置频道。',
+  sync_branch_missing: '项目的默认分支不存在，请联系项目管理者。',
+  no_channels: '管理员可以在项目设置中添加频道。',
   snapshot_incomplete: '讨论读取不完整，暂时无法确定当前频道，请重试。',
 }
 function issueUrl(owner: string, repo: string, number: number) {
@@ -28,7 +29,7 @@ function issueUrl(owner: string, repo: string, number: number) {
 }
 
 /** @summary Display one repository's Channel selection with existing Issue detail navigation. */
-export default function ChannelView({ owner, repo, loading, snapshot, error, accessBlocked=false, interactionBlocked=false, onRetry }: Props) {
+export default function ChannelView({ owner, repo, loading, snapshot, error, errorStatus, accessBlocked=false, interactionBlocked=false, onRetry }: Props) {
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   return <section className={styles.page}>
     <nav className={styles.breadcrumb} aria-label="频道导航">
@@ -42,16 +43,15 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
       </div>
     </header>
     {loading && <p role="status">正在加载频道…</p>}
-    {error && !accessBlocked && <div className={styles.error} role="alert">读取失败：{error} <button type="button" onClick={onRetry}>重试读取</button></div>}
+    {error && !accessBlocked && <div className={styles.error} role="alert">{errorStatus===429?'读取次数暂时受限，请稍后重试。':errorStatus===404?'项目不存在或无法访问。':errorStatus===403?'暂时无法访问频道。':'暂时无法读取频道。'} <button type="button" onClick={onRetry}>重试读取</button><details><summary>查看错误详情</summary><p>{error}</p></details></div>}
     {!loading && snapshot && snapshot.state !== 'ready' &&
       <section className={styles.notice} role="status">
-        <h2>频道暂不可用</h2>
-        <p>{stateText[snapshot.state] || snapshot.state}</p>
-        {snapshot.error && <p>{snapshot.error}</p>}
+        <h2>{snapshot.state==='no_channels'?'暂无频道':'暂时无法读取频道'}</h2>
+        {snapshot.state!=='no_channels'&&<p>{stateText[snapshot.state] || '暂时无法确认频道状态。'}</p>}
+        {snapshot.error && <details><summary>查看错误详情</summary><p>{snapshot.error}</p></details>}
         {snapshot.state==='snapshot_incomplete'&&!accessBlocked&&!error&&<button type="button" onClick={onRetry}>重试读取</button>}
         {snapshot.state==='no_channels'&&!interactionBlocked&&!accessBlocked&&!error&&
-          <div className={styles.noticeActions}><Link to={base+'/config/venture'}>项目设置</Link>
-          <p>先在项目设置中添加频道名称，再同步对应标签。</p></div>}
+          <p>在项目设置中添加频道并应用变更。</p>}
       </section>}
     {!loading && snapshot?.state === 'ready' && <>
       <ul className={styles.grid}>
@@ -76,6 +76,6 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, acc
         })}
       </ul>
     </>}
-    {!loading&&!error&&!accessBlocked&&snapshot&&['ready','no_channels'].includes(snapshot.state)&&<div className={styles.noticeActions}><Link to={base+'/issues'}>全部讨论</Link>{!interactionBlocked&&<Link to={base+'/config/venture'}>新建频道设置</Link>}</div>}
+    {!loading&&!error&&!accessBlocked&&snapshot&&['ready','no_channels'].includes(snapshot.state)&&<div className={styles.noticeActions}><Link to={base+'/issues'}>全部讨论</Link>{!interactionBlocked&&<Link to={base+'/config/venture'}>添加频道</Link>}</div>}
   </section>
 }

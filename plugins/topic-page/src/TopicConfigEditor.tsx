@@ -22,7 +22,7 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, appAl
   useEffect(()=>{setPreview('');setFailed('')},[form?.cover])
   const change=(patch:Partial<TopicFormValues>)=>{if(allowed&&form&&!pending)onChange({...form,...patch})}
   return <section className={styles.configPanel} aria-labelledby="topic-config-heading">
-    <h2 id="topic-config-heading">活动配置</h2>
+    <h2 id="topic-config-heading">活动设置</h2>
     {allowed&&!form&&<p role="alert">现有配置无法编辑。请<a href={snapshot.repository.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a>后重新读取。</p>}
     {allowed&&form&&<div className={styles.topicForm}>
       <div className={styles.topicField}>
@@ -46,10 +46,10 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, appAl
         {url&&preview===url&&(failed===url?<p role="status">图片加载失败，仍可保存链接。</p>:<img className={styles.bannerPreview} src={url} alt="活动横幅预览" referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
       </div>
     </div>}
-    {allowed&&form&&<p className={styles.note}>离开页面或重新登录前，请保留未提交的修改。</p>}
+    {allowed&&form&&<p className={styles.note}>未保存的修改会在离开页面时丢失。</p>}
     <div className={styles.configActions}>
       {allowed?<button type="button" disabled={pending||uncertain||awaitingMerge||topicFormSubmission(snapshot,draft)===null}
-        onClick={onSave}>{pending?'正在提交…':'确认提交配置'}</button>:
+        onClick={onSave}>{pending?'正在提交…':'保存设置'}</button>:
         appAllowed?<button type="button" disabled={checking||pending} onClick={onCheck}>{checking?'正在核验活动管理权限…':'检查活动管理权限'}</button>:authenticated?<p role="status">{appMessage||'个人 APP 安装状态待确认。'}</p>:<a href={loginUrl}>登录 GitHub 后提交配置</a>}
       {awaitingMerge&&<button type="button" disabled={pending} onClick={onRecheck}>
         重新检查默认分支配置
@@ -57,15 +57,15 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, appAl
       {(uncertain||awaitingMerge)&&<button type="button" onClick={onConfirmUnknown}>
         我已在 GitHub 核查，允许再次提交</button>}
     </div>
-    {receipt&&<p role="status"><a href={receipt} target="_blank" rel="noopener noreferrer">查看上次已确认的维护结果</a></p>}
+    {receipt&&<p role="status"><a href={receipt} target="_blank" rel="noopener noreferrer">查看上次修改记录</a></p>}
     {error&&<p className={styles.errorText} role="alert">{error}</p>}
-    {result?.state==='committed'&&<p role="status">配置已提交并从默认分支回读。</p>}
-    {result?.state==='unchanged'&&<p role="status">配置没有变化。</p>}
-    {awaitingMerge&&<p role="status">已有待合并维护 PR，重复提交已锁定；需重新检查默认分支。</p>}
+    {result?.state==='committed'&&<p role="status">设置已保存。</p>}
+    {result?.state==='unchanged'&&<p role="status">设置没有变化。</p>}
+    {awaitingMerge&&<p role="status">设置等待审核。请核查修改记录，避免重复提交。</p>}
     {result?.state==='pending_pr'&&<p role="status">
-      已创建维护 PR；合并前继续使用默认分支原配置。
+      等待管理员审核，合并后生效。
       {result.prUrl&&<a href={result.prUrl} target="_blank" rel="noopener noreferrer">
-        查看维护 PR</a>}</p>}
+        查看修改记录</a>}</p>}
     {result?.state==='partial_failure'&&<p className={styles.errorText} role="alert">
       配置写入尚未完整完成，请先检查 GitHub：{result.error}
       {result.branchUrl&&<a href={result.branchUrl} target="_blank"

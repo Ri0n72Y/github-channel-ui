@@ -249,7 +249,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
   return <section className={styles.page}>
     <nav aria-label="面包屑"><Link to={base}>项目主页</Link> / 发起讨论</nav>
     <h1>{channel?'新建频道':'发起讨论'}</h1>
-    <p>发布到 <strong>{owner}/{repo}</strong>，讨论公开可见。</p>
+    <p>发布到 <strong>{owner}/{repo}</strong>。</p>
     {channel && <p>关联频道：<strong>{channel.slice(8)}</strong>。请填写频道说明，确认后创建首条讨论。</p>}
     {channel===null && <p role="alert">频道参数无效，请返回<Link to={base+'/channels'}>项目频道</Link>重新选择。</p>}
     {activeIssue&&<p role="status">此频道已有当前讨论。 <Link to={base+'/issues/'+activeIssue}>打开原频道</Link></p>}
@@ -260,23 +260,23 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {status === 'error' && !accessReason && <p role="alert">{message}
       <button type="button" onClick={emitSessionChanged}>重新核验</button></p>}
-    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后才能发起讨论，提交仍需要相应项目权限。
-      <a href={login}>登录 GitHub 后返回此仓库</a></p>}
+    {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后发起讨论。
+      <a href={login}>登录 GitHub</a></p>}
     {actorVisible&&(unknown||ledger?.state==='pending'&&!pending) && <section className={styles.warning} role="alert">
       <h2 ref={resultHeading} tabIndex={-1}>发布结果尚未确认</h2>
       <p>{unknownMessage || '会话已变化，GitHub 可能已接收发布请求。请先核查，禁止直接重复提交。'}</p>
       {target && <a href={target.url + '/issues'} target="_blank" rel="noopener noreferrer">
-        在 GitHub 核查目标仓库 Issues（新标签）</a>}
+        查看发布记录</a>}
       {ledger?.source&&<a href={ledger.source} target="_blank" rel="noreferrer">查看已确认创建的讨论</a>}
-      {status==='ready'&&verifiedScope===permissionScope&&<button type="button" disabled={pending} onClick={release}>已核查，解除核查锁</button>}
+      {status==='ready'&&verifiedScope===permissionScope&&<button type="button" disabled={pending} onClick={release}>已检查，允许再次发布</button>}
     </section>}
     {actorVisible&&!created&&ledger?.state==='confirmed'&&ledger.source&&<p role="status"><a href={ledger.source} target="_blank" rel="noreferrer">查看已确认创建的讨论</a></p>}
     {actorVisible&&created && <section className={styles.success} role="status" aria-live="polite">
-      <h2 ref={resultHeading} tabIndex={-1}>讨论已创建 · #{created.number}</h2>
-      <p>提交已由 GitHub 确认。</p>
+      <h2 ref={resultHeading} tabIndex={-1}>讨论已发布 · #{created.number}</h2>
+
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>
-        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看已发起讨论</Link>
+        <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看讨论</Link>
         <a href={created.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看（新标签）</a>
       </div>
     </section>}
@@ -308,7 +308,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
           </button>
           <Link to={base}>返回项目</Link>
         </div>
-        <p>将以你的 GitHub 身份公开发布。提交时会再次检查权限。</p>
+    
       </form>}
   </section>
 }

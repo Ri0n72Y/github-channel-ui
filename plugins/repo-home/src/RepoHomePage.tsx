@@ -1,3 +1,4 @@
+import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
 import {SettingsIcon} from '../../shared/src/Presentation'
 import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
 import {parseReadFailureDetails,record,type ReadFailureDetails} from '../../shared/src/browser-http'
@@ -66,7 +67,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const [preferenceError,setPreferenceError]=useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [loadedFeed,setFeed]=useState<{scope:string;revision:number;value:RepoFeedPage}|null>(null)
-  const [feedError, setFeedError] = useState('')
+  const [feedError, setFeedError] = useState(''),[feedFailure,setFeedFailure]=useState<ProblemDetails|null>(null)
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const [feedRevision,setFeedRevision]=useState(0)
@@ -111,14 +112,14 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }, [api, owner, repo, branch, scope, report, observe])
 
   useEffect(()=>{
-    const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
+    const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('');setFeedFailure(null)
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
     if((data?.readme.status===429||data?.activity?.status===429)&&manualFeedScope.current!==scope){
-      setFeedLoading(false);setFeedError('GitHub API 已限流；请在限制解除后重新读取运营动态。');return()=>abort.abort()
+      setFeedLoading(false);setFeedError('GitHub API 已限流；请在限制解除后重新读取运营动态。');setFeedFailure({status:429,...(data?.readme.status===429?data.readme:data?.activity)});return()=>abort.abort()
     }
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
       if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({scope,revision:feedRevision,value:result})}
-    }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));if((e as {state?:string;status?:number})?.state==='project_unavailable'&&(e as {status?:number}).status===409)setLoaded(previous=>previous?.scope===scope?{scope,data:{...previous.data,repositoryAccess:previous.data.repositoryAccess,venture:{state:'error',branch:previous.data.repository.default_branch,error:'项目互动状态已变化，请重新读取。',status:409},team:{state:'missing',members:[]}}}:previous)}})
+    }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));setFeedFailure(problemDetails(e));if((e as {state?:string;status?:number})?.state==='project_unavailable'&&(e as {status?:number}).status===409)setLoaded(previous=>previous?.scope===scope?{scope,data:{...previous.data,repositoryAccess:previous.data.repositoryAccess,venture:{state:'error',branch:previous.data.repository.default_branch,error:'项目互动状态已变化，请重新读取。',status:409},team:{state:'missing',members:[]}}}:previous)}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
   },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,data?.readme.status,data?.activity?.status,observe])
@@ -169,19 +170,19 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
-            {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>实际默认分支 {data.venture.branch} 不存在。请核实并修正 GitHub 仓库的默认分支。</p>
+            {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>{admin?`实际默认分支 ${data.venture.branch} 不存在。请在 GitHub 修正默认分支。`:'项目暂时无法完整显示，请联系项目管理者。'}</p>
               {sourceUrl&&<a href={admin?sourceUrl+'/settings':sourceUrl} target="_blank" rel="noopener noreferrer">{admin?'前往 GitHub 仓库设置':'查看 GitHub 仓库'}</a>} {retryButton}</div>}
             {data.venture?.state==='error'&&<div role="status"><p>暂时无法核验项目互动状态。{readFailure(data.venture)}</p>{retryButton}</div>}
-            {data.venture&&['invalid_config','source_invalid','source_unlocked'].includes(data.venture.state)&&<p role="status">项目互动设置需要修复。{readFailure(data.venture)}</p>}
+            {data.venture&&['invalid_config','source_invalid','source_unlocked'].includes(data.venture.state)&&<p role="status">{admin?'项目互动设置需要修复。'+(readFailure(data.venture)??''):'项目暂时无法完整显示，请联系项目管理者。'}</p>}
             {data.readme.state==='ready'&&typeof data.readme.content==='string'?<details key={scope} className={styles.secondaryDetails} open={readmeOpen} onToggle={event=>setReadmeOpen(event.currentTarget.open)}>
-              <summary>阅读完整 README</summary>{readmeOpen&&<div className={styles.readingBody}>{readme()}</div>}
+              <summary>阅读完整项目介绍</summary>{readmeOpen&&<div className={styles.readingBody}>{readme()}</div>}
             </details>:readme()}
           </div>
         </div>
         {initializePath&&<Link to={initializePath} className={styles.initializeCard}><div><h2>开通项目互动</h2><p>配置项目介绍、团队与频道</p></div><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></Link>}
       </>}
       {data&&projectReady&&<>
-        {(readOnly||readUncertain||accessReason)&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading}/>}
+        {(readOnly||readUncertain||accessReason)&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading} compact={!accessReason&&!homeLoading&&!feedLoading&&!feedError&&['ready','missing'].includes(data.readme.state)&&['ready','empty'].includes(data.team.state)&&['ready','closed'].includes(feed?.state??'')}/>}
         <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
@@ -207,7 +208,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.readingBody}>{readme()}</div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
+          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
     </div>
   </section>
 }

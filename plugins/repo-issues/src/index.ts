@@ -2,13 +2,13 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import { repoIssuesApi, type Repo, type Issue, type RepoIssuesApi,
   type RepoLookupError } from './api'
 import { repoAccessReason } from '../../github-access/src/access'
-import { requestStatus } from '../../shared/src/browser-http'
+import { requestStatus,requestState,parseReadFailureDetails,record,type ReadFailureDetails } from '../../shared/src/browser-http'
 import { parseGitHubRepositoryUrl } from './target.mjs'
 export type { Repo, Issue } from './api'
 
 export interface RepoIssueState {
   readonly repos:readonly Repo[]; readonly selected:string; readonly issues:readonly Issue[];
-  readonly loading:boolean;readonly error:string
+  readonly loading:boolean;readonly error:string;readonly errorDetails?:ReadFailureDetails & {state?:string}
   readonly availability:string;readonly actionUrl:string|null;readonly targetUrl:string
 }
 export interface RepoIssueStore {
@@ -26,7 +26,7 @@ export interface RepoIssueStore {
 export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,readyRead=api===repoIssuesApi):Readonly<RepoIssueStore>{
   const listeners=new Set<()=>void>()
   let snapshot:RepoIssueState=Object.freeze({repos:Object.freeze([]),selected:'',
-    issues:Object.freeze([]),loading:false,error:'',availability:'target_required',
+    issues:Object.freeze([]),loading:false,error:'',errorDetails:undefined,availability:'target_required',
     actionUrl:null,targetUrl:''})
   let revision=0
   let controller:AbortController|null=null
@@ -53,12 +53,12 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,
     const target=parseGitHubRepositoryUrl(url)
     if(!target){
       publish({...snapshot,repos:[],selected:'',issues:[],loading:false,
-        error:'请输入完整的 https://github.com/owner/repo 地址',
+        errorDetails:undefined,error:'请输入完整的 https://github.com/owner/repo 地址',
         availability:'invalid_target',actionUrl:null,targetUrl:''})
       return
     }
     const sameTarget=!resetPrevious&&snapshot.targetUrl.toLowerCase()===target.url.toLowerCase()
-    publish({...snapshot,...(sameTarget?{}:{repos:[],selected:'',issues:[]}),loading:true,error:'',
+    publish({...snapshot,...(sameTarget?{}:{repos:[],selected:'',issues:[]}),loading:true,error:'',errorDetails:undefined,
       availability:'checking',actionUrl:null,targetUrl:target.url})
     try{
       const issues=await (readyRead&&api.getReadyIssues?api.getReadyIssues:api.getIssues)(target.owner,target.name,request.signal)
@@ -73,7 +73,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,
       const retain=issue.state!=='project_unavailable'&&sameTarget&&Boolean(snapshot.selected)&&!repoAccessReason(error)&&
         (status===408||status===429||status>=500)
       publish({...snapshot,...(retain?{}:{repos:[],selected:'',issues:[]}),loading:false,
-        error:error instanceof Error?error.message:'仓库安装授权核验失败',
+        errorDetails:{...parseReadFailureDetails(record(error)??{}),status,state:requestState(error)},error:error instanceof Error?error.message:'仓库安装授权核验失败',
         availability:retain?'stale':typeof issue.state==='string'&&(issue.state!=='project_unavailable'||status===409)?issue.state:'verification_error',
         actionUrl:typeof issue.actionUrl==='string'?issue.actionUrl:null})
     }

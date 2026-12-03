@@ -14,6 +14,7 @@ type ReadState = {
   loading: boolean
   snapshot: ChannelSnapshot | null
   error: string
+  errorStatus?:number
   unavailable?:boolean
   revision?:number
 }
@@ -46,6 +47,7 @@ export default function ChannelPage({ owner, repo, api, issueApi=repoIssuesApi, 
       if (!abort.signal.aborted) {observe('channels',undefined);setState(previous=>({
         ...previous, snapshot:null, loading: false,revision,
         unavailable:requestStatus(error)===409&&requestState(error)==='project_unavailable',
+        errorStatus:requestStatus(error),
         error: report(error)?'':error instanceof Error ? error.message : '频道读取失败',
       }))}
     })
@@ -56,7 +58,7 @@ export default function ChannelPage({ owner, repo, api, issueApi=repoIssuesApi, 
   const participation=useRepositoryParticipation(issueApi,owner,repo,owner+'/'+repo+'/'+revision,readInstalled,true)
   const homePath=resourcePath(owner,repo)
   if(readyRead&&state.unavailable&&homePath)return <Navigate to={homePath} replace/>
-  return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={retry}/>: (readOnly||(values.channels==='unknown'&&state.snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={retry} retryDisabled={state.loading}/>}
+  return <>{accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={retry}/>: (readOnly||(values.channels==='unknown'&&state.snapshot))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={retry} retryDisabled={state.loading} compact={!state.loading&&!state.error&&['ready','no_channels'].includes(state.snapshot?.state??'')}/>}
     
     {readInstalled&&participation.state==='error'&&<p role="status">发起讨论权限暂无法确认。 <button type="button" onClick={retry}>重新核验</button></p>}
     <ChannelView owner={owner} repo={repo} {...state} accessBlocked={Boolean(accessReason)} interactionBlocked={!readInstalled||!participation.admin} onRetry={retry} /></>

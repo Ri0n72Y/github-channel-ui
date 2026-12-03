@@ -43,7 +43,7 @@ export default function VentureSettingsFields({draft,source,owner,repo,disabled,
      <button type="button" disabled={disabled||(member.links?.length??0)>=3} onClick={()=>updateMember(member.id,m=>({...m,links:[...(m.links??[]),{label:'',url:''}]}))}>添加链接</button>
     </div>}
    </div>)}
-   {!disabled&&<RepositoryLink to={base+'/members/register'} onClick={e=>{if(changed&&!window.confirm('登记成员前需要放弃当前未保存的修改，继续？'))e.preventDefault()}}>登记成员</RepositoryLink>}
+   {!disabled&&<RepositoryLink to={base+'/members/register'} onClick={e=>{if(changed&&!window.confirm('添加成员前需要放弃当前未保存的修改，继续？'))e.preventDefault()}}>添加成员</RepositoryLink>}
   </section>
  </>
 }
