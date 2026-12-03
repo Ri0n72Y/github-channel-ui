@@ -342,7 +342,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
         :!session.authenticated?<><p>登录 GitHub 后选择你的项目。</p><a href={loginHref(path)} onClick={e=>{if(api.fixture){e.preventDefault();setMessage('Fixture：登录导航未执行')}else remember(null)}}>登录 GitHub</a></>
         :!installed?<><p>{appSessionMessage(session)}</p><button type="button" disabled={busy} onClick={()=>{installIntent.current=session.installation==='not_installed'&&stableActor(actor)?actor:null;emitSessionChanged()}}>{session.installation==='not_installed'?'核验并安装 APP':'重新核验'}</button></>
         :preview?<><p>活动：{readmeFields(snapshot?.readme??'').title}</p><p>项目：{preview.target.full_name}</p>
-          <p>保留现有主题。如检测到主题变化或冲突，请重新确认。</p>
+          <p>保留已读取的主题。同期修改仍可能被覆盖；发现冲突后请重新确认。</p>
           <p>{snapshot?.config?.whitelist?'已满足活动登记条件。':''}关联成功后，公开项目列表可能需要一些时间更新。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>setPreview(null)}>返回修改</button><button type="button" disabled={busy||storageFailed||!valid} onClick={()=>void submit()}>确认参与</button></div></>
         :<>{shelved&&<p>原操作仍待核查：<a href={shelved.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(shelved.scope).full_name}</a> · {shelved.scope.topic} <button type="button" disabled={busy} onClick={()=>showOriginal(shelved)}>返回核查原操作</button></p>}{last&&<p>上次已确认关联：<a href={last.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(last.scope).full_name}</a> <button type="button" disabled={busy} onClick={()=>void check(last)}>核查当前状态</button></p>}
