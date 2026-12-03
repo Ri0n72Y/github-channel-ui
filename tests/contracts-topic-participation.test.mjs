@@ -17,7 +17,7 @@ function getRequest(view,fields={},loggedIn=true){
     {headers:cookie?{cookie}:{}})
 }
 function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'],items,personalStatus=200,grant='write',config}={}){
-  const state={names:[...initial],grant,personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],creates:[],createMode:'ok',listed}
+  const state={names:[...initial],grant,personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],creates:[],createMode:'ok',listed,otherBinding:false}
   const calls=[]
   const fixture=topicReadFixture({config:config??'topic: labourchain\nwhitelist: '+whitelist+'\n',
     projects:projects??(whitelist?{'registered.yml':'repository: member/project\n'}:{}),
@@ -48,7 +48,7 @@ function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'
         assert.equal(auth,'Bearer user-token')
         const page=Number(u.searchParams.get('page'))
         if(state.listed&&typeof items==='function')return json(items(page))
-        const repositories=state.listed?(items??[state.target]):[]
+        const repositories=state.listed?(items??[{...state.target,html_url:'https://github.com/'+state.target.full_name,topics:state.names},...(state.otherBinding?[{...project,id:78,name:'other',full_name:'member/other',html_url:'https://github.com/member/other',topics:['labourchain']}]:[])]):[]
         return json({total_count:repositories.length,repositories:repositories.slice((page-1)*100,page*100)})
       }
       if(path==='/repos/member/project')return json(state.target)
@@ -171,7 +171,8 @@ test('grant revocation, target mismatch, changed Topics and expired proof never 
   [s=>{s.state.grant='read'},'administration_required'],
   [s=>{s.state.listed=false},'target_ineligible'],
   [s=>{s.state.installation=99},'target_ineligible'],
-  [s=>{s.state.names.push('new-topic')},'topics_changed']
+  [s=>{s.state.names.push('new-topic')},'topics_changed'],
+  [s=>{s.state.otherBinding=true},'already_participating']
  ]){
   const s=setup();const preview=await s.preview();assert.equal(preview.status,200,await preview.clone().text())
   const {proof}=await preview.json();change(s)
@@ -253,7 +254,10 @@ test('activity create uses exact referer, current source, personal grant and pro
   if(retry)assert.equal(response.headers.get('Retry-After'),retry)
   assert.deepEqual(failed.state.creates,[]);assert.deepEqual(failed.state.puts,[])
  }
+ const existing=setup();existing.state.otherBinding=true
+ const denied=await activityPost(existing,'preview_create_topic');assert.equal((await denied.json()).state,'already_participating');assert.deepEqual(existing.state.creates,[])
  const s=setup(),proof=await activityPreview(s)
+ s.state.otherBinding=true;const blocked=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal((await blocked.json()).state,'already_participating');assert.deepEqual(s.state.creates,[]);s.state.otherBinding=false
  for(const change of [{description:'changed'},{name:'other'},{actorId:43},{confirmed:false},{proof:'tampered'}]){
   const res=await activityPost(s,'create_topic_repository',{proof,confirmed:true,...change});assert.ok(res.status>=400,JSON.stringify(change))
   assert.deepEqual(s.state.creates,[]);assert.deepEqual(s.state.puts,[])
@@ -299,12 +303,13 @@ test('activity creation rejection, unknown 201 or post-create grant revocation n
  }
 })
 test('activity association independently rejects changed Topics or grant and preserves unknown outcome on lost response',async()=>{
- for(const [mode,expected] of [['topics','topics_changed'],['grant','administration_required'],['network','unknown']]){
+ for(const [mode,expected] of [['topics','topics_changed'],['grant','administration_required'],['other-binding','already_participating'],['network','unknown']]){
   const s=setup(),proof=await activityPreview(s)
   const created=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal(created.status,201,await created.clone().text())
   const data=await created.json();assert.equal(data.association.state,'ready')
   if(mode==='topics')s.state.names.push('different')
   if(mode==='grant')s.state.grant='read'
+  if(mode==='other-binding')s.state.otherBinding=true
   if(mode==='network')s.state.mode='network'
   const res=await activityPost(s,'join_created_repository',{proof:data.association.proof,confirmed:true,targetId:77}),body=await res.json()
   assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,mode==='network');assert.equal(s.state.puts.length,mode==='network'?1:0);assert.equal(s.state.creates.length,1)

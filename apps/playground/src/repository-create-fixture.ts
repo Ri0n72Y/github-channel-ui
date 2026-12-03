@@ -2,12 +2,16 @@ import {createRepositoryCreateApi} from '../../../plugins/repository-create/src/
 import type {RequestFn} from '../../../plugins/shared/src/browser-http'
 export function createRepositoryCreationFixture(session:RequestFn,query:URLSearchParams){
   const created=new Set<string>()
+  let bound:{id:number;owner:string;repo:string;full_name:string;html_url:string}|null=null
   return createRepositoryCreateApi(async(address,init={})=>{
     const u=new URL(String(address),'https://fixture.invalid'),method=init.method||'GET'
     if(u.pathname==='/api/github-session')return session('/api/github-session',init)
     if(u.pathname==='/api/topic-page'&&method==='GET'){
       if(u.searchParams.get('owner')!=='sample'||u.searchParams.get('repo')!=='repo')throw Error('Unknown activity fixture')
       return Response.json({repository:{id:9000,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# 样例活动',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]})
+    }
+    if(u.pathname==='/api/topic-projects'&&method==='GET'&&u.searchParams.get('view')==='participation_my_project'){
+      return Response.json({state:'my_project',actorId:Number(u.searchParams.get('actorId')),sourceId:9000,sourceHead:'b'.repeat(40),topic:'labourchain',match:bound?'unique':'none',...(bound?{target:bound}:{})})
     }
     if(u.pathname==='/api/topic-projects'&&method==='POST'){
       const profile=await (await session('/api/github-session',init.signal?{signal:init.signal}:{})).json(),body=JSON.parse(String(init.body))
@@ -29,7 +33,8 @@ export function createRepositoryCreationFixture(session:RequestFn,query:URLSearc
       }
       if(body.action==='join_created_repository'&&body.confirmed===true&&body.proof==='fixture-join-proof'&&body.targetId===4321&&created.has(lower)){
         if(query.get('createCase')==='join-unknown')return Response.json({state:'unknown',error:'受控关联未知结果',outcomeUnknown:true},{status:502})
-        return Response.json({state:'associated',sourceId:9000,topic:'labourchain',target:{id:4321,owner:profile.user.login,repo:body.name,full_name:full,html_url:'https://github.com/'+full},registered:true,names:['labourchain']})
+        bound={id:4321,owner:profile.user.login,repo:body.name,full_name:full,html_url:'https://github.com/'+full}
+        return Response.json({state:'associated',sourceId:9000,topic:'labourchain',target:bound,registered:true,names:['labourchain']})
       }
       return Response.json({state:'rejected',error:'Fixture 确认无效',outcomeUnknown:false},{status:400})
     }

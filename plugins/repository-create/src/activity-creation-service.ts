@@ -1,6 +1,6 @@
 import { browserRequest,record,requestFailure,requestStatus,requestState,readRateLimitDetails,type RequestFailure,type RequestFn } from '../../shared/src/browser-http'
 import { createTopicPageApi } from '../../topic-page/src/service'
-import { parseReceipt,definitiveRejection,type ParticipationReceipt } from '../../topic-page/src/participation-service'
+import { createParticipationApi,parseReceipt,definitiveRejection,type ParticipationReceipt } from '../../topic-page/src/participation-service'
 import { parseCreationReceipt,type CreationActor,type CreationReceipt } from './domain.mjs'
 import type { TopicCreationRoute } from '../../repo-issues/src/target.mjs'
 export type ActivityIntent={owner:string;repo:string;expectedTopic:string;sourceId:number;sourceHead:string;actorId:number;expectedLogin:string;name:string;description:string}
@@ -42,7 +42,7 @@ function associationFailure(value:unknown):RequestFailure|undefined{
     ...(status===429&&numeric(retryAfter)?{retryAfter}:{}),...(status===429&&numeric(rateLimitReset)?{rateLimitReset}:{})})
 }
 export function createActivityCreationApi(request:RequestFn=browserRequest){
-  const topicApi=createTopicPageApi(request)
+  const topicApi=createTopicPageApi(request),participation=createParticipationApi(request)
   async function post(action:string,intent:ActivityIntent,signal:AbortSignal,extra:object={},status=200){
     let response:Response,p:Record<string,unknown>|null
     const write=action!=='preview_create_topic'
@@ -73,6 +73,7 @@ export function createActivityCreationApi(request:RequestFn=browserRequest){
   }
   return Object.freeze({
     snapshot(route:TopicCreationRoute,signal:AbortSignal){return topicApi.getSnapshot({owner:route.owner,repo:route.repo},signal,true)},
+    binding(route:TopicCreationRoute,actor:number,source:{sourceId:number;sourceHead:string;topic:string},signal:AbortSignal){return participation.myProject!({owner:route.owner,repo:route.repo},actor,source,signal)},
     async preview(intent:ActivityIntent,signal:AbortSignal){
       const p=await post('preview_create_topic',intent,signal)
       if(!keys(p,['state','sourceId','sourceHead','topic','targetName','proof'])||p.state!=='create_ready'||p.sourceId!==intent.sourceId||p.sourceHead!==intent.sourceHead||

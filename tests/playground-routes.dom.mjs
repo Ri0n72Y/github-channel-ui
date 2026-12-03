@@ -1013,6 +1013,10 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    if(mode==='source-changed')return Response.json({...source,config:{topic:'changed-topic',whitelist:false}})
    return Response.json(source)
   }
+  if(u.pathname==='/api/topic-projects'&&method==='GET'&&u.searchParams.get('view')==='participation_my_project'){
+   const match=mode==='bound'?'unique':mode==='binding-conflict'?'multiple':mode==='binding-unknown'?'unconfirmed':'none'
+   return Response.json({state:'my_project',actorId:currentActor,sourceId:50,sourceHead:source.headSha,topic:'labourchain',match,...(match==='unique'?{target}:{})})
+  }
   assert.equal(method,'POST');const p=JSON.parse(init.body)
   if(u.pathname==='/api/repos'){actions.push('ordinary');assert.equal(p.confirmed,true);return Response.json({state:'created',repository},{status:201})}
   assert.equal(u.pathname,'/api/topic-projects')

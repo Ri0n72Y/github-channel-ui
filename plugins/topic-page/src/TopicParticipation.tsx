@@ -9,7 +9,7 @@ import { requestState } from '../../shared/src/browser-http'
 import { readmeFields } from './domain.mjs'
 import TopicPageHead from './TopicPageHead'
 import type { TopicSnapshot,TopicRepository } from './service'
-import type { ParticipationApi,ParticipationProject,ParticipationReceipt,ParticipationError } from './participation-service'
+import type { ParticipationApi,ParticipationProject,ParticipationReceipt,ParticipationError,ParticipationMatch } from './participation-service'
 import styles from './topic-page.module.css'
 
 const INTENT='labourchain:topic-participation-return:v1'
@@ -50,19 +50,19 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const valid=!!snapshot?.config&&snapshot.configState==='ready'&&stableActor(snapshot.repository.id)
   const navKey=valid&&stableActor(navigationActor)&&snapshot!.repository.full_name.toLowerCase()===(owner+'/'+repo).toLowerCase()
     ?JSON.stringify([path,navigationActor,navigationRevision,snapshot!.repository.id,snapshot!.headSha,snapshot!.config!.topic]):''
-  const [navigation,setNavigation]=useState<{key:string;api:ParticipationApi;path:string}|null>(null)
+  const [navigation,setNavigation]=useState<{key:string;api:ParticipationApi;value:ParticipationMatch}|null>(null)
   useEffect(()=>{
     if(!api.myProject||!navigationAllowed||!navKey||!snapshot?.config||!stableActor(snapshot.repository.id)||!stableActor(navigationActor))return
     const controller=new AbortController(),source={sourceId:snapshot.repository.id,sourceHead:snapshot.headSha,topic:snapshot.config.topic}
     setNavigation(null)
-    void api.myProject({owner,repo},navigationActor,source,controller.signal).then(target=>{
-      if(controller.signal.aborted||!target)return
-      const destination=resourcePath(target.owner,target.repo)
-      if(destination)setNavigation({key:navKey,api,path:destination})
-    }).catch(()=>{})
+    void api.myProject({owner,repo},navigationActor,source,controller.signal).then(value=>{
+      if(!controller.signal.aborted)setNavigation({key:navKey,api,value})
+    }).catch(()=>{if(!controller.signal.aborted)setNavigation({key:navKey,api,value:{match:'unconfirmed'}})})
     return ()=>controller.abort()
   },[api,navKey,navigationAllowed])
-  const navigationPath=navigationAllowed&&navKey&&navigation?.key===navKey&&navigation.api===api?navigation.path:null
+  const match=navigationAllowed&&navKey&&navigation?.key===navKey&&navigation.api===api?navigation.value:null
+  const navigationPath=match?.match==='unique'?resourcePath(match.target.owner,match.target.repo):null
+  const canEnterCreation=!api.myProject||navigationActor===null||!navigationAllowed||match?.match==='none'
   const [open,setOpen]=useState(false),[revision,setRevision]=useState(0)
   const [session,setSession]=useState<AppSession|null>(null)
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('')
@@ -205,7 +205,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
           let pending:Original|null
           try{pending=findOriginal(value.actor)}catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
           if(pending){if(api.myProject){recoveryActor.current=value.actor;recoverySelection.current=true}setOriginal(pending);return}
-          if(value.installation==='installed'&&!suppressCandidates.current&&(!api.myProject||recoverySelection.current))await fetchPage(c,value.actor,1)
+          if(value.installation==='installed'&&!suppressCandidates.current&&!api.myProject)await fetchPage(c,value.actor,1)
           suppressCandidates.current=false
         }
       }catch(e){failure(e,c)}finally{finish(c)}
@@ -343,13 +343,16 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   function acknowledge(){
     if(!original||!checkedAbsent||!installed||actor!==original.scope.actor||busyRef.current)return
     try{clearWriteCheck(original.scope)}catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
-    gate.current.unlock();setOriginal(null);setShelved(null);setCheckedAbsent(false);setSelected(null);setPreview(null);setRevision(n=>n+1)
+    const retry=targetFrom(original.scope)
+    gate.current.unlock();setOriginal(null);setShelved(null);setCheckedAbsent(false);setPreview(null)
+    if(api.myProject){setSelected(retry);setItems([retry]);setPage(1);setMore(false);setExhausted(false);setSearch('');setMessage('仅可重新确认原项目的参与操作。')}
+    else {setSelected(null);setRevision(n=>n+1)}
   }
   const displayed=items.filter(p=>p.full_name.toLowerCase().includes(search.trim().toLowerCase()))
   const title=result?'参与结果':preview?'确认参与':original?'核查上次参与':installed?'选择你的项目':'参与主题'
   const found=!!result&&projects.some(p=>p.id===result.target.id)
   return <>
-    {snapshot&&<TopicPageHead snapshot={snapshot} settingsPath={settingsPath} participation={valid?<>{!api.fixture&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}{navigationPath&&<Link className={styles.participateButton+' '+styles.participateSecondary} to={navigationPath}>我的项目</Link>}{(!api.myProject||recoveryAvailable)&&<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>{api.myProject?'核查上次参与':'添加已有项目'}</button>}</>:undefined}/>}
+    {snapshot&&<TopicPageHead snapshot={snapshot} settingsPath={settingsPath} participation={valid?<>{!api.fixture&&canEnterCreation&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}{navigationPath&&<Link className={styles.participateButton+' '+styles.participateSecondary} to={navigationPath}>我的项目</Link>}{match?.match==='multiple'&&<span role="status">已有多个参赛项目，请联系活动管理者核查。</span>}{match?.match==='unconfirmed'&&<span role="status">暂时无法核验参赛项目，请重新读取。</span>}{(!api.myProject||recoveryAvailable)&&<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>{api.myProject?'核查上次参与':'添加已有项目'}</button>}</>:undefined}/>}
     {open&&<div className={styles.dialogBackdrop+' '+styles.participationBackdrop}>
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="participation-heading" className={styles.dialog+' '+styles.participationDialog}>
         <div className={styles.dialogHeading}><h2 id="participation-heading" ref={heading} tabIndex={-1}>{title}</h2><button type="button" className={styles.dialogClose} onClick={close} aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
@@ -360,10 +363,10 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
           <p role="status">{result.state==='already_associated'?'项目已加入活动，无需重复操作。':'已加入活动。'}</p>
           {!result.registered?<p>尚未满足活动登记条件，请联系活动管理者。</p>:found?<p>已在当前公开项目列表中找到。</p>:listError?<p>已加入活动，暂时无法更新公开列表。</p>:null}
         </>:original?<><p>参与结果待确认：<a href={original.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(original.scope).full_name}</a></p>
-          <p>原主题：{original.scope.topic}。此操作仍需核查；关闭或选择其他项目不会解除待核查记录。</p>
+          <p>原主题：{original.scope.topic}。此操作仍需核查；关闭不会解除待核查记录。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>void check(original)}>核查原参与结果</button>
-          {checkedAbsent&&<button type="button" disabled={busy||!installed} onClick={acknowledge}>已人工核查，重新选择并确认</button>}
-          {installed&&valid&&<button type="button" disabled={busy||storageFailed} onClick={()=>void chooseOther()}>选择其他项目</button>}</div>
+          {checkedAbsent&&<button type="button" disabled={busy||!installed} onClick={acknowledge}>{api.myProject?'已人工核查，重新确认原项目':'已人工核查，重新选择并确认'}</button>}
+          {!api.myProject&&installed&&valid&&<button type="button" disabled={busy||storageFailed} onClick={()=>void chooseOther()}>选择其他项目</button>}</div>
         </>:!session?<>{!busy&&<button type="button" onClick={()=>emitSessionChanged()}>重新核验</button>}</>
         :!session.authenticated?<><p>登录 GitHub 后选择你的项目。</p><a href={loginHref(path)} onClick={e=>{if(api.fixture){e.preventDefault();setMessage('Fixture：登录导航未执行')}else remember(null)}}>登录 GitHub</a></>
         :!installed?<><p>{appSessionMessage(session)}</p><button type="button" disabled={busy} onClick={()=>{installIntent.current=session.installation==='not_installed'&&stableActor(actor)?actor:null;emitSessionChanged()}}>{session.installation==='not_installed'?'核验并安装 APP':'重新核验'}</button></>
@@ -379,11 +382,11 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
           {more&&<p>还有项目未加载。</p>}{exhausted&&<p>已达到本次读取上限，可能还有未显示的项目。</p>}
           <div className={styles.errorActions}>
             {more&&<button type="button" disabled={busy} onClick={()=>void load(page+1)}>加载更多</button>}
-            {!busy&&!page&&<button type="button" onClick={()=>void load(1)}>重新读取</button>}
+            {!api.myProject&&!busy&&!page&&<button type="button" onClick={()=>void load(1)}>重新读取</button>}
             {actionUrl&&<button type="button" disabled={busy||!selected} onClick={()=>void prepare(true)}>授权项目</button>}
             <button type="button" disabled={!selected||busy||storageFailed||!valid} onClick={()=>void prepare()}>下一步</button>
           </div>
-          <p>请选择你有管理权限的公开项目；活动登记条件将在确认前核验。</p></>}
+          <p>{api.myProject?'仅核查或恢复原参赛操作。':'请选择你有管理权限的公开项目；活动登记条件将在确认前核验。'}</p></>}
       </section>
     </div>}
   </>

@@ -3924,9 +3924,10 @@ test('Topic my project navigates only with a current unique binding and preserve
   const old=()=>buttonWith(j.app.host,'添加已有项目')
   assert.equal(j.data.navReads,0);assert.equal(link(),undefined);assert.equal(old(),undefined)
   j.data.actor=42;j.data.match='unique';await j.session()
-  assert.equal(link()?.getAttribute('href'),'/member/project');assert.equal(old(),undefined);assert.equal(j.data.lists,0)
+  const create=()=>Array.from(j.app.host.querySelectorAll('a')).find(a=>a.textContent==='创建项目')
+  assert.equal(link()?.getAttribute('href'),'/member/project');assert.equal(old(),undefined);assert.equal(create(),undefined);assert.equal(j.data.lists,0)
   for(const match of ['none','multiple','unconfirmed']){
-   j.data.match=match;await j.session();assert.equal(link(),undefined)
+   j.data.match=match;await j.session();assert.equal(link(),undefined);assert.equal(!!create(),match==='none')
   }
   j.data.match='unique';j.data.navResponse=body=>({...body,sourceId:51});await j.session();assert.equal(link(),undefined)
   j.data.navResponse=null;j.data.navPending=deferred();await j.session()

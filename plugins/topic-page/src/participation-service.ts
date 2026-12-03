@@ -5,6 +5,7 @@ import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { validTopicRepository } from './domain.mjs'
 import type { TopicRoute } from './service'
 export type ParticipationProject={id:number;owner:string;repo:string;full_name:string;html_url:string}
+export type ParticipationMatch={match:'unique';target:ParticipationProject}|{match:'none'|'multiple'|'unconfirmed'}
 export type ParticipationSource={sourceId:number;sourceHead:string;topic:string}
 export type ParticipationPage={items:ParticipationProject[];page:number;hasNext:boolean;windowExhausted:boolean}
 export type ParticipationReceipt={state:'ready'|'associated'|'already_associated'|'not_found';sourceId:number;topic:string;
@@ -14,7 +15,7 @@ export interface ParticipationApi{
   fixture?:boolean
   session(signal:AbortSignal):Promise<AppSession>
   // Optional for legacy injected fixtures; the production service always supplies this read.
-  myProject?(route:TopicRoute,actor:number,source:ParticipationSource,signal:AbortSignal):Promise<ParticipationProject|null>
+  myProject?(route:TopicRoute,actor:number,source:ParticipationSource,signal:AbortSignal):Promise<ParticipationMatch>
   candidates(route:TopicRoute,actor:number,page:number,signal:AbortSignal):Promise<ParticipationPage>
   preview(route:TopicRoute,actor:number,target:ParticipationProject,signal:AbortSignal):Promise<ParticipationReceipt>
   join(route:TopicRoute,actor:number,preview:ParticipationReceipt,signal:AbortSignal):Promise<ParticipationReceipt>
@@ -52,7 +53,7 @@ const rejectedStatuses:Readonly<Record<string,readonly number[]>>=Object.freeze(
   target_ineligible:[403],target_authorization_required:[403],
   repository_unavailable:[404],repo_access_required:[403],installation_suspended:[403],
   invalid_proof:[403],source_changed:[409],topics_unverified:[502],
-  not_registered:[403],topic_limit:[409],topics_changed:[409],rate_limited:[429]
+  not_registered:[403],topic_limit:[409],topics_changed:[409],already_participating:[409],participation_conflict:[409],participation_unconfirmed:[409],rate_limited:[429]
 })
 export function definitiveRejection(p:Record<string,unknown>|null,status:number):boolean{
   if(!p||typeof p.state!=='string'||!Object.hasOwn(rejectedStatuses,p.state)||
@@ -95,10 +96,11 @@ export function createParticipationApi(request:RequestFn=browserRequest):Partici
         !['unique','none','multiple','unconfirmed'].includes(String(p.match))||typeof p.match!=='string'||
         Object.keys(p).some(k=>!['state','actorId','sourceId','sourceHead','topic','match',...(p.match==='unique'?['target']:[])].includes(k)))
         throw Error('我的项目响应无法确认')
-      if(p.match!=='unique')return null
+      if(p.match==='none'||p.match==='multiple'||p.match==='unconfirmed')return {match:p.match}
+      if(p.match!=='unique')throw Error('我的项目响应无法确认')
       const target=project(p.target)
       if(target.id===source.sourceId||target.full_name.toLowerCase()===(route.owner+'/'+route.repo).toLowerCase()||!resourcePath(target.owner,target.repo))throw Error('我的项目身份无法确认')
-      return target
+      return {match:'unique',target}
     },
     async candidates(route,actor,page,signal){
       const p=responseObject(await get(route,actor,'participation_candidates',{page:String(page)},signal))
