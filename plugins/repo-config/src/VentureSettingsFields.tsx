@@ -12,7 +12,7 @@ function MemberAvatar({member}:{member:Member}){
  return <span className={styles.memberAvatar} aria-hidden="true">{!failed&&safeHttps(member.avatarUrl)?<img src={member.avatarUrl} alt="" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:member.name.slice(0,1).toUpperCase()||'?'}</span>
 }
 const fields=[['name','姓名',60],['role','角色',40],['bio','成员简介',280],['githubUsername','GitHub 用户名',39],['avatarUrl','头像链接',2048]] as const
-export default function VentureSettingsFields({draft,source,owner,repo,disabled,changed,onChange}:{draft:VentureSettingsDraft;source:VentureConfig;owner:string;repo:string;disabled:boolean;changed:boolean;onChange:(next:VentureSettingsDraft)=>void}){
+export default function VentureSettingsFields({draft,source,owner,repo,disabled,changed,onChange,hideProfile=false}:{hideProfile?:boolean;draft:VentureSettingsDraft;source:VentureConfig;owner:string;repo:string;disabled:boolean;changed:boolean;onChange:(next:VentureSettingsDraft)=>void}){
  const base='/'+owner+'/'+repo
  const [editing,setEditing]=useState<string|null>(null)
  const [sourceOpen,setSourceOpen]=useState(false)
@@ -22,13 +22,15 @@ export default function VentureSettingsFields({draft,source,owner,repo,disabled,
  }
  return <>
   <section className={styles.panel} aria-labelledby="venture-profile-heading">
-   <h2 id="venture-profile-heading">项目资料</h2>
+   <h2 id="venture-profile-heading">{hideProfile?'动态发布设置':'项目资料'}</h2>
+   {!hideProfile&&<>
    <label className={styles.formField} htmlFor="venture-display-name">项目名称（必填）<input id="venture-display-name" required value={draft['display-name']??repo} disabled={disabled} onChange={e=>onChange({...draft,'display-name':e.target.value})}/></label>
    {!validVentureDisplayName(draft['display-name']??repo)&&<p role="alert">项目名称必须为1–100字且不能包含控制字符。</p>}
    <label className={styles.formField} htmlFor="venture-description">项目简介<textarea id="venture-description" value={draft.description??''} disabled={disabled} rows={4} onChange={e=>{const description=e.target.value;onChange({...draft,description})}}/></label>
    <p className={styles.fieldHint}>{Array.from(draft.description??'').length}/350</p>
    {Array.from(draft.description??'').length>350&&<p role="alert">项目简介最多350字。</p>}
    <VentureImageFields images={draftImages(draft)} owner={owner} repo={repo} disabled={disabled} onChange={(field,value)=>onChange(changeDraftImage(draft,field,value))}/>
+   </>}
    <button type="button" disabled={disabled} aria-expanded={sourceOpen} onClick={()=>setSourceOpen(v=>!v)}>更换动态发布位置</button>
    {sourceOpen&&<div className={styles.formField}><label htmlFor="venture-updates">当前项目的讨论编号或 GitHub 链接</label><input id="venture-updates" disabled={disabled} value={String(draft.updates)} onChange={e=>onChange({...draft,updates:e.target.value})}/><a href={'https://github.com/'+owner+'/'+repo+'/issues/'+source.updates} target="_blank" rel="noreferrer">查看当前动态发布位置</a></div>}
   </section>

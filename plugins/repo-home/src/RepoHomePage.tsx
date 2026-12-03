@@ -83,7 +83,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const admin=Boolean(data)&&readInstalled&&participation.admin
   const [profileProof,setProfileProof]=useState<{scope:string;context:VentureWriteContext}|null>(null)
   const onProfilePermission=useCallback((context:VentureWriteContext|null)=>setProfileProof(context?{scope,context}:null),[scope])
-  const canEditProfile=admin&&projectReady&&profileProof?.scope===scope&&profileProof.context.actorId===participation.actor&&
+  const canEditProfile=admin&&projectReady&&(!configApi.getProfileFiles||data?.venture?.branch==='main')&&profileProof?.scope===scope&&profileProof.context.actorId===participation.actor&&
     profileProof.context.branch===data?.venture?.branch&&profileProof.context.expectedHeadSha===data?.venture?.headSha&&
     profileProof.context.expectedFileSha===data?.venture?.fileSha&&feed?.branch===profileProof.context.branch&&feed?.headSha===profileProof.context.expectedHeadSha&&feed?.fileSha===profileProof.context.expectedFileSha
   const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin,participation.actor??undefined)
@@ -201,7 +201,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
               {activityPath&&<TopicLink className={styles.secondaryLink} to={activityPath}>查看活动</TopicLink>}
-              {canEditProfile&&<Link className={styles.secondaryLink} to={base+'/config/venture'}>编辑项目信息</Link>}
+              {canEditProfile&&<Link className={styles.secondaryLink} to={base+'/config/venture'+(configApi.getProfileFiles?'?profile=1':'')}>编辑项目信息</Link>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>

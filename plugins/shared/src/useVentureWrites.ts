@@ -43,8 +43,8 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
     })
     return ()=>{abort.abort();identity.current=null;available.current=false;installed.current=false;flight.current?.controller.abort();flight.current=null}
   },[getActor,owner,repo,fixture,revision])
-  function begin(kind:VentureWriteKind,initial:WriteCheck={state:'pending'},resume=false):Job|null{
-    if(!stableActor(identity.current)||!available.current||!installed.current||flight.current||!kinds.includes(kind))return null
+  function begin(kind:VentureWriteKind,initial:WriteCheck={state:'pending'},resume=false,expectedActor?:number):Job|null{
+    if(!stableActor(identity.current)||expectedActor!==undefined&&identity.current!==expectedActor||!available.current||!installed.current||flight.current||!kinds.includes(kind))return null
     const scope:WriteCheckScope={actor:identity.current,owner,repo,kind,fixture}
     try{
       const current=readWriteCheck(scope)

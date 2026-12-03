@@ -265,3 +265,8 @@
 .channelRows li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--lc-stroke)}
 .venturePage .planGroup button{margin:4px 8px 4px 0}
 @media(max-width:600px){.venturePage{width:calc(100% - 24px)}}
+
+.profileFiles { display:grid; gap:1rem; min-width:0; }
+.profileFiles textarea { width:100%; box-sizing:border-box; resize:vertical; }
+.profileFiles input[type=file] { max-width:100%; min-width:0; }
+.profileReceipt { overflow-wrap:anywhere; }
