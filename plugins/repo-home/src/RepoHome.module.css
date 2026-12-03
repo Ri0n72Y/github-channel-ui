@@ -572,3 +572,5 @@
 .initializeCard h2{font-size:18px;margin:0 0 4px}
 .initializeCard p{font-size:14px;color:var(--lc-text-secondary);margin:0}
 .initializeCard svg{flex:none;color:var(--lc-link)}
+
+.homePage .timelineBody>.feedSource{display:inline-flex;align-items:center;gap:4px;min-height:44px}

@@ -13,7 +13,7 @@ import {readmeFields} from '../../topic-page/src/domain.mjs'
 import type {TopicSnapshot} from '../../topic-page/src/service'
 import type {ActivityIntent} from './activity-creation-service'
 import {topicParticipationScopes} from '../../shared/src/write-check'
-import {ExternalIcon} from '../../shared/src/Presentation'
+import {ExternalIcon,PublicIcon,RefreshIcon,CheckIcon,PlusIcon} from '../../shared/src/Presentation'
 import styles from './repository-create.module.css'
 type Item={scope:WriteCheckScope;record:WriteCheck}
 export default function RepositoryCreatePage({api,fixture=false}:{api:RepositoryCreateApi;fixture?:boolean}){
@@ -170,7 +170,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       if(readWriteCheck(scope)){loadRecords(user);return}
       const proof=await api.activity.preview(intent,abort.signal)
       if(!current())return
-      if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并自动添加活动「'+readmeFields(snapshot.readme).title+'」的主题 '+route.topic+'？项目将公开；主题关联不代表已收录或获得参赛资格。'))return
+      if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并自动添加活动「'+readmeFields(snapshot.readme).title+'」的主题 '+route.topic+'？'))return
       if(!current())return
       beginWriteCheck(scope);started=true;setPhase('创建公开项目')
       const created=await api.activity.create(intent,proof,abort.signal)
@@ -196,7 +196,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(!current())return
         if(joined.sourceId!==intent.sourceId||joined.topic!==route.topic||joined.target.id!==receipt.id||!joined.names.includes(route.topic)||!original.priorTopics.every(n=>joined.names.includes(n)))throw Error('关联结果待确认')
         putWriteCheck(topicScope,{...original,state:'confirmed'})
-        setActivityResult({receipt,message:'仓库已创建，主题已关联。公开项目列表收录待确认。'})
+        setActivityResult({receipt,message:'仓库已创建，主题已关联。'})
       }catch(e){
         if(!current())return
         if(definitiveCreationRejection(e)){
@@ -265,7 +265,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
               <span className={styles.avatar} aria-hidden="true">{user.login.slice(0,1).toUpperCase()}</span>}
             <div className={styles.accountText}><small>项目所属账号</small><strong>@{user.login}</strong></div>
           </div>
-          <span className={styles.tag}><span aria-hidden="true">◎</span> 公开项目</span>
+          <span className={styles.tag}><PublicIcon/> 公开项目</span>
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
@@ -282,7 +282,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           <small>请先在 GitHub 核查目标项目，避免重复创建。</small>
           <div className={styles.row}>
             <a href={'https://github.com/'+scope.owner+'/'+scope.repo} target="_blank" rel="noopener noreferrer">在 GitHub 核查 <ExternalIcon/></a>
-            <button className={styles.icon+' '+styles.ghost} type="button" aria-label={'重新检查项目 '+scope.owner+'/'+scope.repo} title="重新检查项目" disabled={checking||pending} onClick={()=>void check(scope)}><span aria-hidden="true">↻</span></button>
+            <button className={styles.icon+' '+styles.ghost} type="button" aria-label={'重新检查项目 '+scope.owner+'/'+scope.repo} title="重新检查项目" disabled={checking||pending} onClick={()=>void check(scope)}><RefreshIcon/></button>
             <button type="button" disabled={checking||pending} onClick={()=>acknowledge(scope)}>我已核查，允许再次提交</button>
           </div>
           {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有仓库（创建来源未确认）</Link>}</p>}
@@ -305,13 +305,13 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
           </div>
         </div>
         <div className={styles.divider}/>
-        <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success} aria-hidden="true">✓</span> 项目介绍</span><span><span className={styles.success} aria-hidden="true">✓</span> 项目讨论</span></div>
-        {activityRoute&&<div className={styles.notice}><p>{onlyCreate?'仅创建公开项目，不关联活动主题。':'创建公开项目后自动关联 '+activityRoute.topic+'；主题关联不保证活动收录。外部并发仍可能影响主题集合。'}</p><label className={styles.onlyCreate}><input type="checkbox" checked={onlyCreate} disabled={pending||!!activityResult} onChange={e=>{setOnlyCreate(e.target.checked);setError('')}}/> 仅创建项目</label></div>}
+        <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success}><CheckIcon/></span> 项目介绍</span><span><span className={styles.success}><CheckIcon/></span> 项目讨论</span></div>
+        {activityRoute&&<div className={styles.notice}><p>{onlyCreate?'仅创建公开项目，不关联活动主题。':'创建公开项目后自动关联 '+activityRoute.topic+'。'}</p><label className={styles.onlyCreate}><input type="checkbox" checked={onlyCreate} disabled={pending||!!activityResult} onChange={e=>{setOnlyCreate(e.target.checked);setError('')}}/> 仅创建项目</label></div>}
         <div className={styles.footer}>
           <small>项目保存在 GitHub，任何人均可阅读。默认不设置作品使用许可。<br/>离开或重新登录前，请复制尚未提交的内容。</small>
           <div className={styles.actions}>
             {!pending&&<button className={styles.ghost} type="button" onClick={cancel}>取消</button>}
-            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!onlyCreate&&!activityReady}>{pending?'正在创建…':<><span aria-hidden="true">＋</span> {activityRoute?(onlyCreate?'仅创建项目':'创建并参与主题'):'创建项目'}</>}</button>
+            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!onlyCreate&&!activityReady}>{pending?'正在创建…':<><PlusIcon/> {activityRoute?(onlyCreate?'仅创建项目':'创建并参与主题'):'创建项目'}</>}</button>
           </div>
         </div>
         </>}

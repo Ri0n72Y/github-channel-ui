@@ -330,3 +330,5 @@ a.cardSource:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px
 .headHeading .headSettings:hover,.dialog .dialogClose:hover:not(:disabled){background:var(--lc-surface-raised);color:var(--lc-text)}
 .headSettings:focus-visible,.dialogClose:focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
 .dialogHeading h2{margin:0}
+
+.projectActions button,.configReadPanel>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px}

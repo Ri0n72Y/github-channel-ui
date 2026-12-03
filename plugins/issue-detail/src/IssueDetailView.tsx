@@ -394,7 +394,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
       <section className={styles.readStatus} aria-label="读取状态">
         <details className={styles.secondaryDetails}><summary>读取时间与来源</summary>
           <p>已读取 {model.issue.pagination.loaded} / {model.issue.pagination.expected} 条评论。</p>
-          <p className={styles.meta}>本次从服务器读取：<LocalTime value={model.issue.pagination.lastRead}/>。GitHub Issue 更新时间：<LocalTime value={model.issue.updated}/>。页面不会自动实时更新。</p>
+          <p className={styles.meta}>评论读取时间：<LocalTime value={model.issue.pagination.lastRead}/>。GitHub Issue 更新时间：<LocalTime value={model.issue.updated}/>。</p>
           {paginationBlocked && model.issue.pagination.error && <p>上次读取错误：{model.issue.pagination.error}</p>}
         </details>
 
