@@ -1,4 +1,4 @@
-export type VentureWriteKind='venture-init'|'venture-config'|'venture-channel-sync'|'venture-update'|'venture-member'|'venture-readme'|'venture-cover'|'venture-banner'
+export type VentureWriteKind='venture-init'|'venture-config'|'venture-channel-sync'|'venture-update'|'venture-member'|'venture-readme'|'venture-cover'|'venture-banner'|'venture-description'
 import {creationPath,validCreationBranch} from '../../repository-create/src/domain.mjs'
 
 /** Same-tab mutation reconciliation metadata, never session authority or draft content. */
@@ -9,7 +9,7 @@ export type WriteCheckScope = {
 }
 export type WriteCheck = {
   state:'pending'|'confirmed'|'pending_pr'; source?:string;
-  headSha?:string; fileSha?:string|null; defaultBranch?:string; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence;participationRetry?:{sourceHead:string;at:number}
+  headSha?:string; fileSha?:string|null; defaultBranch?:string; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence;descriptionEvidence?:{repositoryId:number;digest:string};participationRetry?:{sourceHead:string;at:number}
 }
 export type FileWriteEvidence={repositoryId:number;branch:'main';path:string;expectedHeadSha:string;expectedFileSha:string|null;digest:string}
 export const WRITE_CHECK_ERROR='无法可靠保存提交核查记录。请检查当前标签页的会话存储；核查 GitHub 中的实际结果后再操作。'
@@ -19,7 +19,7 @@ const OP=/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i
 const TOPIC_NAME=/^[a-z0-9-]{1,50}$/
 const REPO_NAME=/^[a-z\d._-]{1,100}$/i
 const OWNER_NAME=/^[a-z\d-]{1,39}$/i
-const VENTURE_KINDS=['venture-init','venture-config','venture-channel-sync','venture-update','venture-member','venture-readme','venture-cover','venture-banner']
+const VENTURE_KINDS=['venture-init','venture-config','venture-channel-sync','venture-update','venture-member','venture-readme','venture-cover','venture-banner','venture-description']
 export function stableActor(value:unknown):value is number{
   return typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 }
@@ -42,7 +42,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
   const base='https://github.com/'+(scope.kind==='topic-participation'?scope.targetOwner!.toLowerCase()+'/'+scope.targetRepo!.toLowerCase():scope.owner.toLowerCase()+'/'+scope.repo.toLowerCase())
   if(source.slice(0,base.length).toLowerCase()!==base)return false
   const suffix=source.slice(base.length)
-  if(scope.kind==='repository-create'||scope.kind==='topic-participation')return suffix===''
+  if(scope.kind==='repository-create'||scope.kind==='topic-participation'||scope.kind==='venture-description')return suffix===''
   if(scope.kind==='venture-update-edit')return suffix==='/issues/'+scope.issue+'#issuecomment-'+scope.commentId
   if(scope.kind==='venture-update')return /^\/issues\/[1-9]\d*(?:#issuecomment-[1-9]\d*)?$/.test(suffix)
   if(scope.kind==='venture-init'&&/^\/issues\/[1-9]\d*$/.test(suffix))return true
@@ -60,9 +60,13 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
 export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
-  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','operation','issueNumber','priorTopics','fileEvidence','participationRetry'].includes(key))||
+  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','operation','issueNumber','priorTopics','fileEvidence','descriptionEvidence','participationRetry'].includes(key))||
       typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
+  if(scope.kind==='venture-description'){
+    const e=record.descriptionEvidence as Record<string,unknown>
+    if(!e||typeof e!=='object'||Array.isArray(e)||Object.keys(e).sort().join(',')!=='digest,repositoryId'||!stableActor(e.repositoryId)||typeof e.digest!=='string'||!/^[a-f0-9]{64}$/.test(e.digest)||record.state==='pending_pr'||Object.keys(record).some(k=>!['state','source','descriptionEvidence'].includes(k))||record.state==='pending'&&record.source!==undefined)throw Error(WRITE_CHECK_ERROR)
+  }else if(record.descriptionEvidence!==undefined)throw Error(WRITE_CHECK_ERROR)
   const filePaths:Partial<Record<string,readonly string[]>>={'venture-config':['venture.config.yaml'],'venture-readme':['README.md'],'venture-cover':['cover.jpg','cover.webp'],'venture-banner':['banner.jpg','banner.webp']}
   const filePathsForKind=filePaths[scope.kind]
   if(record.fileEvidence!==undefined){

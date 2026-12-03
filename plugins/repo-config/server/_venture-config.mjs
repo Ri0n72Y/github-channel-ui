@@ -180,6 +180,27 @@ async function targetState({owner,repo,token,fetcher,actor}){
     deny('仓库或实际默认分支无法核验',409,'invalid_target')
   return target
 }
+async function saveRepositoryDescription(args,actor,body,invalidate){
+  if(actor.appPermissions.administration!=='write')deny('当前 GitHub App 未获仓库管理写入权限',403,'permission_denied')
+  if(Object.keys(body).some(k=>!['action','owner','repo','actorId','confirmed','expectedRepoId','expectedDescription','description'].includes(k))||body.expectedRepoId!==actor.repositoryId||typeof body.expectedDescription!=='string'||typeof body.description!=='string'||!validVentureDescriptionChange(body.description)||Buffer.from(body.description,'utf8').toString('utf8')!==body.description)deny('项目介绍参数无效',422,'invalid_config')
+  const fresh=await inspectActor(args)
+  if(fresh.user.id!==actor.user.id||fresh.repositoryId!==actor.repositoryId||fresh.installationId!==actor.installationId||!fresh.userPermissions.admin||fresh.appPermissions.administration!=='write')deny('项目管理权限已变化',403,'permission_denied')
+  const current=await targetState({...args,actor:fresh})
+  const description=repo=>repo.description===null?'':repo.description
+  if(current.default_branch!=='main')deny('当前默认分支不是 main',409,'invalid_target')
+  if(description(current)!==body.expectedDescription)deny('仓库简介已变化，请重新读取',409,'stale_preview')
+  const receipt={actorId:actor.user.id,repositoryId:actor.repositoryId,description:body.description}
+  if(description(current)===body.description)return {state:'description_unchanged',...receipt}
+  const matches=repo=>repo?.id===actor.repositoryId&&repo.private===false&&same(repo.full_name,args.owner+'/'+args.repo)&&description(repo)===body.description
+  let written
+  try{written=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo),jsonInit('PATCH',{description:body.description}))}
+  catch(error){if(error.unknownResult)invalidate(args.owner,args.repo);throw error}
+  invalidate(args.owner,args.repo)
+  try{
+    if(!matches(written.data)||!matches(await targetState({...args,actor:fresh})))throw Error('仓库简介回执或回读不一致')
+  }catch(error){throw Object.assign(new IssueAccessError('仓库简介写入结果需要核查：'+error.message,502),{unknownResult:true})}
+  return {state:'description_saved',...receipt}
+}
 const userRead=(fetcher,token)=>(_access,path,missing=false)=>githubRequest(fetcher,token,path,{},missing)
 export async function currentSource(args){
   const target=await targetState(args)
@@ -287,7 +308,7 @@ export async function saveVenture(args,actor,cap,current,text,{writeToken=args.t
   const latest=await currentSource({...args,actor})
   if(latest.branch!==current.branch||latest.headSha!==current.headSha||latest.fileSha!==current.fileSha)
     deny('Venture 配置已变化',409,'stale_preview')
-  if(!initializing&&!validVentureDescriptionChange(parsed.config.description,latest.config?.description))deny('请用一句话介绍你的项目，最多350字，不能换行',422,'invalid_config')
+  if(!initializing&&parsed.config.description!==latest.config?.description)deny('项目介绍只允许修改 GitHub 仓库简介',422,'invalid_config')
   if(latest.config?.version===2&&parsed.config.version!==2)deny('不允许将已生效的 Venture v2 降级为 v1',422,'invalid_config')
   const checked=await capability(args,actor,latest)
   if(checked.protectedBranch!==cap.protectedBranch)deny('默认分支保护状态已变化',409,'stale_preview')
@@ -680,11 +701,12 @@ export function createVentureConfigHandler(deps={}){
       if(context.error){const data=await context.error.clone().json();if(typeof data.state==='string'&&data.state.startsWith('account_installation_'))return context.error;return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
       let {body}=context
       const {token}=context
-      const actions=deps.publication?['publish_update','edit_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize','save_profile','save_readme','upload_profile_image']
+      const actions=deps.publication?['publish_update','edit_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize','save_profile','save_readme','upload_profile_image','save_description']
       if(!actions.includes(body.action)||upload!==(body.action==='upload_profile_image'))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve,personalActor:context.personalActor,readOnlyCheck:body.action==='check_initialize'&&!deps.publication}
       const actor=await inspectActor(args);scope(body,actor)
       if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
+      if(body.action==='save_description')return reply(await saveRepositoryDescription(args,actor,body,invalidateSource))
       if(['save_profile','save_readme','upload_profile_image'].includes(body.action)){
         const result=await writeProfileFile(args,actor,body,{get:githubRequest,target:targetState,rules:readBranchRules,inspect:inspectActor,invalidate:invalidateSource,
           saveProtected:async(current,text)=>saveVenture(args,actor,{canSaveConfig:true,protectedBranch:true},current,text,{profilePatch:true})})

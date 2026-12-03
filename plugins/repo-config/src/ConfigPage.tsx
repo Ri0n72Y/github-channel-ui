@@ -15,7 +15,7 @@ import {definitiveVentureRejection,ventureContext,type ConfigActionResult,type C
 import styles from './ConfigPage.module.css'
 import VentureSettingsFields from './VentureSettingsFields'
 const configKinds=['venture-init','venture-config','venture-channel-sync','venture-member'] as const
-const kinds=[...configKinds,'venture-readme','venture-cover','venture-banner'] as const
+const kinds=[...configKinds,'venture-readme','venture-cover','venture-banner','venture-description'] as const
 const locked=(r:WriteCheck|null|undefined)=>!!r&&r.state!=='confirmed'
 const message=(e:unknown)=>e instanceof Error?e.message:'Venture 请求失败'
 type SaveReadback={key:string;config:VentureConfig;fileSha?:string}

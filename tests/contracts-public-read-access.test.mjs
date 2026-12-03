@@ -561,7 +561,9 @@ test('home activity proof stays on the default HEAD and adds at most three same-
   const valid=[entry('topics.config.yaml',topic),entry('README.md',readme)]
   for(const [branch,entries,topicResponse,expected,extra] of [
     ['main',[],reply(404),'missing',1],
-    ['main',[valid[0]],reply(404),'invalid',1],
+    ['main',[valid[0]],reply(200,file('topics.config.yaml',topic)),'available',2],
+    ['main',[valid[0]],reply(404),'unknown',2],
+    ['main',[valid[0],{...valid[1],mode:'120000'}],reply(200,file('topics.config.yaml',topic)),'invalid',1],
     ['main',valid,reply(200,file('topics.config.yaml',topic)),'available',2],
     ['feature',valid,reply(200,file('topics.config.yaml',topic)),'available',3],
     ['main',valid,reply(429,{}, {'Retry-After':'60'}),'unknown',2],

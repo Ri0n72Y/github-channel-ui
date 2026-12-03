@@ -4220,7 +4220,7 @@ test('Profile and README saves are independent and an uncertain README remains l
   if(url.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
   assert.equal(url.pathname,'/api/repo-config')
   if(init.method!=='POST'){
-   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
+   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,repositoryDescription:'Existing introduction',canSaveDescription:false,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
    return Response.json({state:'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:true,canSaveConfig:false}},{headers:installedHeaders})
   }
   const body=JSON.parse(init.body);posts.push(body)

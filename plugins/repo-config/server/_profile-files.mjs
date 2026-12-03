@@ -82,7 +82,7 @@ export async function profileView(args,actor,{get,target,rules,readmeOnly=false}
   const contents=actor.appPermissions.contents==='write',writable=contents&&!protectedBranch
   return {...base,branch:'main',headSha:root.head,protectedBranch,
     canSaveProfile:doc.state!=='invalid_config'&&contents&&(!protectedBranch||doc.state==='ready'&&actor.appPermissions.pull_requests==='write'),
-    canSaveFiles:writable,config:{...config,documentState:doc.state},readme,
+    canSaveFiles:writable,...(repo.description===null||typeof repo.description==='string'?{repositoryDescription:repo.description??'',canSaveDescription:actor.appPermissions.administration==='write'}:{}),config:{...config,documentState:doc.state},readme,
     images:Object.fromEntries(paths.slice(2).map(path=>[path,fileState(root,path)]))}
 }
 function profileFields(body,owner,repo){
@@ -117,6 +117,8 @@ export async function writeProfileFile(args,actor,body,{get,target,rules,inspect
   if(current.sha!==body.expectedFileSha)fail('目标文件已变化，请重新读取')
   let patched
   if(action==='save_profile'){
+    const legacy=parseVentureDocument(current.text,args.owner,args.repo)
+    if(fields.description!==legacy.config?.description)fail('项目介绍只允许修改 GitHub 仓库简介',422,'invalid_config')
     try{patched=prepareVentureProfilePatch(current.text,fields,args.owner,args.repo)}catch(error){fail(error.message,422,'invalid_config')}
     bytes=Buffer.from(patched.text,'utf8')
   }
