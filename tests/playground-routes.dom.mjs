@@ -391,15 +391,17 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assertParticipation()
   const image=view.host.querySelector('img[src="'+banner+'"]');assert.ok(image);assert.equal(image.getAttribute('referrerpolicy'),'no-referrer')
   const initialReads=reads.length
-  for(const [naturalWidth,naturalHeight] of [[2340,1000],[1600,900],[5000,800],[600,1400]]){
+  for(const [naturalWidth,naturalHeight,shape] of [[2340,1000,'landscape'],[1600,900,'landscape'],[5000,800,'wide'],[600,1400,'portrait'],[4000,1000,'landscape'],[4001,1000,'wide'],[1250,1000,'landscape'],[1249,1000,'portrait']]){
    Object.defineProperties(image,{naturalWidth:{configurable:true,value:naturalWidth},naturalHeight:{configurable:true,value:naturalHeight}})
    await act(async()=>image.dispatchEvent(new Event('load')))
    assert.equal(view.host.querySelector('img[src="'+banner+'"]'),image)
+   assert.equal(image.closest('[data-cover-shape]').getAttribute('data-cover-shape'),shape)
    assert.equal(view.host.querySelector('h1').textContent,'Activity')
    assert.ok(view.host.querySelector('a[href="https://github.com/sample/repo"]'));assertParticipation()
   }
   assert.equal(reads.length,initialReads)
   await act(async()=>image.dispatchEvent(new Event('error')));assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null)
+  assert.equal(view.host.querySelector('[data-cover-shape]').getAttribute('data-cover-shape'),'none')
   assert.equal(reads.length,initialReads);assertParticipation()
   assert.doesNotMatch(view.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限|展示符合活动条件/)
   const intro=view.host.querySelector('[aria-label="活动简介"]')
@@ -470,7 +472,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
    sourceError=false
    await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from direct settings '+variant)
    assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor();assertParticipation()
-   if(noCover)assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null)
+   if(noCover){assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null);assert.equal(view.host.querySelector('[data-cover-shape]').getAttribute('data-cover-shape'),'none')}
   }
  }finally{await view.close();await runtime.dispose()}
 })
