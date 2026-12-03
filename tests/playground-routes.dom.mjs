@@ -344,21 +344,22 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const media='https://example.test/intro.png'
  const banner='https://cdn.example.test/render?width=1200#banner'
- const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
+ const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
   coverUrl:banner,config:{topic:'activity',whitelist:false,cover:banner},configState:'ready',configText:'topic: activity\nwhitelist: false\ncover: '+banner+'\n',
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
- let checks=0,actor=null,installation='unknown',capability='denied'
- const api=createTopicPageApi(async(address,init={})=>{
+ let checks=0,actor=null,installation='unknown',capability='denied',sourceError=false,noCover=false
+ const reads=[]
+ const makeApi=()=>createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
-  assert.equal(init.method||'GET','GET')
+  assert.equal(init.method||'GET','GET');reads.push(u.pathname)
   if(u.pathname==='/api/github-session'){
    const body=sessionWire(!!actor,actor)
    if(body.authenticated)body.accountInstallation={state:installation}
    return Response.json(body)
   }
   assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
-  if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n'}:snapshot)
   if(u.pathname==='/api/topic-projects'){
    assert.equal(u.searchParams.get('head'),snapshot.headSha)
    return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
@@ -368,8 +369,10 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   if(capability==='denied')return Response.json({error:'permission denied'},{status:403})
   return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'commit',canSave:true,...(typeof capability==='object'?capability:{})})
  })
- const runtime=await pluginRuntime([createTopicPagePlugin(api),createRepoConfigPlugin(undefined,{topicApi:api})])
- const view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/repo']},h(App,{ui:runtime.ui})))
+ const makeRuntime=()=>{const api=makeApi();return pluginRuntime([createTopicPagePlugin(api),createRepoConfigPlugin(undefined,{topicApi:api})])}
+ let runtime=await makeRuntime()
+ let view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/repo']},h(App,{ui:runtime.ui})))
+ const back=()=>[...view.host.querySelectorAll('nav[aria-label="面包屑"] a')].find(a=>a.textContent==='活动主页')
  const noEditor=()=>{
   assert.equal(view.host.querySelector('#topic-config-topic'),null)
   assert.equal(view.host.querySelector('#topic-config-cover'),null)
@@ -381,8 +384,25 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  try{
   await expectLoaded(view.host,/暂无项目/,'public introduction');noEditor()
   assert.equal(checks,0)
+  const assertParticipation=()=>{
+   assert.equal([...view.host.querySelectorAll('a')].find(a=>a.textContent==='创建项目')?.getAttribute('href'),'/repository-create?topic=activity&sourceOwner=sample&sourceRepo=repo')
+   assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='添加已有项目'))
+  }
+  assertParticipation()
   const image=view.host.querySelector('img[src="'+banner+'"]');assert.ok(image);assert.equal(image.getAttribute('referrerpolicy'),'no-referrer')
+  const initialReads=reads.length
+  for(const [naturalWidth,naturalHeight,shape] of [[2340,1000,'landscape'],[1600,900,'landscape'],[5000,800,'wide'],[600,1400,'portrait'],[4000,1000,'landscape'],[4001,1000,'wide'],[1250,1000,'landscape'],[1249,1000,'portrait']]){
+   Object.defineProperties(image,{naturalWidth:{configurable:true,value:naturalWidth},naturalHeight:{configurable:true,value:naturalHeight}})
+   await act(async()=>image.dispatchEvent(new Event('load')))
+   assert.equal(view.host.querySelector('img[src="'+banner+'"]'),image)
+   assert.equal(image.closest('[data-cover-shape]').getAttribute('data-cover-shape'),shape)
+   assert.equal(view.host.querySelector('h1').textContent,'Activity')
+   assert.ok(view.host.querySelector('a[href="https://github.com/sample/repo"]'));assertParticipation()
+  }
+  assert.equal(reads.length,initialReads)
   await act(async()=>image.dispatchEvent(new Event('error')));assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null)
+  assert.equal(view.host.querySelector('[data-cover-shape]').getAttribute('data-cover-shape'),'none')
+  assert.equal(reads.length,initialReads);assertParticipation()
   assert.doesNotMatch(view.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限|展示符合活动条件/)
   const intro=view.host.querySelector('[aria-label="活动简介"]')
   assert.ok(intro)
@@ -425,7 +445,35 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   actor=1;installation='installed';await change();assert.equal(checks,8);noEditor()
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
   assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
+  assert.equal(back().getAttribute('href'),'/topic/sample/repo')
   await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,banner);assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'));assert.equal(view.host.querySelector('textarea'),null)
+  await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from authorized settings')
+  assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor()
+  // Fresh settings entries must have a real destination, independent of history or permission.
+  for(const variant of ['anonymous','denied','error']){
+   await view.close();await runtime.dispose();actor=variant==='anonymous'?null:1;installation=actor?'installed':'unknown';capability='denied';sourceError=variant==='error';noCover=variant==='anonymous'
+   runtime=await makeRuntime();const initial=reads.length,initialChecks=checks
+   view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/config/topic']},h(App,{ui:runtime.ui})))
+   await expectLoaded(view.host,variant==='error'?/受控活动读取失败/:variant==='anonymous'?/登录 GitHub 后核验/:/检查活动管理权限/,'direct settings '+variant)
+   assert.equal(checks,initialChecks);noEditor()
+   assert.equal(reads.slice(initial).filter(p=>p==='/api/topic-page').length,1)
+   assert.equal(reads.slice(initial).filter(p=>p==='/api/topic-projects').length,0)
+   const before=checks
+   if(variant==='denied'){
+    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())
+    await expectLoaded(view.host,/permission denied/,'denied settings')
+    assert.equal(checks,before+1);noEditor()
+    await act(async()=>view.host.querySelector('[aria-label="重新读取活动配置"]').click())
+    await expectLoaded(view.host,/检查活动管理权限/,'refreshed direct settings')
+    assert.equal(checks,before+1);noEditor()
+   }else assert.equal(checks,before)
+   assert.equal(back().getAttribute('href'),'/topic/sample/repo')
+   assert.equal(view.host.querySelectorAll('nav[aria-label="面包屑"] a').length,1)
+   sourceError=false
+   await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from direct settings '+variant)
+   assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor();assertParticipation()
+   if(noCover){assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null);assert.equal(view.host.querySelector('[data-cover-shape]').getAttribute('data-cover-shape'),'none')}
+  }
  }finally{await view.close();await runtime.dispose()}
 })
 
@@ -822,7 +870,7 @@ test('registered configuration routes keep real parent links and local read reco
   await expectLoaded(view.host,/功能模块/,'return from Venture')
   await act(async()=>view.host.querySelector('a[aria-label="查看活动设置"]').click())
   await expectLoaded(view.host,/controlled Topic read failure/,'Topic controlled error')
-  check('活动设置',['/sample/repo','/sample/repo/config'])
+  check('活动设置',['/topic/sample/repo'])
   const retry=view.host.querySelector('button[aria-label="重新读取活动配置"]')
   assert.equal(retry.closest('section').getAttribute('aria-label'),'活动权限核验')
   await act(async()=>retry.click())
@@ -839,16 +887,22 @@ test('registered configuration routes keep real parent links and local read reco
     const collision=await mounted(h(MemoryRouter,{initialEntries:[project+'/config/'+kind]},h(App,{ui:runtime.ui})))
     try{
      await expectLoaded(collision.host,loaded,owner+' '+kind)
-     check(current,[project],collision.host)
      const nav=crumbs(collision.host)[0]
      const unavailable=[...nav.querySelectorAll('span')].find(node=>node.textContent==='项目设置（站内路径不可用）')
-     assert.ok(unavailable,'colliding ordinary parent must be explicitly unavailable')
-     assert.equal(unavailable.closest('a'),null)
+     if(kind==='topic'){
+      check(current,['/topic'+project],collision.host)
+      assert.equal(nav.querySelector('a').textContent,'活动主页')
+      assert.equal(unavailable,undefined)
+     }else{
+      check(current,[project],collision.host)
+      assert.ok(unavailable,'colliding ordinary parent must be explicitly unavailable')
+      assert.equal(unavailable.closest('a'),null)
+      const readsBefore=topicReads
+      await act(async()=>unavailable.click())
+      check(current,[project],collision.host)
+      assert.equal(topicReads,readsBefore,'unavailable parent must not read another Topic')
+     }
      assert.equal(nav.querySelector('a[href="'+project+'/config"]'),null)
-     const readsBefore=topicReads
-     await act(async()=>unavailable.click())
-     check(current,[project],collision.host)
-     assert.equal(topicReads,readsBefore,'unavailable parent must not read another Topic')
      assert.equal(searches,0)
      assert.equal(writes,0)
     }finally{await collision.close()}

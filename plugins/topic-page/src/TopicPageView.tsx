@@ -1,6 +1,7 @@
 import {RefreshIcon} from '../../shared/src/Presentation'
 import { useRef, type FormEvent, type RefObject } from 'react'
-import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
+import {Link} from 'react-router'
+import {resourcePath} from '../../repo-issues/src/target.mjs'
 import TopicPageHead from './TopicPageHead'
 import TopicParticipation from './TopicParticipation'
 import type { ParticipationApi } from './participation-service'
@@ -53,9 +54,9 @@ export default function TopicPageView(props: TopicPageViewProps) {
         onSave={props.onConfigSave ?? (() => {})}
         onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>
   if(props.configOnly){
-    const project='/'+props.owner+'/'+props.repo
+    const topicPath=resourcePath(props.owner,props.repo,'topic')
     return <main className={styles.configOnlyPage}>
-      <nav className={styles.configBreadcrumb} aria-label="面包屑"><RepositoryLink to={project}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={project+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">活动设置</span></nav>
+      <nav className={styles.configBreadcrumb} aria-label="面包屑">{topicPath&&<><Link to={topicPath}>活动主页</Link><span aria-hidden="true">/</span></>}<span aria-current="page">活动设置</span></nav>
       <header className={styles.configHeader}><p>{props.owner}/{props.repo}</p><h1>活动设置</h1></header>
       <section className={styles.configReadPanel} aria-label={props.configAllowed?"活动配置状态":"活动权限核验"}>
         <div className={styles.configReadHead}><h2>{props.configAllowed?'活动配置状态':'活动权限核验'}</h2>
