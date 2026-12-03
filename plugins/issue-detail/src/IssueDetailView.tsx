@@ -300,12 +300,12 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     setCanScrollDown(false)
   }
   const publication=model.publication && <section className={styles.publicationReceipt} role="status" aria-live="polite">
-    <strong>讨论已创建 · #{model.publication.number}</strong>
+    <strong>讨论已发布 · #{model.publication.number}</strong>
     {model.load.phase==='error'&&model.load.statusCode===404&&!accessBlocked&&
-      <p>讨论已创建，内容暂未加载，请稍候再刷新页面。</p>}
+      <p>讨论已发布，内容暂未加载，请稍候再刷新页面。</p>}
     {model.publication.channelMessage&&<p>{model.publication.channelMessage}</p>}
     {model.publication.draftClearFailed&&<p>已发布，但无法清除本机草稿，旧内容可能仍会恢复。</p>}
-    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已创建讨论</a>
+    <a href={model.publication.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看已发布讨论</a>
   </section>
   const navigation = <nav className={styles.top} aria-label="Issue 导航">
     {model.navigation.repositoryHref!==model.navigation.homeHref &&
@@ -319,8 +319,8 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     {!ready && accessNotice}
     {model.load.phase === 'loading' && <p role="status">正在读取讨论与相关记录…</p>}
     {model.load.phase === 'error' && !accessBlocked && <section className={styles.errorPanel}>
-      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'讨论不存在或无法访问' : '暂时无法读取讨论'}</h1>
-      <p role="alert">{model.load.error}（HTTP {model.load.statusCode}）</p>
+      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'讨论不存在或无法访问' : model.load.statusCode===429?'读取次数暂时受限':model.load.statusCode===403?'暂时无法访问讨论':'暂时无法读取讨论'}</h1>
+      <p role="alert">请稍后重试，或重新确认访问权限。</p><details className={styles.secondaryDetails}><summary>查看错误详情</summary><p>{model.load.error}（HTTP {model.load.statusCode}）</p></details>
       <button type="button" onClick={actions.onRetry}>重试读取</button>
     </section>}
     {model.load.phase === 'ready' && model.issue && <div ref={shellRef} className={styles.conversationShell} role="region" aria-label="Issue 讨论面板" tabIndex={0}>

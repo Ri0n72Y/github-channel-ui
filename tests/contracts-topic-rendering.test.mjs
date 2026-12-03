@@ -43,7 +43,7 @@ test('B1-1 incomplete GitHub Search renders retryable failure, never an empty re
   const html = render({ error: Object.assign(
     new Error('GitHub Topic Search 结果不完整，请重试读取'),
     { stage: 'topic-search', status: 502 }) })
-  assert.match(html, /项目读取失败/)
+  assert.match(html, /暂时无法读取项目/)
   assert.match(html, /GitHub Topic Search 结果不完整/)
   assert.match(html, /重新加载/)
   assert.doesNotMatch(html, /aria-label="刷新项目"/)

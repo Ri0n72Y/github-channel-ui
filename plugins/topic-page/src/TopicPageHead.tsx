@@ -17,7 +17,7 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
   const coverShape=showCover?(imageShape?.url===cover?imageShape.kind:'landscape'):'none'
   const descriptionRef=useRef<HTMLDivElement>(null)
   const descriptionId=useId()
-  const [overflow,setOverflow]=useState(false)
+  const [overflow,setOverflow]=useState(true)
   useEffect(()=>{
     setExpanded(false)
   },[description])
