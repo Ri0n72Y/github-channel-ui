@@ -352,6 +352,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied',sourceError=false,noCover=false,inherited=false
  const reads=[]
+ const personalReads=[]
  const makeApi=()=>createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
   assert.equal(init.method||'GET','GET');reads.push(u.pathname)
@@ -363,6 +364,11 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
   if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n',...(inherited&&u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:banner}}:{})}:snapshot)
   if(u.pathname==='/api/topic-projects'){
+   if(u.searchParams.get('view')==='participation_my_project'){
+    personalReads.push(u.searchParams.get('actorId'))
+    assert.equal(Number(u.searchParams.get('actorId')),actor)
+    return Response.json({state:'my_project',match:'none',actorId:actor,sourceId:50,sourceHead:snapshot.headSha,topic:'activity'})
+   }
    assert.equal(u.searchParams.get('head'),snapshot.headSha)
    return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
   }
@@ -388,9 +394,10 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(checks,0)
   const assertParticipation=()=>{
    assert.equal([...view.host.querySelectorAll('a')].find(a=>a.textContent==='创建项目')?.getAttribute('href'),'/repository-create?topic=activity&sourceOwner=sample&sourceRepo=repo')
-   assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='添加已有项目'))
+   assert.ok(![...view.host.querySelectorAll('button')].some(b=>b.textContent==='添加已有项目'))
+   assert.ok(![...view.host.querySelectorAll('a')].some(a=>a.textContent==='我的项目'))
   }
-  assertParticipation()
+  assertParticipation();assert.equal(personalReads.length,0)
   const image=view.host.querySelector('img[src="'+banner+'"]');assert.ok(image);assert.equal(image.getAttribute('referrerpolicy'),'no-referrer')
   const initialReads=reads.length
   for(const [naturalWidth,naturalHeight,shape] of [[2340,1000,'landscape'],[1600,900,'landscape'],[5000,800,'wide'],[600,1400,'portrait'],[4000,1000,'landscape'],[4001,1000,'wide'],[1250,1000,'landscape'],[1249,1000,'portrait']]){
@@ -448,8 +455,8 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(checks,0)
   const gear=()=>view.host.querySelector('a[aria-label="活动设置"]')
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))}
-  actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null);noEditor()
-  installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null);noEditor()
+  actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null);noEditor();assert.equal(personalReads.length,0)
+  installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null);noEditor();assertParticipation();assert.equal(personalReads.length,1)
   for(const mismatch of [{target:'sample/other'},{branch:'other'},{headSha:'1a'.repeat(20)},{fileSha:null},{canSave:false}]){
    const before=checks;capability=mismatch;await change();assert.equal(checks,before+1);assert.equal(gear(),null);noEditor()
   }
