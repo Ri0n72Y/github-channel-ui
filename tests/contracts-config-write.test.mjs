@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto'
+import {parseVentureDocument,prepareVentureProfilePatch} from '../plugins/repo-home/src/venture-domain.mjs'
 import { productionRequest } from './helpers/production-request.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
 import test from 'node:test'
@@ -57,10 +59,17 @@ function actorEntries(options = {}) {
 function mockFetcher(options = {}) {
   const calls = []
   let mainContent = options.content === undefined ? CONFIG : options.content
-  let mainFileSha = options.fileSha || FILE_SHA
+  const fixed=options.rootFiles!==undefined
+  const blob=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')
+  const extras=new Map(Object.entries(options.rootFiles??{}).map(([path,text])=>[path,Buffer.from(text)]))
+  let mainFileSha = fixed&&mainContent!==null?blob(Buffer.from(mainContent)):options.fileSha || FILE_SHA
   let operationIssue=null,lockAttempts=0,createdOps=0
   const legacyHead='e'.repeat(40)
   let mainHead = HEAD
+  const treeSha='9'.repeat(40),history=new Map()
+  const files=()=>new Map([...(mainContent===null?[]:[['venture.config.yaml',Buffer.from(mainContent)]]),...extras])
+  const remember=()=>history.set(mainHead,files())
+  if(fixed)remember()
   let labels = options.labels || [{ name: 'channel:old' }]
   let currentIssue = options.issue || issue()
   let edited=false,editComment={id:91,body:'Original update',created_at:'2026-11-30T00:00:00Z',updated_at:'2026-11-30T00:00:00Z',user:{id:options.editAuthor??7,login:'fixture-operator'},issue_url:'https://api.github.com'+BASE+'/issues/'+(options.editIssue??12),html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/'+(options.editIssue??12)+'#issuecomment-91'}
@@ -120,7 +129,7 @@ function mockFetcher(options = {}) {
     }
     if (path === BASE + '/branches/'+(options.defaultBranch??'develop')) {
       return respond(200, { name: options.defaultBranch??'develop', protected: options.protected !== false,
-        commit: { sha: mainHead } })
+        commit: { sha: mainHead,...(fixed?{commit:{tree:{sha:treeSha}}}:{}) } })
     }
     if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
     if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
@@ -129,6 +138,24 @@ function mockFetcher(options = {}) {
       const name = path.slice((BASE + '/branches/').length)
       const entry = branches.get(name)
       return entry ? respond(200, { name, protected: false, commit: { sha: entry.head } }) : respond(404, {})
+    }
+    if(fixed&&path===BASE+'/git/trees/'+treeSha)return respond(200,{sha:treeSha,truncated:options.truncated===true,tree:[...files()].map(([path,bytes])=>({path,type:'blob',mode:options.unsafePath===path?'120000':'100644',sha:blob(bytes),size:bytes.length}))})
+    if(fixed&&path.startsWith(BASE+'/contents/')&&method==='GET'){
+      const name=path.slice((BASE+'/contents/').length),ref=parsed.searchParams.get('ref'),seen=history.get(ref)
+      if(seen){
+        const bytes=seen.get(name)
+        if(!bytes)return respond(404,{})
+        if(options.failFixedRead&&ref!==HEAD)return respond(503,{message:'readback unavailable'})
+        return respond(200,{path:name,type:'file',encoding:'base64',content:bytes.toString('base64'),size:bytes.length,sha:blob(bytes)})
+      }
+    }
+    if(fixed&&path.startsWith(BASE+'/contents/')&&method==='PUT'&&JSON.parse(init.body).branch===(options.defaultBranch??'develop')){
+      const body=JSON.parse(init.body),name=path.slice((BASE+'/contents/').length),before=files().get(name)
+      assert.equal(body.sha,before?blob(before):undefined)
+      const bytes=Buffer.from(body.content,'base64'),sha=blob(bytes)
+      if(name==='venture.config.yaml'){mainContent=bytes.toString('utf8');mainFileSha=sha}else extras.set(name,bytes)
+      mainHead=String((++completedPutCount)%9+1).repeat(40);remember()
+      return respond(before?200:201,{commit:{sha:mainHead},content:{sha,path:name}})
     }
     if (path === BASE + '/contents/venture.config.yaml' && method === 'GET') {
       const ref=parsed.searchParams.get('ref')
@@ -231,7 +258,7 @@ function mockFetcher(options = {}) {
   http.use(fetcher)
   return { fetcher, calls, getIssue: () => currentIssue,
     getLabels: () => labels, getMainContent: () => mainContent,
-    getMainHead: () => mainHead, getBranch: name => branches.get(name),getOperation:()=>operationIssue,getCreatedOps:()=>createdOps }
+    getMainHead: () => mainHead, getBranch: name => branches.get(name),getOperation:()=>operationIssue,getCreatedOps:()=>createdOps,getFiles:files,getFileSha:()=>mainFileSha }
 }
 
 const writes = calls => calls.filter(call=>call.method!=='GET' && !call.path.endsWith('/access_tokens'))
@@ -683,3 +710,43 @@ test('personal installation gate rejects all Venture mutations and management ca
 })
 
 test('user-visible configuration save refuses non-main default without mutation',async()=>{const mock=mockFetcher({protected:false});const r=await submit(mock,savePayload);assert.equal(r.status,409);assert.equal((await r.json()).state,'invalid_target');assert.deepEqual(writes(mock.calls),[])})
+
+const gitBlob=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')
+const contentDigest=bytes=>createHash('sha256').update(bytes).digest('hex')
+function fixedMock(options={}){return mockFetcher({defaultBranch:'main',protected:false,rootFiles:{'README.md':'# Existing\r\n'},...options})}
+function fixedPayload(mock,action,path,expectedText,fields){
+ const before=mock.getFiles().get(path)
+ return {owner:OWNER,repo:REPO,action,actorId:7,confirmed:true,branch:'main',expectedRepoId:10,expectedHeadSha:mock.getMainHead(),expectedFileSha:before?gitBlob(before):null,expectedDigest:contentDigest(Buffer.from(expectedText)),...fields}
+}
+test('independent profile and README writes preserve interaction configuration and never require an operations Issue',async()=>{
+ const mock=fixedMock({appPermissions:{contents:'write'}})
+ const profile={'display-name':'New name',description:''}
+ const expected=prepareVentureProfilePatch(CONFIG,profile,OWNER,REPO).text
+ const payload=fixedPayload(mock,'save_profile','venture.config.yaml',expected,{profile})
+ const response=await submit(mock,payload),result=await response.json()
+ assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'file_committed')
+ assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},'display-name':'New name',description:''})
+ assert.equal(mock.getFiles().get('README.md').toString(),'# Existing\r\n')
+ const readme=await submit(mock,fixedPayload(mock,'save_readme','README.md','',{content:''}))
+ assert.equal((await readme.json()).state,'file_committed')
+ assert.equal(mock.getFiles().get('README.md').length,0)
+ assert.equal(mock.getMainContent(),expected)
+ assert.ok(!mock.calls.some(c=>c.path.includes('/issues/')))
+ checkWrites(mock,[['PUT',BASE+'/contents/venture.config.yaml'],['PUT',BASE+'/contents/README.md']])
+})
+test('fixed README writes reject unsafe branch and file evidence, and preserve unknown committed results',async()=>{
+ for(const [options,override] of [
+  [{defaultBranch:'develop'},{}],[{protected:true},{}],[{truncated:true},{}],[{unsafePath:'README.md'},{}],[{}, {expectedHeadSha:'f'.repeat(40)}],[{userPermissions:{push:true}},{}]
+ ]){
+  const mock=fixedMock(options),payload=fixedPayload(mock,'save_readme','README.md','# New',{content:'# New'})
+  const res=await submit(mock,{...payload,...override})
+  assert.ok(res.status>=400,JSON.stringify([options,override,await res.clone().json()]));assert.deepEqual(writes(mock.calls),[])
+  assert.equal(mock.getFiles().get('README.md').toString(),'# Existing\r\n')
+ }
+ const mock=fixedMock({failFixedRead:true}),payload=fixedPayload(mock,'save_readme','README.md','# New',{content:'# New'})
+ const response=await submit(mock,payload),receipt=await response.json()
+ assert.equal(receipt.state,'file_unknown');assert.equal(receipt.outcomeUnknown,true)
+ assert.equal(receipt.commitSha,mock.getMainHead());assert.equal(receipt.fileSha,gitBlob(Buffer.from('# New')))
+ assert.equal(mock.getFiles().get('README.md').toString(),'# New')
+ checkWrites(mock,[['PUT',BASE+'/contents/README.md']])
+})

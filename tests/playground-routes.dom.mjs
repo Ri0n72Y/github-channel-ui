@@ -254,10 +254,11 @@ test('Config registered route isolates draft and late write result between repos
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/保存设置/,'alpha editor')
-    const field=view.host.querySelector('#venture-description')
-    const draft='alpha-only edit'
+    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='更换动态发布位置').click())
+    const field=view.host.querySelector('#venture-updates')
+    const draft='99'
     await act(async()=>{
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,draft)
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,draft)
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
     const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存设置')
@@ -265,15 +266,15 @@ test('Config registered route isolates draft and late write result between repos
     await act(async()=>submit.click())
     assert.equal(writes.length,1)
     const {parseVentureConfig}=await vite.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
-    assert.deepEqual(parseVentureConfig(writes[0].body.content,'sample','alpha').config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},description:draft})
+    assert.deepEqual(parseVentureConfig(writes[0].body.content,'sample','alpha').config,{version:1,updates:99,team:[],namespaces:{channel:['todo']}})
     assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:writes[0].body.content,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
     assert.equal(writes[0].write,'1')
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/保存设置/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
-    assert.equal(view.host.querySelector('#venture-description').value,'');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
+    assert.equal(view.host.querySelector('#venture-updates'),null);assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))
-    assert.equal(view.host.querySelector('#venture-description').value,'');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
+    assert.equal(view.host.querySelector('#venture-updates'),null);assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     assert.equal(view.host.querySelector('a[href="https://github.com/sample/alpha/pull/88"]'),null)
     assert.doesNotMatch(view.host.textContent,/等待合并后生效/)
     assert.equal(writes.length,1)

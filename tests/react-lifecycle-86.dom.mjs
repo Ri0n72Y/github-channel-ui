@@ -315,7 +315,7 @@ async function configJourney({read,write,helpHref,accessHeaders=installedHeaders
   if(response.ok)for(const [key,value] of Object.entries(accessHeaders))if(!response.headers.has(key))response.headers.set(key,value)
   return response
  })
- const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api,owner:'sample',repo:'repo',helpHref})
+ const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api:{...api,getProfileFiles:undefined,writeProfileFile:undefined,checkProfileFile:undefined},owner:'sample',repo:'repo',helpHref})
  return {app,requests,posts:()=>requests.filter(x=>x.method==='POST'),
   verify:()=>{for(const request of requests){
    assert.equal(request.path,'/api/repo-config')
@@ -670,15 +670,15 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
   const unlock=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('解除锁定并重新读取'))
   const originalConfirm=window.confirm
   try{
-   const draft='local change'
+   const draft='99'
    // The selected operation must really be enabled before the uncertain write.
-   if(action==='save_config')await act(async()=>input(app.host.querySelector('#venture-description'),draft))
+   if(action==='save_config'){await act(async()=>buttonWith(app.host,'更换动态发布位置').click());await act(async()=>input(app.host.querySelector('#venture-updates'),draft))}
    else await act(async()=>checkbox().click())
    const submit=action==='save_config'?save:sync
    assert.ok(submit()&&!submit().disabled)
    await act(async()=>submit().click())
    const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
-   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},description:draft})
+   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:99,team:[],namespaces:{channel:['todo']}})
    const expected=action==='save_config'
     ? {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:posts[0].body.content,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha}
     : {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha,previewId:snapshot.snapshotId,confirmRemovals:true}
@@ -697,7 +697,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await flush()
    assert.ok(reads.length>=2)
-   if(action==='save_config')assert.equal(app.host.querySelector('#venture-description').value,draft)
+   if(action==='save_config'){if(!app.host.querySelector('#venture-updates'))await act(async()=>buttonWith(app.host,'更换动态发布位置').click());assert.equal(app.host.querySelector('#venture-updates').value,draft)}
    assert.ok(!save()||save().disabled)
    assert.ok(!sync()||sync().disabled)
    await act(async()=>{save()?.click();sync()?.click()})
@@ -709,8 +709,9 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    window.confirm=()=>true
    await act(async()=>unlock().click())
    await flush()
-   if(action==='save_config'&&app.host.querySelector('#venture-description').value!==draft)
-     await act(async()=>input(app.host.querySelector('#venture-description'),draft))
+   if(action==='save_config'&&!app.host.querySelector('#venture-updates'))await act(async()=>buttonWith(app.host,'更换动态发布位置').click())
+   if(action==='save_config'&&app.host.querySelector('#venture-updates').value!==draft)
+     await act(async()=>input(app.host.querySelector('#venture-updates'),draft))
    if(action==='sync_labels'&&!checkbox().checked)await act(async()=>checkbox().click())
    assert.ok(!submit().disabled)
    await act(async()=>submit().click())
