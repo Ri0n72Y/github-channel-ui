@@ -784,7 +784,17 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/);assert.equal(view.host.querySelector('#repository-name').value,'')
   await fill('#repository-name','demo')
   mode='success';await submit();await expectLoaded(view.host,/项目已创建/,'verified receipt')
+  const success=view.host.querySelector('[aria-label="创建成功"]')
+  assert.ok(success);assert.deepEqual([...success.querySelectorAll('a')].map(a=>[a.textContent.trim(),a.getAttribute('href')]),[['打开项目','/sample/demo'],['在 GitHub 查看','https://github.com/sample/demo']])
+  assert.equal(view.host.querySelector('#repository-name'),null)
+  assert.equal(view.host.querySelector('button[type=submit]'),null)
+  assert.equal(view.host.querySelectorAll('[aria-label="创建成功"]').length,1)
+  assert.doesNotMatch(view.host.textContent,/此目标已创建/)
+  assert.deepEqual(branches,[]);assert.equal(posts,3)
+  await act(async()=>success.querySelector('a[href="/sample/demo"]').click())
   await expectLoaded(view.host,/暂时无法打开此项目/,'independent read failure')
+  await expectLoaded(view.host,/项目已创建，内容暂未加载/,'trusted receipt fallback')
+  assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='重新读取'))
   assert.ok(view.host.querySelector('a[href="https://github.com/sample/demo"]'))
   assert.doesNotMatch(view.host.textContent,/默认分支|develop/)
   assert.deepEqual(branches,[['sample','demo','develop']])
@@ -799,8 +809,10 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   assert.deepEqual(branches.at(-1),['sample','demo','develop'])
   await act(async()=>releaseSession());sessionWait=null
   assert.doesNotMatch(view.host.textContent,/项目已创建/)
-  await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectLoaded(view.host,/Created project README/,'independent README')
-  await expectLoaded(view.host,/项目已创建/,'same actor handoff receipt survives README')
+  await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true,creationReceiptShown:true}});await expectLoaded(view.host,/Created project README/,'independent README')
+  assert.doesNotMatch(view.host.textContent,/项目已创建/,'successful home does not repeat the receipt already shown')
+  await view.close();view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectLoaded(view.host,/Created project README/,'legacy handoff README')
+  await expectLoaded(view.host,/项目已创建/,'legacy recovery handoff still shows the receipt')
   assert.equal(view.host.querySelector('a[href="/sample/demo/channels"]'),null)
   await view.close();view=await open('/sample/demo');await expectLoaded(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/项目已创建/);homeAvailable=false
   await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'different actor public read')
@@ -1040,12 +1052,16 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    return Response.json({state:'account_installation_required',error:'安装已撤销',outcomeUnknown:false},{status:403})
   }
   if(mode==='late')return new Promise(resolve=>{releaseJoin=resolve})
-  return Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})
+  return Response.json({state:mode==='already'?'already_associated':'associated',sourceId:50,topic:'labourchain',target,registered:mode!=='already',names:['existing','labourchain']})
  })
- const runtime=await pluginRuntime([createRepositoryCreatePlugin(api)])
+ const {createRepoHomePlugin}=await vite.ssrLoadModule('/plugins/repo-home/src/index.tsx')
+ let activityHomeAvailable=true,activityBranches=[],navigateEntry
+ const homeApi={getHome:async(owner,repo,branch)=>{activityBranches.push([owner,repo,branch]);if(activityHomeAvailable)return {...projectData(owner,repo),repositoryAccess:'unconfirmed',venture:{state:'config_missing'},readme:{state:'ready',path:'README.md',content:'Activity project README'}};throw Error('controlled activity home read failure')},getFeed:async()=>({page:1,hasMore:false,items:[],repositoryAccess:'unconfirmed'}),getCapability:async()=>{throw Error('unexpected capability')},register:async()=>{throw Error('unexpected register')}}
+ const runtime=await pluginRuntime([createRepositoryCreatePlugin(api),createRepoHomePlugin(homeApi,{creationApi:api,configApi:{getSessionActor:async()=>currentActor||null,getAppSession:async()=>appSession(!!currentActor,currentActor)},issueApi:{getSession:async()=>false,getAppSession:async()=>appSession(false),verify:async()=>{throw Error('unexpected verify')}}})])
+ function Entry(){navigateEntry=useNavigate();return h(App,{ui:runtime.ui})}
  let view
  const open=async(p=path)=>{
-  view=await mounted(h(MemoryRouter,{initialEntries:[p]},h(App,{ui:runtime.ui})))
+  view=await mounted(h(MemoryRouter,{initialEntries:[p]},h(Entry)))
   if(p===path){await expectLoaded(view.host,['source-failed','source-changed'].includes(mode)?/活动信息待核验/:/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
  }
  const fill=async()=>act(async()=>{
@@ -1063,10 +1079,40 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
-  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并参与活动/,'double receipt')
+  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository']);assert.equal(confirmations,2)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
-  assert.ok(view.host.querySelector('a[href="/member/demo"]'));assert.ok(view.host.querySelector('a[href="/topic/sample/repo"]'))
+  const success=()=>view.host.querySelector('[aria-label="创建成功"]')
+  const assertSingle=()=>{
+   assert.ok(success());assert.deepEqual([...success().querySelectorAll('a')].map(a=>[a.textContent.trim(),a.getAttribute('href')]),[['打开项目','/member/demo'],['在 GitHub 查看','https://github.com/member/demo']])
+   assert.equal(view.host.querySelector('#repository-name'),null);assert.equal(view.host.querySelector('button[type=submit]'),null)
+   assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]'),null);assert.doesNotMatch(view.host.textContent,/此目标已创建|创建其他项目|已收录/)
+  }
+  assertSingle()
+  await act(async()=>success().querySelector('a[href="/member/demo"]').click())
+  await expectLoaded(view.host,/Activity project README/,'activity success opens home')
+  assert.doesNotMatch(view.host.textContent,/项目已创建/)
+  assert.deepEqual(activityBranches.at(-1),['member','demo','develop'])
+  assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository'])
+  await reset();mode='already';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'already associated, not inclusion')
+  assertSingle();activityHomeAvailable=false
+  await act(async()=>success().querySelector('a[href="/member/demo"]').click())
+  await expectLoaded(view.host,/项目已创建，内容暂未加载/,'activity home failure receipt')
+  assert.ok(view.host.querySelector('a[href="https://github.com/member/demo"]'))
+  assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='重新读取'))
+  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  // A successful receipt is not carried into another creation entry or actor.
+  await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'entry-bound receipt')
+  await act(async()=>navigateEntry('/repository-create'));await expectLoaded(view.host,/@member/,'ordinary entry after activity')
+  assert.equal(success(),null);assert.equal(view.host.querySelector('#repository-name').value,'')
+  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  await act(async()=>navigateEntry(path));await expectLoaded(view.host,/Controlled Activity/,'return activity entry')
+  assert.equal(success(),null);await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'actor-bound receipt')
+  currentActor=43;currentLogin='other';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await expectLoaded(view.host,/@other/,'other actor')
+  assert.equal(success(),null);assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
+  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
   for(const variant of ['bad201','conflict','partial','unknown']){
    await reset();mode=variant;await open();await fill();await submit()
    assert.equal(confirmations,1);assert.deepEqual(actions,variant==='unknown'?['preview_create_topic','create_topic_repository','join_created_repository']:['preview_create_topic','create_topic_repository'])
@@ -1128,7 +1174,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     assert.deepEqual(actions,preview?['preview_create_topic']:partial?['preview_create_topic','create_topic_repository']:['preview_create_topic','create_topic_repository','join_created_repository'])
     assert.equal(confirmations,preview?0:1);assert.equal(readWriteCheck(createScope)?.state,preview?undefined:'confirmed')
     assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
-    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建并参与活动/)
+    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建并成功关联赛事/)
     assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('项目已创建，暂未加入活动')??false,false)
     if(changed||anonymous){
      assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
@@ -1170,10 +1216,20 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     }
    }finally{proto.setItem=set;window.removeEventListener('labourchain:session-change',onChange)}
   }
+  await reset();mode='success';await open();await fill()
+  // A valid GitHub join response is not complete success when its ledger cannot be persisted.
+  let associationWrites=0
+  try{
+   proto.setItem=function(...args){if(++associationWrites===4)throw Error('association receipt storage failed');return set.apply(this,args)}
+   await submit();await expectLoaded(view.host,/暂时无法确认是否已加入活动/,'association storage failure')
+   assert.equal(success(),null);assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending')
+   assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  }finally{proto.setItem=set}
   await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
   currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
-  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建并参与活动/)
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建并成功关联赛事/)
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
  }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:member/demo')}
 }))

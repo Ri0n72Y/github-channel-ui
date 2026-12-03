@@ -54,9 +54,9 @@ export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeT
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
   const {state}=useLocation()
   const receipt=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
-  return <RepoHomeContent key={owner+'/'+repo} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true}/>
+  return <RepoHomeContent key={owner+'/'+repo} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true} creationReceiptShown={state?.creationReceiptShown===true}/>
 }
-function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
+function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,creationReceiptShown=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;creationReceiptShown?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   useEffect(()=>retainSessionSnapshot(),[owner,repo])
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
@@ -156,7 +156,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }
   return <section className={[styles.page,styles.homePage].join(' ')} data-lc-theme={theme}>
     <div className={styles.homeLayout}>
-      {showCreationReceipt&&creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
+      {showCreationReceipt&&creationReceipt&&(!creationReceiptShown||!data&&!homeLoading)&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
