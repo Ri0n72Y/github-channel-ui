@@ -69,6 +69,7 @@
   "git": {
     "deploymentEnabled": {
       "feat/venture-settings-form-20261203": false,
+      "fix/topic-banner-layout-v2-20261203": false,
       "fix/activity-create-feedback-20261203": false,
       "fix/project-gear-image-url-20261203": false,
       "fix/topic-settings-form-20261203": false,

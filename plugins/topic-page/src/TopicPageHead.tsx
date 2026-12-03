@@ -11,8 +11,10 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
   const { title, description, email, datetime } = readmeFields(snapshot.readme)
   const [expanded, setExpanded] = useState(false)
   const [failedUrl, setFailedUrl] = useState<string|null>(null)
+  const [imageShape,setImageShape]=useState<{url:string;kind:'landscape'|'wide'|'portrait'}|null>(null)
   const cover = safeTopicCoverUrl(snapshot.config?.cover)
   const showCover = cover !== null && failedUrl !== cover
+  const coverShape=showCover?(imageShape?.url===cover?imageShape.kind:'landscape'):'none'
   const descriptionRef=useRef<HTMLDivElement>(null)
   const descriptionId=useId()
   const [overflow,setOverflow]=useState(true)
@@ -31,9 +33,18 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
     return ()=>{observer?.disconnect();window.removeEventListener('resize',measure)}
   },[description,expanded])
   return <header className={styles.headCard}>
+    <div className={styles.headLayout} data-cover-shape={coverShape}>
     {showCover && <img key={cover} className={styles.headImage} src={cover}
       alt="" referrerPolicy="no-referrer" decoding="async"
+      onLoad={event=>{
+        const {naturalWidth,naturalHeight}=event.currentTarget
+        if(naturalWidth>0&&naturalHeight>0){
+          const ratio=naturalWidth/naturalHeight
+          setImageShape({url:cover,kind:ratio>4?'wide':ratio<1.25?'portrait':'landscape'})
+        }
+      }}
       onError={() => setFailedUrl(cover)}/>}
+
     <div className={styles.headCopy}>
       <div className={styles.headHeading}><div>
         <span className={styles.eyebrow}>活动 / {snapshot.config?.topic || '尚未初始化'}</span>
@@ -54,6 +65,7 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
         {email && <span>邮箱：{email}</span>}
         {datetime && <span>时间：{datetime}</span>}
       </footer>}
+    </div>
     </div>
   </header>
 }
