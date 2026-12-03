@@ -78,9 +78,20 @@ function codeEnd(body,start,limit){
   // Use original line offsets for all three newline forms. Inline code never
   // pairs across a blank line, heading (including setext), rule or block marker.
   const lineBoundary=/^ {0,3}(?:>|#{1,6}(?:[ \t]|$)|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|~{3,}|\x60{3,}|(?:=+|-+)[ \t]*$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$|(?:-[ \t]*){3,}$)/
+  // ATX headings, list entries and quote exits in SafeMarkdown are bounded
+  // by their current line/container, even when the next line is plain text.
+  const lineStart=Math.max(body.lastIndexOf('\n',start-1),body.lastIndexOf('\r',start-1))+1
+  const prefix=body.slice(lineStart,start)
+  const container=prefix.replace(/^\s*(?:>\s*)+/,'')
+  const singleLine=/^\s*(?:#{1,6}[ \t]+|[-+*][ \t]+|\d+[.)][ \t]+)/.test(container)
+  const quote=/^\s*>/.test(prefix)
   let end=limit
+  if(singleLine||quote){
+    const newline=body.slice(start+n,limit).search(/[\r\n]/)
+    if(newline>=0)end=start+n+newline
+  }
   const lines=/(?:\r\n|\r|\n)([^\r\n]*)/g
-  const text=body.slice(start+n,limit)
+  const text=body.slice(start+n,end)
   for(const line of text.matchAll(lines)){
     if(/^[ \t]*$/.test(line[1])||lineBoundary.test(line[1])){end=start+n+line.index;break}
   }

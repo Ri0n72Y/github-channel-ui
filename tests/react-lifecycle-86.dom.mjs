@@ -2188,7 +2188,7 @@ test('floor players are user-activated, suppress historical mixed media and keep
   const view=await mount('/','/',SafeMarkdown,props)
   try{assert.equal(view.host.querySelectorAll('img').length,images);assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,players);assert.equal(view.host.querySelector('video,iframe'),null)}finally{await view.close()}
  }
- for(const body of ['a \x60open\r\r'+image+'\r\rclose\x60\r\r'+direct,'a \x60open\n===\n'+image+'\nclose\x60\n\n'+direct]){
+ for(const body of ['a \x60open\r\r'+image+'\r\rclose\x60\r\r'+direct,'a \x60open\n===\n'+image+'\nclose\x60\n\n'+direct,'# a \x60open\n'+image+'\nclose\x60\n\n'+direct,'- a \x60open\n'+image+'\nclose\x60\n\n'+direct,'> a \x60open\n'+image+'\nclose\x60\n\n'+direct]){
   const view=await mount('/','/',SafeMarkdown,{body,mediaContext:'issue-floor'})
   try{
    assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,1)
@@ -2253,7 +2253,7 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
     await act(async()=>input(replyArea(app),'x'.repeat(20000)))
     await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
     assert.ok(replySend(app).disabled)
-    for(const invalid of ['a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)']){
+    for(const invalid of ['a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','# a \x60open\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)']){
      await act(async()=>input(replyArea(app),invalid));assert.equal(replySend(app).disabled,true)
      await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
      assert.deepEqual(svc.writes,[]);assert.equal(replyArea(app).value,invalid)

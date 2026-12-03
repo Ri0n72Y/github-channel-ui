@@ -71,6 +71,15 @@ test('floor media shares a bounded syntax, trusted player destinations and origi
      assert.equal(selected.selected.length,1);assert.equal(selected.selected[0].kind,'video');assert.equal(selected.omitted,true)
      assert.equal(body.slice(selected.selected[0].start,selected.selected[0].end),mp4)
    }
+   for(const prefix of ['# a ','  ## a ','> # a ','- a ','1. a ','> a ']){
+     const body=prefix+'\x60open'+nl+image+nl+'close\x60'+nl+nl+mp4
+     assert.match(mediaProblem(body,'issue-floor'),/图片与视频不能同时提交/,JSON.stringify(body))
+     assert.match(mediaProblem(body,'venture-update'),/图片与视频不能同时提交/)
+     const selected=selectedMedia(body,'issue-floor')
+     assert.equal(selected.omitted,true);assert.equal(selected.selected[0].kind,'video')
+     assert.equal(body.slice(selected.selected[0].start,selected.selected[0].end),mp4)
+     assert.equal(mediaProblem(prefix+'\x60'+image+'\x60'+nl+nl+mp4,'issue-floor'),'')
+   }
    const inline='a \x60open'+nl+image+nl+'close\x60'+nl+nl+mp4
    assert.equal(mediaProblem(inline,'venture-update'),'')
    assert.equal(selectedMedia(inline,'issue-floor').omitted,false)

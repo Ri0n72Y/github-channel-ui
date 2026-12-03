@@ -136,7 +136,7 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
       call.path === '/repos/sample/repo/issues/1/comments' &&
       call.auth === 'Bearer user-oauth-token'))
 
-    for(const body of ['![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<img src="https://cdn.example.test/x.png">','a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)']){
+    for(const body of ['![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<img src="https://cdn.example.test/x.png">','a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','# a \x60open\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)']){
       mock=fakeGitHub();globalThis.fetch=mock.fetcher
       const rejected=await issuePost.fetch(request(1,9,body));assert.equal(rejected.status,400);assert.equal((await rejected.json()).outcomeUnknown,false);assert.ok(mock.calls.every(c=>c.method==='GET'||c.path.endsWith('/access_tokens')))
     }
