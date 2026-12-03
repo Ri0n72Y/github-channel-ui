@@ -182,18 +182,20 @@ test('Repo A -> B: StrictMode remount hides old cards and preserves per-repo bra
  } finally {await app.close()}
 })
 test('RepoHome unopened compact card defers full README and keeps exact admin initialization gate without another read',async()=>{
- let reads=0,feedReads=0,actor=null,admin=false,verifies=0,state='config_missing'
+ let reads=0,feedReads=0,actor=null,admin=false,verifies=0,state='config_missing',profileReads=0,interactionReads=0
  const content='# Project\n\nIntro paragraph. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n## Participation\n\n[Safe source](https://example.com/path) [Unsafe](javascript:bad) [Relative](./guide.md)\n\n![Unsafe image](data:image/png;base64,AA)\n\nLAST README CONTENT'
  const api={getHome:async(o,r,b)=>{reads++;return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b||'main',venture:{state,branch:'main'},team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
   getFeed:async()=>{feedReads++;throw Error('unopened project must not read feed')},getCapability:async()=>{throw Error('not authorized')}}
- const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>!!actor,getAppSession:async()=>appSession(!!actor,actor),verify:async(o,r)=>{verifies++;const value=verifiedRepo(o,r);return {...value,user:{...value.user,id:actor},repository:{...value.repository,permissions:{...value.repository.permissions,admin}}}}}})
+ const configApi={getAppSession:async()=>appSession(!!actor,actor),get:async()=>{interactionReads++;throw Error('unexpected interaction capability')},getProfileFiles:async()=>{profileReads++;throw Error('profile is read only after navigation')},writeProfileFile:async()=>{throw Error('unexpected write')},checkProfileFile:async()=>{throw Error('unexpected check')}}
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api,configApi,issueApi:{getSession:async()=>!!actor,getAppSession:async()=>appSession(!!actor,actor),verify:async(o,r)=>{verifies++;const value=verifiedRepo(o,r);return {...value,user:{...value.user,id:actor},repository:{...value.repository,permissions:{...value.repository.permissions,admin}}}}}})
  try{
   const init=()=>app.host.querySelector('a[href="/sample/repo/config/venture"]')
+  const edit=()=>app.host.querySelector('a[href="/sample/repo/config/venture?profile=1"]')
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
   assert.match(app.host.textContent,/Intro paragraph/)
   assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
   assert.equal(app.host.querySelector('img'),null)
-  assert.equal(init(),null);assert.equal(verifies,0)
+  assert.equal(init(),null);assert.equal(edit(),null);assert.equal(verifies,0)
   const before=reads
   const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整项目介绍')
   await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'))});await flush()
@@ -203,16 +205,21 @@ test('RepoHome unopened compact card defers full README and keeps exact admin in
   assert.equal(app.host.querySelector('a[href^="javascript:"],a[href*="guide.md"],img[src^="data:"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"],a[href="/sample/repo/channels"],#team-heading'),null)
   assert.ok(reads>0)
-  actor=1;await change();assert.equal(init(),null);assert.equal(verifies,1)
-  admin=true;await change();assert.ok(init());assert.equal(init().querySelector('h2').textContent,'开通项目互动');assert.equal(init().querySelector('button,a'),null)
+  actor=1;await change();assert.equal(init(),null);assert.equal(edit(),null);assert.equal(verifies,1)
+  admin=true;await change();assert.ok(init());assert.equal(init().querySelector('h2').textContent,'开通项目互动');assert.equal(init().querySelector('button,a'),null);assert.equal(edit()?.textContent,'编辑项目信息')
   assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"]').textContent,'')
   assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/channels"],#team-heading'),null)
-  state='invalid_config';await change();assert.equal(init(),null);assert.match(app.host.textContent,/项目互动设置需要修复/)
-  state='error';await change();assert.equal(init(),null)
-  state='config_missing';actor=null;await change();assert.equal(init(),null)
-  assert.equal(feedReads,0)
+  state='profile_only';await change();assert.ok(init());assert.ok(edit())
+  for(const stateValue of ['source_unlocked','source_invalid','invalid_config','error']){
+   state=stateValue;await change();assert.equal(init(),null);assert.ok(edit(),state)
+  }
+  assert.equal(feedReads,0);assert.equal(interactionReads,0);assert.equal(profileReads,0)
+  state='ready';await change();assert.ok(edit());assert.ok(feedReads>0);assert.equal(interactionReads,0);assert.equal(profileReads,0)
+  actor=2;admin=false;await change();assert.equal(edit(),null)
+  state='config_missing';actor=null;await change();assert.equal(init(),null);assert.equal(edit(),null)
+  assert.equal(profileReads,0)
  }finally{await app.close()}
 })
 
@@ -4182,6 +4189,7 @@ test('Profile and README saves are independent and an uncertain README remains l
    return Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:head,commitSha:head,fileSha:profileSha})
   }
   assert.equal(body.action,'save_readme')
+  head='9'.repeat(40)
   return Response.json({state:'file_unknown',path:'README.md',branch:'main',outcomeUnknown:true,error:'response lost'})
  })
  const app=await mount('/sample/repo/config/venture?profile=1','/:owner/:repo/config/venture',Config,{api})
@@ -4195,9 +4203,19 @@ test('Profile and README saves are independent and an uncertain README remains l
   await until(()=>posts.length===1&&button('保存 README')&&!button('保存 README').disabled)
   assert.equal(posts[0].action,'save_profile');assert.equal(posts[0].profile['display-name'],'Edited');assert.equal(posts[0].expectedFileSha,'b'.repeat(40))
   assert.equal(readme,'# Original\n');assert.equal(field('profile-readme').value,'# Draft\n')
-  await click('保存 README');await until(()=>posts.length===2&&app.host.textContent.includes('写入结果待核查'))
-  assert.equal(posts[1].content,'# Draft\n');assert.equal(posts[1].expectedHeadSha,'c'.repeat(40))
-  assert.ok(button('保存 README').disabled)
+  // The verified own profile commit advanced the untouched README's baseline.
+  // An external HEAD with the same README SHA must not do so without explicit adoption.
+  head='f'.repeat(40);await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>button('核对并采用README新版本'))
+  assert.equal(field('profile-readme').value,'# Draft\n');assert.ok(button('保存 README').disabled);assert.equal(posts.length,1)
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/blob/'+'c'.repeat(40)+'/README.md"]'))
+  await click('核对并采用README新版本');await until(()=>!button('保存 README').disabled)
+  // Keep a different draft while an uncertain write advances HEAD again.
+  await act(async()=>input(field('profile-display-name'),'Unsubmitted name'))
+  await click('保存 README');await until(()=>posts.length===2&&app.host.textContent.includes('写入结果待核查')&&button('核对并采用项目资料新版本'))
+  assert.equal(posts[1].content,'# Draft\n');assert.equal(posts[1].expectedHeadSha,'f'.repeat(40))
+  assert.ok(button('保存 README').disabled);assert.ok(button('保存项目资料').disabled)
+  assert.equal(field('profile-display-name').value,'Unsubmitted name');assert.equal(posts.length,2)
   const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-readme',fixture:false}
   assert.equal(readWriteCheck(scope).state,'pending')
   actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))

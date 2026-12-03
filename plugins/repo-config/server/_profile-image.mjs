@@ -1,6 +1,6 @@
 // Structural checks only, deliberately not a claim of complete pixel decoding.
 export const IMAGE_LIMIT=1048576
-const invalid=()=>{throw Error('图片格式、尺寸或完整性无法核验；仅支持有界 JPG 和静态 WebP')}
+const invalid=()=>{throw Error('图片格式、尺寸或完整性无法核验；仅支持有界 JPG 和可核验的静态有损 WebP')}
 function dimensions(w,h){if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>4096||h>4096||w*h>16000000)invalid()}
 function jpeg(b){
  if(b.length<16||b[0]!==255||b[1]!==216)invalid()
@@ -47,22 +47,62 @@ function jpeg(b){
  }
  invalid()
 }
+// Read only the bounded, equiprobable VP8 control header needed to locate
+// coefficient partitions (RFC 6386 §§ 7.3, 9.1–9.5). Never synthesize bytes on EOF.
+function vp8Partitions(b,start,end){
+ if(end-start<2)invalid()
+ let pos=start+2,range=255,value=b.readUInt16BE(start),shift=0
+ const bit=()=>{
+  const split=1+((range-1)>>1),threshold=split<<8
+  const one=value>=threshold
+  if(one){range-=split;value-=threshold}else range=split
+  while(range<128){
+   range*=2;value*=2
+   if(++shift===8){if(pos>=end)invalid();value+=b[pos++];shift=0}
+  }
+  return Number(one)
+ }
+ const literal=n=>{let v=0;while(n--)v=v*2+bit();return v}
+ if(bit())invalid() // Reserved color space.
+ bit() // Clamping.
+ if(bit()){
+  const map=bit(),data=bit()
+  if(data){
+   bit()
+   for(let i=0;i<4;i++)if(bit())literal(8)
+   for(let i=0;i<4;i++)if(bit())literal(7)
+  }
+  if(map)for(let i=0;i<3;i++)if(bit())literal(8)
+ }
+ literal(10) // Filter type, level and sharpness.
+ if(bit()&&bit())for(let i=0;i<8;i++)if(bit())literal(7)
+ const partitions=1<<literal(2)
+ literal(7) // Base quantizer and the five optional signed deltas.
+ for(let i=0;i<5;i++)if(bit())literal(5)
+ bit() // Refresh entropy probabilities.
+ return partitions
+}
 function webp(b){
- if(b.length<22||b.toString('ascii',0,4)!=='RIFF'||b.readUInt32LE(4)!==b.length-8||b.toString('ascii',8,12)!=='WEBP')invalid()
- // Only simple single-frame VP8 or VP8L is supported; reject extended/animated containers.
- const type=b.toString('ascii',12,16),size=b.readUInt32LE(16),end=20+size
+ // Buffer ASCII decoding masks the high bit. Compare exact on-wire bytes.
+ if(b.length<22||b.readUInt32BE(0)!==0x52494646||b.readUInt32LE(4)!==b.length-8||b.readUInt32BE(8)!==0x57454250)invalid()
+ const size=b.readUInt32LE(16),end=20+size
  if(end+(size&1)!==b.length||size&1&&b[end]!==0)invalid()
- if(type==='VP8 '){
-  if(size<12)invalid()
-  const tag=b.readUIntLE(20,3),partition=tag>>>5
-  if(tag&1||((tag>>1)&7)>3||!(tag&16)||!partition||partition>=size-10||b.readUIntBE(23,3)!==0x9d012a)invalid()
-  dimensions(b.readUInt16LE(26)&0x3fff,b.readUInt16LE(28)&0x3fff)
- }else if(type==='VP8L'){
-  if(size<8||b[20]!==0x2f)invalid()
-  const bits=b.readUInt32LE(21)
-  if(bits>>>29)invalid()
-  dimensions((bits&0x3fff)+1,((bits>>>14)&0x3fff)+1)
- }else invalid()
+ // Only single-frame lossy VP8. VP8L/VP8X and animation are not supported:
+ // verifying their compressed/container structure requires a separate decoder.
+ if(b.readUInt32BE(12)!==0x56503820||size<14)invalid()
+ const tag=b.readUIntLE(20,3),partition=tag>>>5
+ if(tag&1||((tag>>1)&7)>3||!(tag&16)||partition<2||partition>=size-10||b.readUIntBE(23,3)!==0x9d012a)invalid()
+ dimensions(b.readUInt16LE(26)&0x3fff,b.readUInt16LE(28)&0x3fff)
+ const firstEnd=30+partition,n=vp8Partitions(b,30,firstEnd)
+ let offset=firstEnd+3*(n-1)
+ if(offset>=end)invalid()
+ for(let i=0;i<n-1;i++){
+  const length=b.readUIntLE(firstEnd+3*i,3)
+  if(!length||offset+length>=end)invalid()
+  offset+=length
+ }
+ // Remaining nonempty final partition has no explicit size field. Container and
+ // declared partition truncation are checked; entropy/pixel decoding is not.
 }
 export function profileImageBytes(value,format){
  if(typeof value!=='string'||!value.length||value.length>Math.ceil(IMAGE_LIMIT/3)*4||!['jpg','webp'].includes(format))invalid()

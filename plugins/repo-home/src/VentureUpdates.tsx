@@ -4,7 +4,7 @@ import {useEffect,useId,useRef,useState} from 'react'
 import {Link} from 'react-router'
 import {anonymousVentureActor,useVentureWrites} from '../../shared/src/useVentureWrites'
 import {LocalTime,ExternalIcon,RefreshIcon,MoreIcon} from '../../shared/src/Presentation'
-import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot,type VentureWriteContext} from '../../repo-config/src/service'
+import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot} from '../../repo-config/src/service'
 import {SafeMarkdown} from './SafeMarkdown'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
 import {FloorMediaInput} from '../../shared/src/FloorMediaInput'
@@ -36,7 +36,7 @@ function EditMenu({disabled,onEdit}:{disabled:boolean;onEdit():void}){
    <div id={id} hidden={!open} className={styles.editMenuPanel}>{open&&<button type="button" ref={action} disabled={disabled} onClick={()=>{setOpen(false);trigger.current?.focus();onEdit()}}>编辑动态</button>}</div>
  </div>
 }
-export default function VentureUpdates({owner,repo,api,fixture,admin=false,visible=true,feed,accessBlocked,loading,error,errorDetails,onReload,onProfilePermission}:{owner:string;repo:string;api:RepoConfigApi;fixture:boolean;admin?:boolean;visible?:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;errorDetails?:ProblemDetails;onReload:()=>void;onProfilePermission?:(context:VentureWriteContext|null)=>void}){
+export default function VentureUpdates({owner,repo,api,fixture,admin=false,visible=true,feed,accessBlocked,loading,error,errorDetails,onReload}:{owner:string;repo:string;api:RepoConfigApi;fixture:boolean;admin?:boolean;visible?:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;errorDetails?:ProblemDetails;onReload:()=>void;}){
  const [draft,setDraft]=useState(''),[cap,setCap]=useState<ConfigSnapshot|null>(null),[problem,setProblem]=useState<Problem|null>(null),[receipt,setReceipt]=useState<{actor:number;url:string;stored:boolean}|null>(null)
  const capAbort=useRef<AbortController|null>(null)
  const [edit,setEdit]=useState<EditDraft|null>(null),[editProblem,setEditProblem]=useState<Problem|null>(null)
@@ -67,11 +67,6 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
  const ctx=cap&&writes.actor?ventureContext(cap,writes.actor):null
  const record=writes.records['venture-update'],locked=record?.state==='pending'
  const allowed=ready&&writes.ready&&cap?.repositoryAccess==='installed'&&cap.capability?.canPublish===true&&ctx&&ctx.branch===feed?.branch&&ctx.expectedHeadSha===feed?.headSha&&ctx.expectedFileSha===feed?.fileSha
- const profileAllowed=ready&&writes.ready&&cap?.repositoryAccess==='installed'&&cap.capability?.canSaveConfig===true&&!!ctx?.expectedFileSha&&ctx.branch===feed?.branch&&ctx.expectedHeadSha===feed?.headSha&&ctx.expectedFileSha===feed?.fileSha
- useEffect(()=>{
-   onProfilePermission?.(profileAllowed&&ctx?ctx:null)
-   return()=>onProfilePermission?.(null)
- },[onProfilePermission,profileAllowed,ctx?.actorId,ctx?.branch,ctx?.expectedHeadSha,ctx?.expectedFileSha])
  const editKey=!writes.checking&&writes.actor&&feed?.issue?JSON.stringify([writes.actor,owner,repo,feed.issue.number,fixture]):''
  const editKeyRef=useRef(editKey);editKeyRef.current=editKey
  const editScope=(actor:number,issue:number,commentId:number):WriteCheckScope=>({actor,owner,repo,kind:'venture-update-edit',issue,commentId,fixture})

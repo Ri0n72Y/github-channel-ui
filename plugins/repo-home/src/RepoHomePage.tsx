@@ -10,7 +10,7 @@ import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link as TopicLink,useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
 import {summarizeReadme} from './domain.mjs'
@@ -20,7 +20,7 @@ import { readDisplayBranch, displayBranchKey } from './service'
 import { MemberManagementLink, TeamStrip, TeamStatus } from './Team'
 import { useMemberWriteAccess } from './useMemberWriteAccess'
 import VentureUpdates from './VentureUpdates'
-import {repoConfigApi,type RepoConfigApi,type VentureWriteContext} from '../../repo-config/src/service'
+import {repoConfigApi,type RepoConfigApi} from '../../repo-config/src/service'
 import styles from './RepoHome.module.css'
 import {CreationReceipt,useCreationReceipt} from '../../repository-create/src/CreationReceipt'
 import type {RepositoryCreateApi} from '../../repository-create/src/service'
@@ -81,11 +81,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const readUncertain=Object.values(values).includes('unknown')
   const participation=useRepositoryParticipation(issueApi,owner,repo,scope,Boolean(data)&&readInstalled)
   const admin=Boolean(data)&&readInstalled&&participation.admin
-  const [profileProof,setProfileProof]=useState<{scope:string;context:VentureWriteContext}|null>(null)
-  const onProfilePermission=useCallback((context:VentureWriteContext|null)=>setProfileProof(context?{scope,context}:null),[scope])
-  const canEditProfile=admin&&projectReady&&(!configApi.getProfileFiles||data?.venture?.branch==='main')&&profileProof?.scope===scope&&profileProof.context.actorId===participation.actor&&
-    profileProof.context.branch===data?.venture?.branch&&profileProof.context.expectedHeadSha===data?.venture?.headSha&&
-    profileProof.context.expectedFileSha===data?.venture?.fileSha&&feed?.branch===profileProof.context.branch&&feed?.headSha===profileProof.context.expectedHeadSha&&feed?.fileSha===profileProof.context.expectedFileSha
+  // Enter the independently gated management view only with verified repository administration.
+  // The link never grants file-write capability and remains useful for a restricted branch or source.
+  const profileMode=!!configApi.getProfileFiles&&!!configApi.writeProfileFile&&!!configApi.checkProfileFile
+  const profileEntry=admin&&profileMode
   const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin,participation.actor??undefined)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const [readmeOpen,setReadmeOpen]=useState(false)
@@ -174,7 +173,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
               <h1>{displayName}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
-            {activityPath&&<div className={styles.titleActions}><TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink></div>}
+            {(activityPath||profileEntry)&&<div className={styles.titleActions}>
+              {activityPath&&<TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink>}
+              {profileEntry&&<Link className={styles.secondaryLink} to={base+'/config/venture?profile=1'}>编辑项目信息</Link>}
+            </div>}
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
@@ -201,7 +203,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
               {activityPath&&<TopicLink className={styles.secondaryLink} to={activityPath}>查看活动</TopicLink>}
-              {canEditProfile&&<Link className={styles.secondaryLink} to={base+'/config/venture'+(configApi.getProfileFiles?'?profile=1':'')}>编辑项目信息</Link>}
+              {profileEntry&&<Link className={styles.secondaryLink} to={base+'/config/venture?profile=1'}>编辑项目信息</Link>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
@@ -216,7 +218,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         </div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} onProfilePermission={onProfilePermission} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
+          admin={projectReady&&admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
         {data&&projectReady&&<div className={styles.readingBody}>{readme()}</div>}
     </div>
   </section>
