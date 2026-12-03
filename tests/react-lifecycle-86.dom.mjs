@@ -1503,10 +1503,10 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
  const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
  const baseline={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
-  configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
+  configText:'# 活动配置\n\ntopic: labourchain\n  # 登记项目说明\nwhitelist: false\n# 横幅说明\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
   defaultBranch:'main',allowedRepositories:[]}
  const image='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png'
- const draft='topic: edited-topic\nwhitelist: true\ncover: '+image+'\n'
+ const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\n'
  let nextRead=()=>Promise.resolve(baseline),writes=0,current=baseline
  const refreshes=[]
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
@@ -1551,6 +1551,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   assert.equal(field(),null);await authorize()
   assert.equal(field().value,'labourchain')
   assert.equal(app.host.querySelector('[role="switch"]').checked,false);assert.equal(save().disabled,true)
+  await act(async()=>save().click());assert.equal(writes,0)
   const cover=app.host.querySelector('#topic-config-cover')
   await act(async()=>input(cover,'https://example.test/unsafe.png'));assert.equal(save().disabled,true);assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
   await act(async()=>input(cover,image));assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
@@ -2797,7 +2798,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
  const image='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png'
  const baseline={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false,cover:image},configState:'ready',
-  configText:'topic: labourchain\nwhitelist: false\ncover: '+image+'\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'development',allowedRepositories:[]}
+  configText:'# 活动主题\ntopic: labourchain\nwhitelist: false\n# 横幅备注\ncover: '+image+'\n# 文件尾注\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'development',allowedRepositories:[]}
  const yes={state:'ready',target:'sample/repo',branch:'development',headSha:baseline.headSha,fileSha:baseline.configSha,mode:'commit',canSave:true}
  let actor='alice',capability='denied',pending=null,checks=0,writes=0,reads=0,current=baseline
  const api=createTopicPageApi(async(address,init={})=>{
@@ -2810,7 +2811,7 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
    if(pending)return pending.promise
    return capability==='denied'?Response.json({error:'permission denied'},{status:403}):Response.json(capability==='wrong'?{...yes,branch:'main'}:{...yes,branch:current.defaultBranch,headSha:current.headSha,fileSha:current.configSha})
   }
-  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;assert.equal(JSON.parse(init.body).content,'topic: changed\nwhitelist: false\n');return Response.json({error:'permission revoked'},{status:403})}
+  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;assert.equal(JSON.parse(init.body).content,'# 活动主题\ntopic: changed\nwhitelist: false\n# 横幅备注\n# 文件尾注\n');return Response.json({error:'permission revoked'},{status:403})}
   throw Error('Unexpected '+address)
  })
  const app=await mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{api,configOnly:true})

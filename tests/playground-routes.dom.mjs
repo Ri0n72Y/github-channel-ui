@@ -281,7 +281,7 @@ test('Topic registered settings route clears old draft and aborts previous metad
   let betaMode='ready'
   const snapshot=repo=>({repository:{owner:'sample',name:repo,full_name:'sample/'+repo,html_url:'https://github.com/sample/'+repo},
     readme:'# '+repo+' activity',coverUrl:null,config:repo==='beta'&&betaMode==='missing'?null:{topic:repo,whitelist:repo==='alpha'},configState:repo==='beta'&&betaMode==='missing'?'missing':'ready',
-    configText:repo==='beta'&&betaMode==='missing'?null:'topic: '+repo+'\n'+(repo==='alpha'?'':'whitelist: false\n')+(repo==='beta'&&betaMode==='invalid'?'unknown: value\n':''),headSha:'a'.repeat(40),configSha:repo==='beta'&&betaMode==='missing'?null:'b'.repeat(40),
+    configText:repo==='beta'&&betaMode==='missing'?null:'topic: '+repo+'\n'+(repo==='alpha'?'':'whitelist: false\n')+(repo==='beta'&&betaMode==='invalid'?'unknown: value\n':''),headSha:'a'.repeat(40),configSha:repo==='beta'&&['missing','null-sha'].includes(betaMode)?null:repo==='beta'&&betaMode==='invalid-sha'?'g'.repeat(40):'b'.repeat(40),
     defaultBranch:'main',allowedRepositories:[]})
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
@@ -326,10 +326,12 @@ test('Topic registered settings route clears old draft and aborts previous metad
     betaMode='missing';await refresh()
     assert.equal(view.host.querySelector('[role="switch"]').checked,true)
     assert.equal(view.host.querySelector('#topic-config-cover').value,'')
-    betaMode='invalid';await refresh()
-    assert.equal(view.host.querySelector('#topic-config-topic'),null)
-    assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='确认提交配置').disabled)
-    assert.match(view.host.textContent,/现有配置无法编辑/)
+    for(const invalid of ['invalid','null-sha','invalid-sha']){
+      betaMode=invalid;await refresh()
+      assert.equal(view.host.querySelector('#topic-config-topic'),null)
+      assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='确认提交配置').disabled)
+      assert.match(view.host.textContent,/现有配置无法编辑/)
+    }
   }finally{await view?.close();await runtime.dispose()}
 })
 
@@ -364,8 +366,16 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  })
  const runtime=await pluginRuntime([createTopicPagePlugin(api),createRepoConfigPlugin(undefined,{topicApi:api})])
  const view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/repo']},h(App,{ui:runtime.ui})))
+ const noEditor=()=>{
+  assert.equal(view.host.querySelector('#topic-config-topic'),null)
+  assert.equal(view.host.querySelector('#topic-config-cover'),null)
+  assert.equal(view.host.querySelector('[role="switch"]'),null)
+  assert.ok(![...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'))
+  assert.equal(view.host.querySelector('textarea'),null)
+  assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
+ }
  try{
-  await expectLoaded(view.host,/暂无项目/,'public introduction')
+  await expectLoaded(view.host,/暂无项目/,'public introduction');noEditor()
   assert.equal(checks,0)
   assert.doesNotMatch(view.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限|展示符合活动条件/)
   const intro=view.host.querySelector('[aria-label="活动简介"]')
@@ -398,18 +408,18 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(checks,0)
   const gear=()=>view.host.querySelector('a[aria-label="活动设置"]')
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))}
-  actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null)
-  installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null)
+  actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null);noEditor()
+  installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null);noEditor()
   for(const mismatch of [{target:'sample/other'},{branch:'other'},{headSha:'1a'.repeat(20)},{fileSha:null},{canSave:false}]){
-   const before=checks;capability=mismatch;await change();assert.equal(checks,before+1);assert.equal(gear(),null)
+   const before=checks;capability=mismatch;await change();assert.equal(checks,before+1);assert.equal(gear(),null);noEditor()
   }
   capability='allowed';await change();assert.equal(checks,7);assert.equal(gear().getAttribute('href'),'/sample/repo/config/topic')
-  assert.equal(view.host.querySelector('textarea'),null)
-  actor=null;installation='unknown';await change();assert.equal(gear(),null);assert.equal(checks,7)
-  actor=1;installation='installed';await change();assert.equal(checks,8)
+  noEditor()
+  actor=null;installation='unknown';await change();assert.equal(gear(),null);noEditor();assert.equal(checks,7)
+  actor=1;installation='installed';await change();assert.equal(checks,8);noEditor()
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
-  assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);assert.equal(view.host.querySelector('textarea'),null)
-  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('textarea'),null)
+  assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,'');assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'));assert.equal(view.host.querySelector('textarea'),null)
  }finally{await view.close();await runtime.dispose()}
 })
 
