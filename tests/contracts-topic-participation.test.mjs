@@ -98,11 +98,13 @@ test('participation candidates are bounded personal public admin repositories; p
 })
 
 test('my project uses complete authorized topics, never Search or per-repository reads',async()=>{
- const candidate=(id,topics)=>({...project,id,name:'project-'+id,full_name:'member/project-'+id,html_url:'https://github.com/member/project-'+id,topics})
+ const candidate=(id,topics)=>({...project,id,name:'project-'+id,full_name:'member/project-'+id,html_url:'https://github.com/member/project-'+id,created_at:id===78?'2026-12-02T00:00:00Z':'2026-12-01T00:00:00Z',topics})
  const first=candidate(77,['existing','labourchain']),other=candidate(78,['different'])
  const filler=Array.from({length:100},(_,i)=>candidate(1000+i,[]))
- for(const [items,match,pages] of [
-  [[first,other],'unique',1],[[other],'none',1],[[first,{...other,topics:['labourchain']}],'multiple',1],
+ for(const [items,match,pages,chosenId=77] of [
+  [[first,other],'unique',1],[[other],'none',1],[[first,{...other,topics:['labourchain']}],'unique',1,78],
+  [[{...other,topics:['labourchain']},first],'unique',1,78],
+  [[first,{...other,topics:['labourchain'],created_at:undefined}],'unconfirmed',1],
   [[first,{...other,topics:undefined}],'unconfirmed',1],[[first,{...other,topics:['bad topic']}],'unconfirmed',1],
   [[first,{...other,topics:['a','a']}],'unconfirmed',1],[[first,{...other,html_url:'https://evil.test/member/project-78'}],'unconfirmed',1],
   [[first,{...other,private:true,topics:undefined}],'unique',1],
@@ -124,7 +126,7 @@ test('my project uses complete authorized topics, never Search or per-repository
   assert.equal(result.status,200,await result.clone().text())
   const body=await result.json();assert.equal(body.match,match)
   assert.equal(body.actorId,42);assert.equal(body.sourceId,50);assert.equal(body.sourceHead,snapshot.headSha);assert.equal(body.topic,'labourchain')
-  assert.deepEqual(body.target,match==='unique'?{id:77,owner:'member',repo:'project-77',full_name:'member/project-77',html_url:'https://github.com/member/project-77'}:undefined)
+  assert.deepEqual(body.target,match==='unique'?{id:chosenId,owner:'member',repo:'project-'+chosenId,full_name:'member/project-'+chosenId,html_url:'https://github.com/member/project-'+chosenId}:undefined)
   assert.equal(s.calls.filter(c=>c.path==='/user/installations/17/repositories').length,pages)
   assert.ok(s.calls.every(c=>c.method==='GET'&&!c.path.startsWith('/repos/')&&!c.path.startsWith('/search/')))
   assert.deepEqual(s.state.puts,[])

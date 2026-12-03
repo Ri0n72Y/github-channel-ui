@@ -54,7 +54,7 @@ export default {async fetch(request){
     const identity=projection.identity
     const profile=identity&&configuration&&['ready','profile_only'].includes(configuration.state)&&configuration.branch===identity.branch&&configuration.headSha===identity.headSha&&configuration.fileSha===source.fileSha&&projection.ventureEntry&&['100644','100755'].includes(projection.ventureEntry.mode)&&checkedBlob(ventureData,projection.ventureEntry,VENTURE_FILE)===configuration.configText?
       {...identity,fileSha:configuration.fileSha,version:configuration.config.version,displayName:configuration.config['display-name'],description:configuration.config.description,...ventureImages(configuration.config)}:undefined
-    return reply({...(profile?{profile}:{}),repository:{id:info.id,full_name:info.full_name,name:info.name,description:source.state==='ready'?info.description:null,html_url:info.html_url,default_branch:info.default_branch},
+    return reply({...(profile?{profile}:{}),repository:{id:info.id,full_name:info.full_name,name:info.name,description:typeof info.description==='string'?info.description:null,html_url:info.html_url,default_branch:info.default_branch},
       branch,readme,venture,team:teamFromVenture(source),activity:projection.activity,effectiveBanner},200,access)
   }catch(error){return issueError(error)}
 }}

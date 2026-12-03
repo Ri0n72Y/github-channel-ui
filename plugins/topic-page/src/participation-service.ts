@@ -5,7 +5,7 @@ import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { validTopicRepository } from './domain.mjs'
 import type { TopicRoute } from './service'
 export type ParticipationProject={id:number;owner:string;repo:string;full_name:string;html_url:string}
-export type ParticipationMatch={match:'unique';target:ParticipationProject}|{match:'none'|'multiple'|'unconfirmed'}
+export type ParticipationMatch={match:'unique';target:ParticipationProject}|{match:'none'|'unconfirmed'}
 export type ParticipationSource={sourceId:number;sourceHead:string;topic:string}
 export type ParticipationPage={items:ParticipationProject[];page:number;hasNext:boolean;windowExhausted:boolean}
 export type ParticipationReceipt={state:'ready'|'associated'|'already_associated'|'not_found';sourceId:number;topic:string;
@@ -96,7 +96,8 @@ export function createParticipationApi(request:RequestFn=browserRequest):Partici
         !['unique','none','multiple','unconfirmed'].includes(String(p.match))||typeof p.match!=='string'||
         Object.keys(p).some(k=>!['state','actorId','sourceId','sourceHead','topic','match',...(p.match==='unique'?['target']:[])].includes(k)))
         throw Error('我的项目响应无法确认')
-      if(p.match==='none'||p.match==='multiple'||p.match==='unconfirmed')return {match:p.match}
+      if(p.match==='multiple')return {match:'unconfirmed'} // Older deployments did not provide a selected target.
+      if(p.match==='none'||p.match==='unconfirmed')return {match:p.match}
       if(p.match!=='unique')throw Error('我的项目响应无法确认')
       const target=project(p.target)
       if(target.id===source.sourceId||target.full_name.toLowerCase()===(route.owner+'/'+route.repo).toLowerCase()||!resourcePath(target.owner,target.repo))throw Error('我的项目身份无法确认')

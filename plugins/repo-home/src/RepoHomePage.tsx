@@ -13,7 +13,6 @@ import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
 import { Link as RouterLink,useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
-import {summarizeReadme} from './domain.mjs'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import type { RepoHomeApi, RepoHomeData, RepoFeedPage } from './service'
 import { readDisplayBranch, displayBranchKey } from './service'
@@ -134,8 +133,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const activityPath=data?.activity?.state==='available'?resourcePath(owner,repo,'topic'):null
   const displayName=data?.profile?.displayName??data?.venture?.displayName??data?.repository.name??repo
   const projectMark=<span className={styles.projectMark} aria-hidden="true">{Array.from(displayName)[0]?.toUpperCase()??'?'}</span>
-  const intro=data?.profile?.description??data?.venture?.description??(data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description)
-  const readyIntro=data?.profile?.description??data?.venture?.description??data?.repository.description
+  const intro=data?.repository.description
+  const readyIntro=data?.repository.description
   const initializePath=admin&&['config_missing','profile_only'].includes(data?.venture?.state??'')?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
   const retryButton=<button type="button" onClick={retryHome}>重新读取</button>

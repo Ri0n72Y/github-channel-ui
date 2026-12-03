@@ -84,9 +84,9 @@ async function readSource(owner,repo,fetcher,logger,participation=false,capture)
   if (!SHA.test(headSha || '')) throw fail('仓库 HEAD 无效',502,'config')
   const root = await tree(owner,repo,branchData?.commit?.commit?.tree?.sha,fetcher,'config')
   const readmeEntry = root.get('README.md')
-  if (!readmeEntry||participation&&!regular(readmeEntry)) throw fail('README.md 不存在',404,'readme')
+  if ([...root.keys()].some(path=>path!=='README.md'&&path.toLowerCase()==='readme.md')||readmeEntry&&!regular(readmeEntry)) throw fail('根 README.md 文件类型或路径无效',422,'readme')
   const configEntry = root.get('topics.config.yaml')
-  const readme = participation?'':await rawText(owner,repo,headSha,'README.md',readmeEntry,MAX_README,fetcher,'readme')
+  const readme = participation||!readmeEntry?'':await rawText(owner,repo,headSha,'README.md',readmeEntry,MAX_README,fetcher,'readme')
   let configText = null,config = null
   if (configEntry) {
     configText = await rawText(owner,repo,headSha,'topics.config.yaml',configEntry,MAX_YAML,fetcher,'config')

@@ -51,7 +51,7 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
     <div className={styles.headCopy}>
       <div className={styles.headHeading}><div>
         <span className={styles.eyebrow}>活动</span>
-        <h1>{title}</h1>
+        <h1>{snapshot.readme?title:snapshot.repository.name}</h1>
       </div>{settingsPath&&<RepositoryLink to={settingsPath} className={styles.headSettings} aria-label="活动设置" title="活动设置"><SettingsIcon/></RepositoryLink>}</div>
       {description && <div ref={descriptionRef} id={descriptionId} role="region" aria-label="活动简介" className={styles.description} data-collapsed={!showFull}>
         <SafeMarkdown body={description} compact={!showFull} interactive={showFull||!overflow} preserveHardBreaks/>

@@ -167,12 +167,18 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           new Set(item.topics).size!==item.topics.length)return unknown()
         if(item.topics.includes(s.config.topic)){
           if(!resourcePath(target.owner,target.repo))return unknown()
-          matches.push(project(item))
+          matches.push({target:project(item),createdAt:item.created_at})
         }
       }
       if(page*100>=total){
         if(ids.size!==total)return unknown()
-        return {match:matches.length===1?'unique':matches.length?'multiple':'none',target:matches.length===1?matches[0]:undefined,items}
+        // Legacy duplicate bindings remain untouched. Select the newest visible
+        // repository by its GitHub creation time, with a stable ID tie-break.
+        if(matches.length>1){
+          if(matches.some(m=>typeof m.createdAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(m.createdAt)||!Number.isFinite(Date.parse(m.createdAt))))return unknown()
+          matches.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||b.target.id-a.target.id)
+        }
+        return {match:matches.length?'unique':'none',target:matches[0]?.target,items}
       }
     }
     return unknown()
@@ -180,7 +186,6 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
   function requireUnbound(scan){
     if(scan.match==='none')return
     if(scan.match==='unique')deny('你已拥有参加此活动的项目，请打开我的项目。',409,'already_participating')
-    if(scan.match==='multiple')deny('当前账号已有多个参赛项目，请联系活动管理者核查。',409,'participation_conflict')
     deny('无法确认完整参赛项目，暂不能新增参与。',409,'participation_unconfirmed')
   }
   async function myProject(actor,token,p,signal){

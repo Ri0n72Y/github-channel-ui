@@ -4,12 +4,13 @@ import {parseVentureDocument,type VentureProfileFields} from '../../repo-home/sr
 import {stableActor,type FileWriteEvidence} from '../../shared/src/write-check'
 export type ProfilePath='venture.config.yaml'|'README.md'|'cover.jpg'|'cover.webp'|'banner.jpg'|'banner.webp'
 export type ProfileFileState={state:'ready'|'missing';sha:string|null;text?:string|null}|{state:'blocked';error?:string}
-export type ProfileSnapshot={actorId:number;repositoryId:number;branch:string;headSha?:string;protectedBranch?:boolean;reason?:string;canSaveProfile:boolean;canSaveFiles:boolean;
+export type ProfileSnapshot={actorId:number;repositoryId:number;branch:string;headSha?:string;protectedBranch?:boolean;reason?:string;canSaveProfile:boolean;canSaveFiles:boolean;repositoryDescription?:string;canSaveDescription?:boolean;
   config?:ProfileFileState&{documentState:string};readme?:ProfileFileState;images?:Record<string,ProfileFileState>}
 export type ProfileAction={action:'save_profile';profile:VentureProfileFields}|{action:'save_readme';content:string}|{action:'upload_profile_image';slot:'cover'|'banner';format:'jpg'|'webp';content:string;replace:boolean}
 export type ProfileResult={state:'file_committed'|'file_unchanged'|'file_unknown'|'awaiting_pr_merge'|'partial_failure';path:ProfilePath;branch?:string;headSha?:string;fileSha?:string|null;commitSha?:string;prUrl?:string;branchUrl?:string;url?:string;error?:string;outcomeUnknown?:boolean}
 export type ProfileCheck={currentMatches:boolean;commitMatches?:boolean;headSha:string}
 export interface ProfileApi{
+ saveRepositoryDescription?(owner:string,repo:string,actor:number,repositoryId:number,expectedDescription:string,description:string,signal:AbortSignal):Promise<'description_saved'|'description_unchanged'>
  getProfileFiles(owner:string,repo:string,actor:number,signal:AbortSignal,readmeOnly?:boolean):Promise<ProfileSnapshot>
  writeProfileFile(owner:string,repo:string,actor:number,evidence:FileWriteEvidence,action:ProfileAction,signal:AbortSignal):Promise<ProfileResult>
  checkProfileFile(owner:string,repo:string,actor:number,evidence:FileWriteEvidence,commitSha:string|undefined,signal:AbortSignal):Promise<ProfileCheck>
@@ -40,7 +41,8 @@ function parseSnapshot(raw:unknown,owner:string,repo:string,actor:number,readmeO
  const state=config.state==='blocked'?'invalid_config':parseVentureDocument(config.text??null,owner,repo).state
  if(configWire.documentState!==state||p.canSaveProfile&&(state==='invalid_config'||p.protectedBranch&&state!=='ready')||Object.keys(imagesWire).length!==4)return bad()
  for(const path of paths)images[path]=file(imagesWire[path],false)
- return {...base,headSha:p.headSha,protectedBranch:p.protectedBranch,config:{...config,documentState:state},readme,images}
+ if((p.repositoryDescription!==undefined||p.canSaveDescription!==undefined)&&(typeof p.repositoryDescription!=='string'||typeof p.canSaveDescription!=='boolean'))return bad()
+ return {...base,headSha:p.headSha,protectedBranch:p.protectedBranch,...(typeof p.repositoryDescription==='string'?{repositoryDescription:p.repositoryDescription,canSaveDescription:p.canSaveDescription===true}:{}),config:{...config,documentState:state},readme,images}
 }
 const resultPath=(action:ProfileAction):ProfilePath=>action.action==='save_profile'?'venture.config.yaml':action.action==='save_readme'?'README.md':action.slot+'.'+action.format as ProfilePath
 function safeUrl(value:unknown,expected:string):value is string{return typeof value==='string'&&value.toLowerCase()===expected.toLowerCase()}
@@ -78,6 +80,21 @@ export function createProfileApi(request:RequestFn=browserRequest,invalidate?:(o
    const {body,response}=await readScopedResponse(request,scope(owner,repo,actor),'/api/repo-config?'+new URLSearchParams({owner,repo,actorId:String(actor),view:readmeOnly?'readme':'profile'}),signal)
    if(repositoryAccess(response)!=='installed')return bad()
    return parseSnapshot(body,owner,repo,actor,readmeOnly)
+  },
+  async saveRepositoryDescription(owner,repo,actor,repositoryId,expectedDescription,description,signal){
+   let response:Response,value:unknown
+   try{response=await request('/api/repo-config',{method:'POST',signal,credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},body:JSON.stringify({action:'save_description',owner,repo,actorId:actor,confirmed:true,expectedRepoId:repositoryId,expectedDescription,description})});value=await response.json()}
+   catch{invalidate?.(owner,repo);throw requestFailure('仓库简介写入结果未知，请先核查',502,{outcomeUnknown:true})}
+   const p=record(value)
+   if(!response.ok){
+     const allowed:Record<string,number[]>={rejected:[400,401,403,404,409,410,413,415,422,429],invalid_config:[422],invalid_target:[400,409],stale_preview:[409],permission_denied:[403],actor_changed:[403],preflight_failed:[502,503],account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],unauthenticated:[401],user_permission_missing:[403],permission_check_failed:[409,502]}
+     const definite=p?.outcomeUnknown===false&&typeof p.state==='string'&&allowed[p.state]?.includes(response.status)&&typeof p.error==='string'&&!!p.error.trim()&&Object.keys(p).every(k=>['state','outcomeUnknown','error'].includes(k))
+     if(!definite)invalidate?.(owner,repo)
+     throw requestFailure(definite?String(p?.error):'仓库简介写入结果未知，请先核查',response.status,{outcomeUnknown:!definite,state:definite?String(p?.state):'unknown'})
+   }
+   if(!p||p.actorId!==actor||p.repositoryId!==repositoryId||p.description!==description||!(p.state==='description_saved'||p.state==='description_unchanged')||Object.keys(p).some(k=>!['actorId','repositoryId','description','state'].includes(k))){invalidate?.(owner,repo);throw requestFailure('仓库简介回执无法确认，请先核查',502,{outcomeUnknown:true})}
+   if(p.state==='description_saved')invalidate?.(owner,repo)
+   return p.state
   },
   async writeProfileFile(owner,repo,actor,e,action,signal){
    if(!stableActor(actor)||!stableActor(e.repositoryId)||e.branch!=='main'||resultPath(action)!==e.path)throw requestFailure('文件写入身份无法确认',409,{outcomeUnknown:false})

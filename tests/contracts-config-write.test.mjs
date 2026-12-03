@@ -58,6 +58,7 @@ function actorEntries(options = {}) {
 
 function mockFetcher(options = {}) {
   const calls = []
+  let repoDescription=options.description??null
   let mainContent = options.content === undefined ? CONFIG : options.content
   const fixed=options.rootFiles!==undefined
   const blob=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')
@@ -112,7 +113,10 @@ function mockFetcher(options = {}) {
       if(path==='/app/installations/17')http.assertApp(authorization)
       if (value) return value()
     }
-    if (path === BASE) return respond(200, { id:10, private: false, full_name: OWNER + '/' + REPO, default_branch:options.defaultBranch??'develop', owner:{login:OWNER,type:'User'} })
+    if (path === BASE) {
+      if(method==='PATCH'){assert.equal(authorization,'Bearer user-oauth-token');const payload=JSON.parse(init.body);assert.deepEqual(Object.keys(payload),['description']);repoDescription=payload.description;if(options.descriptionUnknown)throw Error('lost response')}
+      return respond(200,{id:10,private:false,full_name:OWNER+'/'+REPO,default_branch:options.defaultBranch??'develop',owner:{login:OWNER,type:'User'},description:repoDescription})
+    }
     if (path === BASE+'/installation') {
       http.assertApp(authorization)
       return respond(options.revoked?404:200,{id:17,account:{login:OWNER},suspended_at:null})
@@ -729,7 +733,7 @@ test('independent profile and README writes preserve interaction configuration a
  const oldResult=await submit(older,fixedPayload(older,'save_profile','venture.config.yaml',existing.text,{profile:preserved}))
  assert.equal((await oldResult.json()).state,'file_committed')
  assert.equal(parseVentureConfig(older.getMainContent(),OWNER,REPO).config.description,'old\nintro')
- for(const description of ['new\nintro','new\rintro','new\u2028intro','new\u2029intro']){
+ for(const description of ['new\nintro','new\rintro','new\u2028intro','new\u2029intro','new intro','']){
   const res=await submit(older,fixedPayload(older,'save_profile','venture.config.yaml','unused',{profile:{'display-name':'Renamed',description}}))
   assert.equal(res.status,422,await res.clone().text())
  }
@@ -739,12 +743,12 @@ test('independent profile and README writes preserve interaction configuration a
  const narrow=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=readme&actorId=7',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  assert.equal(narrow.status,200);const file=await narrow.json();assert.equal(file.state,'readme_file');assert.equal(file.readme.text,'# Existing\r\n');assert.equal(file.canSaveFiles,true);assert.equal(file.config,undefined);assert.equal(file.images,undefined)
  assert.ok(!mock.calls.some(c=>c.path.includes('/contents/venture.config.yaml')))
- const profile={'display-name':'New name',description:''}
+ const profile={'display-name':'New name'}
  const expected=prepareVentureProfilePatch(CONFIG,profile,OWNER,REPO).text
  const payload=fixedPayload(mock,'save_profile','venture.config.yaml',expected,{profile})
  const response=await submit(mock,payload),result=await response.json()
  assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'file_committed')
- assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},'display-name':'New name',description:''})
+ assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},'display-name':'New name'})
  assert.equal(mock.getFiles().get('README.md').toString(),'# Existing\r\n')
  const readme=await submit(mock,fixedPayload(mock,'save_readme','README.md','',{content:''}))
  assert.equal((await readme.json()).state,'file_committed')
@@ -768,4 +772,17 @@ test('fixed README writes reject unsafe branch and file evidence, and preserve u
  assert.equal(receipt.commitSha,mock.getMainHead());assert.equal(receipt.fileSha,gitBlob(Buffer.from('# New')))
  assert.equal(mock.getFiles().get('README.md').toString(),'# New')
  checkWrites(mock,[['PUT',BASE+'/contents/README.md']])
+})
+
+
+test('repository description writes only authorized metadata, preserves old YAML and verifies uncertain outcomes',async()=>{
+ const payload={owner:OWNER,repo:REPO,action:'save_description',actorId:7,confirmed:true,expectedRepoId:10,expectedDescription:'',description:'中文项目介绍'}
+ const options={appPermissions:{administration:'write'},content:CONFIG+'description: legacy\n'}
+ const mock=fixedMock(options),result=await submit(mock,payload)
+ assert.equal(result.status,200,await result.clone().text());assert.deepEqual(await result.json(),{state:'description_saved',actorId:7,repositoryId:10,description:payload.description})
+ assert.equal(mock.getMainContent(),options.content);checkWrites(mock,[['PATCH',BASE]])
+ for(const [opts,fields,status] of [[{appPermissions:{contents:'write'}},{},403],[{userPermissions:{admin:false}},{},403],[{}, {expectedDescription:'stale'},409],[{}, {description:'a\nb'},422]]){
+   const denied=fixedMock({...options,...opts}),res=await submit(denied,{...payload,...fields});assert.equal(res.status,status,await res.clone().text());assert.deepEqual(writes(denied.calls),[])
+ }
+ const unknown=fixedMock({...options,descriptionUnknown:true}),res=await submit(unknown,payload);assert.equal((await res.json()).outcomeUnknown,true);checkWrites(unknown,[['PATCH',BASE]])
 })

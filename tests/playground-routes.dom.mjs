@@ -63,6 +63,13 @@ async function expectLoaded(host, matcher, label) {
     'Plugin route not registered: ' + label)
 }
 
+async function expectProjectReadme(host,matcher,label){
+ await expectLoaded(host,/阅读完整项目介绍/,label+' home')
+ const summary=[...host.querySelectorAll('summary')].find(e=>e.textContent==='阅读完整项目介绍')
+ assert.ok(summary);await act(async()=>{summary.parentElement.open=true;summary.parentElement.dispatchEvent(new Event('toggle'))})
+ await expectLoaded(host,matcher,label)
+}
+
 async function expectMasonry(host, label) {
   for (let i = 0; i < 40; i++) {
     const list = host.querySelector('[role="list"][aria-label="Topic 项目"]')
@@ -838,12 +845,12 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   assert.deepEqual(branches.at(-1),['sample','demo','develop'])
   await act(async()=>releaseSession());sessionWait=null
   assert.doesNotMatch(view.host.textContent,/项目已创建/)
-  await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true,creationReceiptShown:true}});await expectLoaded(view.host,/Created project README/,'independent README')
+  await view.close();homeAvailable=true;view=await open({pathname:'/sample/demo',state:{creationHandoff:true,creationReceiptShown:true}});await expectProjectReadme(view.host,/Created project README/,'independent README')
   assert.doesNotMatch(view.host.textContent,/项目已创建/,'successful home does not repeat the receipt already shown')
-  await view.close();view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectLoaded(view.host,/Created project README/,'legacy handoff README')
+  await view.close();view=await open({pathname:'/sample/demo',state:{creationHandoff:true}});await expectProjectReadme(view.host,/Created project README/,'legacy handoff README')
   await expectLoaded(view.host,/项目已创建/,'legacy recovery handoff still shows the receipt')
   assert.equal(view.host.querySelector('a[href="/sample/demo/channels"]'),null)
-  await view.close();view=await open('/sample/demo');await expectLoaded(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/项目已创建/);homeAvailable=false
+  await view.close();view=await open('/sample/demo');await expectProjectReadme(view.host,/Created project README/,'direct README');assert.doesNotMatch(view.host.textContent,/项目已创建/);homeAvailable=false
   await view.close();actor=44;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'different actor public read')
   assert.doesNotMatch(view.host.textContent,/项目已创建/)
   await view.close();actor=0;view=await open('/sample/demo');await expectLoaded(view.host,/暂时无法打开此项目/,'anonymous public read')
@@ -1095,7 +1102,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  let view
  const open=async(p=path)=>{
   view=await mounted(h(MemoryRouter,{initialEntries:[p]},h(Entry)))
-  if(p===path){await expectLoaded(view.host,['source-failed','source-changed'].includes(mode)?/活动信息待核验/:/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
+  if(p===path&&mode!=='bound'){await expectLoaded(view.host,['source-failed','source-changed'].includes(mode)?/活动信息待核验/:/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
  }
  const fill=async()=>act(async()=>{
   const field=view.host.querySelector('#repository-name')
@@ -1110,7 +1117,9 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   const login=view.host.querySelector('a[href^="/api/github-login?"]')
   assert.equal(new URL(login.href).searchParams.get('return_to'),path);assert.deepEqual(actions,[])
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
-  for(const [bindingMode,message] of [['bound',/你已拥有参赛项目/],['binding-conflict',/已有多个参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
+  await reset();mode='bound';await open();await expectProjectReadme(view.host,/Activity project README/,'bound direct route redirects')
+  assert.equal(view.host.querySelector('#repository-name'),null);assert.deepEqual(actions,[])
+  for(const [bindingMode,message] of [['binding-conflict',/暂时无法核验参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
    await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
   }
   await reset();mode='success';await open();await fill()
@@ -1126,7 +1135,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   }
   assertSingle()
   await act(async()=>success().querySelector('a[href="/member/demo"]').click())
-  await expectLoaded(view.host,/Activity project README/,'activity success opens home')
+  await expectProjectReadme(view.host,/Activity project README/,'activity success opens home')
   assert.doesNotMatch(view.host.textContent,/项目已创建/)
   assert.deepEqual(activityBranches.at(-1),['member','demo','develop'])
   assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository'])

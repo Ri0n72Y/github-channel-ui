@@ -34,13 +34,13 @@ export async function readHomeActivity({access,base,info,branchData,defaultReadm
     ventureEntry=entries.get(VENTURE_FILE)??null
     const topic=entries.get('topics.config.yaml'),readme=entries.get('README.md')
     if(!topic)return result('missing')
-    if(!regular(topic,64*1024)||!regular(readme,1024*1024))return result('invalid')
+    if(!regular(topic,64*1024)||[...entries.keys()].some(path=>path!=='README.md'&&path.toLowerCase()==='readme.md')||readme&&!regular(readme,1024*1024))return result('invalid')
     const data=(await read(access,base+'/contents/topics.config.yaml?ref='+headSha)).data
     const text=checkedBlob(data,topic,'topics.config.yaml')
     if(text===null)return result('unknown')
     let config
     try{config=parseTopicYaml(text)}catch{return result('invalid')}
-    if(checkedBlob(defaultReadmeData,readme,'README.md')===null){
+    if(readme&&checkedBlob(defaultReadmeData,readme,'README.md')===null){
       const rootReadme=(await read(access,base+'/contents/README.md?ref='+headSha)).data
       if(checkedBlob(rootReadme,readme,'README.md')===null)return result('unknown')
     }

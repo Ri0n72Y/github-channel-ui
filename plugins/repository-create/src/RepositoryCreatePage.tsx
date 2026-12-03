@@ -123,6 +123,20 @@ function CreationEntry({api,fixture=false}:Props){
   const verifiedActivityPath=source?.config?.topic===activityRoute?.topic&&activityRoute?resourcePath(activityRoute.owner,activityRoute.repo,'topic'):null
   const returnPath=verifiedActivityPath||'/'
   const returnLabel=activityRoute?(verifiedActivityPath?'返回活动':'返回首页'):'打开项目'
+  useEffect(()=>{
+    if(!activityRoute||!source?.config||!source.repository.id||!user||!canUseApp||
+      participation?.match!=='unique'||session.current.current!==user||sourceCurrent.current!==source||
+      activePath.current!==activityPath||flight.current||checkFlight.current||pending||checking||
+      complete||activityResult||confirmedHere||storageError)return
+    const path=resourcePath(participation.target.owner,participation.target.repo)
+    if(!path)return
+    try{
+      // Never navigate away from an unresolved creation/association receipt.
+      if(repositoryCreationScopes(user.login,user.id,fixture).some(s=>readWriteCheck(s)?.state==='pending')||
+        topicParticipationScopes(activityRoute.owner,activityRoute.repo,user.id,fixture,source.repository.id).some(s=>s.topic===activityRoute.topic&&readWriteCheck(s)?.state==='pending'))return
+    }catch{setStorageError(WRITE_CHECK_ERROR);return}
+    navigate(path,{replace:true})
+  },[activityKey,source,user,canUseApp,participation,pending,checking,complete,activityResult,confirmedHere,storageError,records,navigate,fixture])
   function cancel(){
     if(flight.current)return
     if(dirty&&!window.confirm('尚未提交的草稿将丢失。确认返回？'))return
@@ -301,7 +315,6 @@ function CreationEntry({api,fixture=false}:Props){
         {phase&&<p role="status">{phase}…</p>}
         {activityRoute&&source&&canUseApp&&!complete&&!activityResult&&<>{!participation&&<p role="status">正在核验参赛项目…</p>}
           {participation?.match==='unique'&&<p role="status">你已拥有参赛项目。 <Link to={resourcePath(participation.target.owner,participation.target.repo)!}>打开我的项目</Link></p>}
-          {participation?.match==='multiple'&&<p role="alert">已有多个参赛项目，请联系活动管理者核查。</p>}
           {participation?.match==='unconfirmed'&&<p role="alert">暂时无法核验参赛项目。 <button type="button" onClick={()=>setSourceRevision(n=>n+1)}>重新核验</button></p>}
         </>}
         {complete&&<section role="status" aria-label="创建成功" className={styles.notice+' '+styles.confirmed}>
