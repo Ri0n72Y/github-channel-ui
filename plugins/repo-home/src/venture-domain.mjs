@@ -57,12 +57,21 @@ function channelLabels(values){
 export function validVentureDisplayName(value){
   return typeof value==='string'&&value.trim().length>0&&Array.from(value).length<=100&&!/[\x00-\x1f\x7f]/.test(value)
 }
-export function validateVentureConfig(data,owner,repo){
-  if(!shape(data,['version','display-name','description','banner','cover','updates','team','namespaces'])||![1,2].includes(data.version)||!positive(data.updates)||data.version===1&&Object.hasOwn(data,'banner'))fail('需要 version: 1 或 2、正整数 updates 和 team 数组；v1 不支持 banner')
+function validateProfileFields(data,owner,repo){
   if(data['display-name']!==undefined&&!validVentureDisplayName(data['display-name']))fail('项目名称必须为1–100字且不能包含控制字符')
   if(data.description!==undefined&&(typeof data.description!=='string'||Array.from(data.description).length>350||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.description)))fail('Venture 简介格式无效')
   if(data.banner!==undefined&&!safeVentureCover(data.banner,owner,repo))fail('项目横幅（Banner）必须是有效的 HTTP 或 HTTPS 图片链接')
   if(data.cover!==undefined&&!safeVentureCover(data.cover,owner,repo))fail((data.version===1?'项目横幅（Banner，v1 cover）':'项目封面（Cover，可选）')+'必须是有效的 HTTP 或 HTTPS 图片链接')
+}
+export function validateVentureProfile(data,owner,repo){
+  if(!shape(data,['version','kind','display-name','description','banner','cover'])||data.version!==2||data.kind!=='profile'||!validVentureDisplayName(data['display-name']))
+    fail('需要 version: 2、kind: profile 和有效项目名称')
+  validateProfileFields(data,owner,repo)
+  return {state:'profile_only',config:data}
+}
+export function validateVentureConfig(data,owner,repo){
+  if(!shape(data,['version','display-name','description','banner','cover','updates','team','namespaces'])||![1,2].includes(data.version)||!positive(data.updates)||data.version===1&&Object.hasOwn(data,'banner'))fail('需要 version: 1 或 2、正整数 updates 和 team 数组；v1 不支持 banner')
+  validateProfileFields(data,owner,repo)
   const team=validateTeam(data.team)
   const namespaces={}
   if(data.namespaces!==undefined){
@@ -109,6 +118,20 @@ export function parseVentureConfig(text,owner,repo){
   if(text===null)return {state:'config_missing'}
   try{return validateVentureConfig(plainYaml(text),owner,repo)}
   catch(error){return {state:'invalid_config',error:error instanceof Error?error.message:'Venture 配置无效'}}
+}
+/** Read-only discriminator. The complete-config parser stays strict for all interaction writers. */
+export function parseVentureDocument(text,owner,repo){
+  if(text===null)return {state:'config_missing'}
+  try{
+    const data=plainYaml(text)
+    return data?.kind==='profile'?validateVentureProfile(data,owner,repo):validateVentureConfig(data,owner,repo)
+  }catch(error){return {state:'invalid_config',error:error instanceof Error?error.message:'Venture 配置无效'}}
+}
+export function serializeVentureProfile(data,owner,repo){
+  validateVentureProfile(data,owner,repo)
+  const text=stringify(data,{aliasDuplicateObjects:false,lineWidth:0})
+  if(parseVentureDocument(text,owner,repo).state!=='profile_only')fail('项目资料 YAML 无法安全保存')
+  return text
 }
 export function serializeVentureConfig(data,owner,repo){
   validateVentureConfig(data,owner,repo)

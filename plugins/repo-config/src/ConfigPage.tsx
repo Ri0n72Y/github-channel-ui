@@ -197,7 +197,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     <nav className={styles.breadcrumb} aria-label="面包屑"><RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">项目互动</span></nav>
     <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目互动设置</h1>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">项目互动状态</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><RefreshIcon/></button></div>
-    {loading?<p role="status">正在读取…</p>:<p role="status">{snapshot?.state==='config_missing'?'尚未开通项目互动':snapshot?.state==='ready'||snapshot?.state==='sync_pending'?'已开通':'暂时无法确认状态'}</p>}
+    {loading?<p role="status">正在读取…</p>:<p role="status">{snapshot?.state==='profile_only'?'已配置资料，尚未开通项目互动':snapshot?.state==='config_missing'?'尚未开通项目互动':snapshot?.state==='ready'||snapshot?.state==='sync_pending'?'已开通':'暂时无法确认状态'}</p>}
     {snapshot?.repositoryAccess!=='installed'&&snapshot&&<p>仓库安装授权未确认，仅供读取。</p>}
     {!writes.authenticated&&!writes.checking&&<a href={loginHref(base+'/config/venture')}>登录 GitHub</a>}
     {recovery&&<><RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>reload()}/></>}

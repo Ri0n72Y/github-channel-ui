@@ -7,7 +7,7 @@ import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } fro
 import { paramsFor, pathFor, reply, readFailureDetails } from '../../github-access/server/_repository-access.mjs'
 import { decodeConfigFile, readPages, snapshotId } from './_repo-config-preview.mjs'
 import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
-import { parseVentureConfig, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
+import { parseVentureConfig, parseVentureDocument, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
 import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
@@ -195,12 +195,14 @@ export async function capability(args,actor,current){
     deny('默认分支保护状态或 HEAD 无法核验',409,'protection_unknown')
   const rules=await readBranchRules({...args,branch:current.branch})
   const protectedBranch=selected.protected||rules.length>0
+  // Profile reading precedes its explicitly authorized write and initialization paths.
+  const profileOnly=current.state==='profile_only'
   return {state:'ready',user:actor.user,branch:current.branch,branchHead:current.headSha,
-    protectedBranch,canSaveConfig:actor.userPermissions.admin&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
-    canInitialize:actor.userPermissions.admin&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
-    canPublish:actor.userPermissions.admin&&actor.appPermissions.issues==='write',
-    canCreateLabels:actor.userPermissions.admin&&actor.appPermissions.issues==='write',
-    canRemoveLabels:actor.userPermissions.admin&&actor.appPermissions.issues==='write',
+    protectedBranch,canSaveConfig:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canInitialize:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canPublish:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write',
+    canCreateLabels:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write',
+    canRemoveLabels:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write',
     userPermissions:actor.userPermissions,appPermissions:actor.appPermissions}
 }
 async function inspectIssue(args,number){
@@ -582,11 +584,11 @@ async function summary(args,access,read){
       if(text===null)return {implemented,state:'invalid_config'}
       let result
       try{result=parse(text)}catch{return {implemented,state:'invalid_config'}}
-      return {implemented,state:result?.state==='invalid_config'?'invalid_config':'ready'}
+      return {implemented,state:result?.state==='invalid_config'?'invalid_config':result?.state==='profile_only'?'profile_only':'ready'}
     }catch(error){return {implemented,state:'error',...readFailureDetails(error)}}
   }
   const [venture,labourchain,topic]=await Promise.all([
-    module(VENTURE_FILE,text=>parseVentureConfig(text,args.owner,args.repo),true),
+    module(VENTURE_FILE,text=>parseVentureDocument(text,args.owner,args.repo),true),
     module('labourchain.config.yaml',parseConfigNamespaces,false),
     module('topics.config.yaml',parseTopicYaml,true)
   ])

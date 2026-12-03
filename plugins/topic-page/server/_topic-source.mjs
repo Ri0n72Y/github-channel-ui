@@ -3,7 +3,7 @@ import {isGitHubRateLimited,rateLimitHeaders} from '../../github-access/server/_
 import { github, repoPath, publicRepository, TopicFetchError } from './_topic.mjs'
 import { parseTopicYaml, validTopicRepository } from '../src/domain.mjs'
 import { createTopicReadCache } from '../src/topic-read-cache.mjs'
-import {parseVentureConfig,ventureImages,VENTURE_FILE,VENTURE_LIMIT} from '../../repo-home/src/venture-domain.mjs'
+import {parseVentureDocument,ventureImages,VENTURE_FILE,VENTURE_LIMIT} from '../../repo-home/src/venture-domain.mjs'
 import {readFailureDetails} from '../../github-access/server/_repository-access.mjs'
 
 const SHA = /^[a-f0-9]{40}$/i
@@ -152,8 +152,8 @@ export function createTopicSourceStore({fetcher=fetch,logger=console,now=Date.no
         if(!entry)return {state:'missing'}
         try{
           const text=await rawText(owner,repo,snapshot.headSha,VENTURE_FILE,entry,VENTURE_LIMIT,fetcher,'display')
-          const venture=parseVentureConfig(text,owner,repo)
-          if(venture.state!=='ready')return {state:'unavailable'}
+          const venture=parseVentureDocument(text,owner,repo)
+          if(venture.state!=='ready'&&venture.state!=='profile_only')return {state:'unavailable'}
           const banner=ventureImages(venture.config).banner
           return banner?{state:'configured',source:'venture',url:banner}:{state:'missing'}
         }catch(error){return {state:'unavailable',...readFailureDetails(error)}}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseVentureConfig,serializeVentureConfig,previewVentureImport,appendVentureMember,safeVentureCover,ventureImages,readVentureImageDraft,updateVentureImageDraft} from '../plugins/repo-home/src/venture-domain.mjs'
+import {parseVentureConfig,parseVentureDocument,serializeVentureProfile,serializeVentureConfig,previewVentureImport,appendVentureMember,safeVentureCover,ventureImages,readVentureImageDraft,updateVentureImageDraft} from '../plugins/repo-home/src/venture-domain.mjs'
 
 const parse=text=>parseVentureConfig(text,'sample','repo')
 const base='version: 1\nupdates: 12\nteam: []\n'
@@ -61,4 +61,21 @@ test('Venture explicit legacy import preserves members and channel only, never s
  assert.deepEqual(previewVentureImport(null,'namespaces:\n  channel: []\n'),{team:[],namespaces:{channel:[]}})
  assert.throws(()=>previewVentureImport('bad',null))
  assert.throws(()=>previewVentureImport(null,'bad'))
+})
+
+test('profile discriminator validates only the approved fields and cannot become interaction ready',()=>{
+ const profile={version:2,kind:'profile','display-name':'项目资料',description:'',banner:'https://example.test/banner.jpg',cover:'https://example.test/cover.webp'}
+ const doc=text=>parseVentureDocument(text,'sample','repo')
+ const yaml=serializeVentureProfile(profile,'sample','repo')
+ assert.deepEqual(doc(yaml),{state:'profile_only',config:profile})
+ assert.equal(parse(yaml).state,'invalid_config')
+ assert.throws(()=>serializeVentureConfig(profile,'sample','repo'))
+ assert.throws(()=>appendVentureMember(yaml,{name:'Bob'},'b','sample','repo'))
+ assert.equal(doc(base).state,'ready')
+ assert.equal(doc(null).state,'config_missing')
+ for(const text of [yaml+'team: []\n',yaml+'updates: 12\n',yaml+'namespaces: {}\n',yaml+'extra: true\n',
+  yaml+'kind: profile\n',yaml.replace('version: 2','version: 1'),yaml.replace('kind: profile','kind: unknown'),
+  'version: 2\nkind: profile\n',yaml.replace('项目资料','" "'),yaml.replace('https://example.test/banner.jpg','javascript:alert(1)'),
+  yaml+'---\n'+yaml,'version: 2\nkind: profile\ndisplay-name: &name X\n',yaml.replace('description: ""','description: '+ 'a'.repeat(66000))])
+  assert.equal(doc(text).state,'invalid_config',text.slice(0,100))
 })

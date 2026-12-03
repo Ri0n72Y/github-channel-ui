@@ -10,7 +10,7 @@ import styles from './ConfigPage.module.css'
 import DisplayBranchPreference from './DisplayBranchPreference'
 const modules=[{key:'venture',name:'项目互动',module:'Venture',description:'介绍、团队、频道与运营动态'},{key:'topic',name:'活动设置',module:'Topic',description:'活动与项目来源'}] as const
 const moduleIcons={venture:'M3 17l6-6 4 4 8-10M15 5h6v6',topic:'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4'} as const
-const states:Record<string,string>={ready:'已配置',config_missing:'尚未开通',invalid_config:'设置有误',error:'读取失败',sync_branch_missing:'默认分支不存在'}
+const states:Record<string,string>={ready:'已配置',config_missing:'尚未开通',profile_only:'已配置资料，尚未开通互动',invalid_config:'设置有误',error:'读取失败',sync_branch_missing:'默认分支不存在'}
 export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api:RepoConfigApi;owner:string;repo:string;labourchain?:boolean}){
  const base='/'+owner+'/'+repo
  const [summary,setSummary]=useState<ModuleSummary|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[recovery,setRecovery]=useState(''),[errorStatus,setErrorStatus]=useState(0)

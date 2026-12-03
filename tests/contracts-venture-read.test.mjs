@@ -76,6 +76,7 @@ test('Venture closed source keeps history; duplicate or mismatched comments fail
 test('project readiness reads only effective configuration and locked source metadata',async()=>{
  for(const [options,state,count] of [
    [{config:null},'config_missing',3],
+   [{config:file('version: 2\nkind: profile\ndisplay-name: Profile\n')},'profile_only',3],
    [{config:file('bad')},'invalid_config',3],
    [{current:null},'source_invalid',4],
    [{current:{...issue,locked:false}},'source_unlocked',4],
@@ -93,7 +94,7 @@ test('project readiness reads only effective configuration and locked source met
  }
 })
 test('ordinary issue list does not fetch discussions before readiness and excludes operations source',async()=>{
- for(const options of [{config:null},{current:{...issue,locked:false}},{}]){
+ for(const options of [{config:null},{config:file('version: 2\nkind: profile\ndisplay-name: Profile\n')},{current:{...issue,locked:false}},{}]){
    const f=fixture(options);let reads=0
    const handler=createIssuesHandler({readAccess:async()=>f.access,projectRead:f.read,githubGet:async()=>{
      reads++

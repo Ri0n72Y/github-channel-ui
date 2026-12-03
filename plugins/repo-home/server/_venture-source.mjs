@@ -2,7 +2,7 @@ import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
 import {IssueAccessError} from '../../github-access/server/_issue-access.mjs'
 import {readRepo,pathFor} from '../../github-access/server/_repository-access.mjs'
 import {decodeConfigFile} from '../../repo-config/server/_repo-config-preview.mjs'
-import {parseVentureConfig,VENTURE_FILE,VENTURE_LIMIT} from '../src/venture-domain.mjs'
+import {parseVentureDocument,VENTURE_FILE,VENTURE_LIMIT} from '../src/venture-domain.mjs'
 
 const SHA=/^[a-f\d]{40}$/i
 const NEXT=/<[^>]+>;\s*rel="next"/
@@ -34,7 +34,7 @@ export async function readVentureSource(access,owner,repo,{read=readRepo,metadat
   const data=result.data
   const text=data?.path===VENTURE_FILE&&data.size<=VENTURE_LIMIT&&!data.target&&!data.submodule_git_url?decodeConfigFile(data):null
   if(text===null)return {...identity,state:'invalid_config',error:'Venture 配置文件格式、路径或编码无效',configText:null}
-  return {...identity,fileSha:data.sha,configText:text,...parseVentureConfig(text,owner,repo)}
+  return {...identity,fileSha:data.sha,configText:text,...parseVentureDocument(text,owner,repo)}
 }
 export function sourceIssue(value,owner,repo,number){
   const html='https://github.com/'+owner+'/'+repo+'/issues/'+number

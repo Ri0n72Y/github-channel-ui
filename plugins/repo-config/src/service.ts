@@ -394,7 +394,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
     const parsed={} as ModuleSummary['modules']
     for(const name of ['venture','labourchain','topic'] as const){
       const item=responseObject(modules[name])
-      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error','sync_branch_missing'].includes(String(item.state)))throw Error('模块配置状态响应无效')
+      if(item.implemented!==(name!=='labourchain')||!['config_missing','ready','invalid_config','error','sync_branch_missing',...(name==='venture'?['profile_only']:[])].includes(String(item.state)))throw Error('模块配置状态响应无效')
       parsed[name]={implemented:item.implemented as boolean,state:item.state as string,...parseReadFailureDetails(item)}
     }
     if(actor!==undefined)for(const module of Object.values(parsed))noteReadRateLimit(request,scope(owner,repo,actor),module)

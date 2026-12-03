@@ -133,9 +133,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
   const cover=data?safeRepoTitleCover(data.effectiveBanner?.state==='configured'?data.effectiveBanner.url:projectReady?data.venture?.banner??coverUrl:undefined,owner,repo):null
   const activityPath=data?.activity?.state==='available'?resourcePath(owner,repo,'topic'):null
-  const displayName=data?.venture?.displayName??data?.repository.name??repo
+  const displayName=data?.profile?.displayName??data?.venture?.displayName??data?.repository.name??repo
   const projectMark=<span className={styles.projectMark} aria-hidden="true">{Array.from(displayName)[0]?.toUpperCase()??'?'}</span>
-  const intro=data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description
+  const intro=data?.profile?.description??data?.venture?.description??(data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description)
+  const readyIntro=data?.profile?.description??data?.venture?.description??data?.repository.description
   const initializePath=admin&&data?.venture?.state==='config_missing'?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
   const retryButton=<button type="button" onClick={retryHome}>重新读取</button>
@@ -194,7 +195,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
             <div className={styles.titleIdentity}>{projectMark}
-              <div className={styles.identityCopy}><h1>{displayName}</h1>{(data.venture?.description||data.repository.description)&&<p className={styles.titleIntro}>{data.venture?.description||data.repository.description}</p>}</div>
+              <div className={styles.identityCopy}><h1>{displayName}</h1>{readyIntro&&<p className={styles.titleIntro}>{readyIntro}</p>}</div>
             </div>
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
