@@ -535,23 +535,26 @@ test('Venture forbids legacy status writes and arbitrary sync branches at the re
 })
 
 const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
-async function importPreview(mock){
+async function importPreview(mock,state='config_missing'){
  const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
- const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,'config_missing');assert.ok(value.importPreview)
+ const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,state);assert.ok(value.importPreview)
  return value.importPreview
 }
-test('Venture initialization imports explicit main sources, creates and locks one Issue before default-branch config PUT',async()=>{
- const mock=mockFetcher({content:null,protected:false,legacy:true})
- const preview=await importPreview(mock)
- assert.deepEqual(preview.data,{team:[{id:'old-member',name:'Old Member'}],namespaces:{channel:['review']}})
- const payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
- const response=await submit(mock,payload);const result=await response.json()
- assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'sync_pending');assert.equal(result.issueNumber,22)
- assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
- checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
- const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
- assert.equal(parsed.state,'ready');assert.equal(parsed.config.version,2);assert.equal(parsed.config.banner,undefined);assert.equal(parsed.config.cover,undefined);assert.equal(parsed.config.updates,22);assert.deepEqual(parsed.config.team,preview.data.team);assert.deepEqual(parsed.config.namespaces,{channel:['review']})
- assert.ok(!mock.getMainContent().includes('status:'))
+test('Venture initialization preserves existing profile and legacy main data while creating and locking one Issue',async()=>{
+ const profileText='version: 2\nkind: profile\ndisplay-name: Project\ndescription: ""\n'
+ for(const content of [null,profileText]){
+  const mock=mockFetcher({content,protected:false,legacy:true,...(content===null?{}:{rootFiles:{}})})
+  const preview=await importPreview(mock,content===null?'config_missing':'profile_only')
+  assert.deepEqual(preview.data,{team:[{id:'old-member',name:'Old Member'}],namespaces:{channel:['review']}})
+  const payload={...savePayload,action:'initialize',expectedFileSha:content===null?null:mock.getFileSha(),operation,importId:preview.importId}
+  const response=await submit(mock,payload),result=await response.json()
+  assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'sync_pending');assert.equal(result.issueNumber,22)
+  assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
+  checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
+  const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
+  assert.equal(parsed.state,'ready')
+  assert.deepEqual(parsed.config,{version:2,updates:22,...preview.data,...(content===null?{}:{'display-name':'Project',description:''})})
+ }
 })
 test('Venture lock or unknown create interruption resumes only the verified original Issue, never creates a second Issue',async()=>{
  for(const failure of [{lockFailure:true},{createUnknown:true}]){

@@ -4162,3 +4162,49 @@ test('MyProjectsList optional host path policy only restricts valid Public links
   assert.equal(links[0].rel,'noopener noreferrer')
  }finally{await j.app.close()}
 })
+
+test('Profile and README saves are independent and an uncertain README remains locked to its actor',async()=>{
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
+ const posts=[]
+ const api=createRepoConfigApi(async(address,init={})=>{
+  const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
+  if(url.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
+  assert.equal(url.pathname,'/api/repo-config')
+  if(init.method!=='POST'){
+   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
+   return Response.json({state:'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:true,canSaveConfig:false}},{headers:installedHeaders})
+  }
+  const body=JSON.parse(init.body);posts.push(body)
+  if(body.action==='save_profile'){
+   profileText='version: 2\nkind: profile\ndisplay-name: Edited\n';head='c'.repeat(40);profileSha='d'.repeat(40)
+   return Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:head,commitSha:head,fileSha:profileSha})
+  }
+  assert.equal(body.action,'save_readme')
+  return Response.json({state:'file_unknown',path:'README.md',branch:'main',outcomeUnknown:true,error:'response lost'})
+ })
+ const app=await mount('/sample/repo/config/venture?profile=1','/:owner/:repo/config/venture',Config,{api})
+ const field=id=>app.host.querySelector('#'+id),button=label=>buttonWith(app.host,label)
+ async function until(condition){for(let i=0;i<80&&!condition();i++)await act(async()=>{await new Promise(r=>setTimeout(r,10))});assert.ok(condition())}
+ async function click(label){const el=button(label);assert.ok(el&&!el.disabled,label);await act(async()=>el.click())}
+ try{
+  await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  await act(async()=>{input(field('profile-display-name'),'Edited');input(field('profile-readme'),'# Draft\n')})
+  await click('保存项目资料')
+  await until(()=>posts.length===1&&button('保存 README')&&!button('保存 README').disabled)
+  assert.equal(posts[0].action,'save_profile');assert.equal(posts[0].profile['display-name'],'Edited');assert.equal(posts[0].expectedFileSha,'b'.repeat(40))
+  assert.equal(readme,'# Original\n');assert.equal(field('profile-readme').value,'# Draft\n')
+  await click('保存 README');await until(()=>posts.length===2&&app.host.textContent.includes('写入结果待核查'))
+  assert.equal(posts[1].content,'# Draft\n');assert.equal(posts[1].expectedHeadSha,'c'.repeat(40))
+  assert.ok(button('保存 README').disabled)
+  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-readme',fixture:false}
+  assert.equal(readWriteCheck(scope).state,'pending')
+  actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  assert.doesNotMatch(app.host.textContent,/写入结果待核查/)
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>app.host.textContent.includes('写入结果待核查')&&button('保存 README'))
+  assert.ok(button('保存 README').disabled);assert.equal(posts.length,2);assert.equal(readWriteCheck(scope).state,'pending')
+ }finally{await app.close()}
+})
