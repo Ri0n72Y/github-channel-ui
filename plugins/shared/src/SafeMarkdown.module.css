@@ -60,3 +60,10 @@
 }
 .video a {color:var(--lc-link)}
 .invalid {color:var(--lc-error)}
+
+.floorVideo{margin:16px 0;max-width:100%;min-width:0}
+.floorVideo video,.floorVideo iframe{display:block;width:100%;max-width:100%;border:0;margin-top:8px;aspect-ratio:16/9;background:#000}
+.floorVideo iframe{min-height:200px}
+.floorVideo video{object-fit:contain;max-height:70vh}
+.mediaInput{display:grid;gap:6px;margin:8px 0;min-width:0}
+.mediaInput input{min-width:0;max-width:100%}

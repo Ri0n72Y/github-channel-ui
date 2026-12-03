@@ -5,6 +5,8 @@ import {anonymousVentureActor,useVentureWrites} from '../../shared/src/useVentur
 import {LocalTime,ExternalIcon,RefreshIcon} from '../../shared/src/Presentation'
 import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot} from '../../repo-config/src/service'
 import {SafeMarkdown} from './SafeMarkdown'
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
+import {FloorMediaInput} from '../../shared/src/FloorMediaInput'
 import type {RepoFeedPage} from './service'
 import styles from './RepoHome.module.css'
 const kinds=['venture-update'] as const
@@ -34,7 +36,7 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
  const record=writes.records['venture-update'],locked=record?.state==='pending'
  const allowed=ready&&writes.ready&&cap?.repositoryAccess==='installed'&&cap.capability?.canPublish===true&&ctx&&ctx.branch===feed?.branch&&ctx.expectedHeadSha===feed?.headSha&&ctx.expectedFileSha===feed?.fileSha
  async function publish(){
-   if(!allowed||!ctx||!feed?.issue||locked||!draft.trim()||draft.length>20000||writes.pending)return
+   if(!allowed||!ctx||!feed?.issue||locked||!draft.trim()||draft.length>20000||mediaProblem(draft,'venture-update')||writes.pending)return
    if(!window.confirm('发布这条项目动态？内容将公开。'))return
    const number=feed.issue.number,source='https://github.com/'+owner+'/'+repo+'/issues/'+number
    const job=writes.begin('venture-update',{state:'pending',issueNumber:number,source});if(!job)return
@@ -61,10 +63,10 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
   {currentReceipt&&<p><a href={currentReceipt.url} target="_blank" rel="noopener noreferrer">查看原文</a></p>}
   {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次发布来源</a></p>}
   {locked&&<div role="alert"><p>{currentReceipt?'发布已确认，本地核查记录保存失败。':'上次发布结果未知，请核查原 Issue，禁止重复提交。'}</p><button disabled={!admin||writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查，确认允许手动再次提交？')&&writes.clear('venture-update'))writes.refresh()}}>已核查，解除锁定</button></div>}
-  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">发布动态（支持文字格式）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={writes.pending} onChange={e=>setDraft(e.target.value)}/><button type="submit" disabled={writes.pending||!draft.trim()}>发布动态</button></form>}
+  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">发布动态（支持文字格式）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={writes.pending} onChange={e=>setDraft(e.target.value)}/><FloorMediaInput key={writes.actor??'none'} body={draft} onChange={setDraft} context="venture-update" imageHelp disabled={writes.pending}/>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<button type="submit" disabled={writes.pending||!draft.trim()||!!mediaProblem(draft,'venture-update')}>发布动态</button></form>}
   <div className={styles.feed}>{feed?.items.map(item=><article className={styles.ventureEvent} key={item.id}><span className={styles.timelineAvatar} aria-hidden="true">{item.author?.charAt(0).toUpperCase()||'?'}</span><div className={styles.timelineBody}>
     <div className={styles.cardMeta}><strong>{item.author||'未知作者'}</strong><span>发布于 <LocalTime value={item.createdAt}/></span>{item.createdAt!==item.updatedAt&&<span>编辑于 <LocalTime value={item.updatedAt}/></span>}</div>
-    <SafeMarkdown body={item.body} article/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">查看原文 <ExternalIcon/></a></div>
+    <SafeMarkdown body={item.body} article mediaContext="venture-update"/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">查看原文 <ExternalIcon/></a></div>
   </article>)}</div>
   {feed&&['ready','closed'].includes(feed.state)&&!feed.items.length&&!loading&&!error&&<p>暂无项目动态。</p>}
  </section>

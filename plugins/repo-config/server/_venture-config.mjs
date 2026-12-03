@@ -10,6 +10,7 @@ import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
 import { parseVentureConfig, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
 import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
 
 const GH = 'https://api.github.com'
 const HEADERS = {
@@ -432,6 +433,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
 async function publish(args,body,actor,cap,current){
   if(!cap.canPublish||current.state!=='ready'||body.issueNumber!==current.config.updates)deny('运营发布权限或配置来源未确认',403,'permission_denied')
   if(typeof body.content!=='string'||!body.content.trim()||body.content.length>20000)deny('动态正文须为1–20000字')
+  const mediaError=mediaProblem(body.content,'venture-update');if(mediaError)deny(mediaError,400,'rejected')
   const issue=await requireSourceIssue(args,current.config.updates,{open:true})
   const latest=await currentSource({...args,actor});assertBase(body,latest)
   await requireSourceIssue(args,issue.number,{open:true})

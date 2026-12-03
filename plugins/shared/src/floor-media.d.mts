@@ -1,0 +1,9 @@
+export type MediaContext='issue-floor'|'venture-update'
+export type VideoSource={kind:'direct'|'embed';href:string;src:string}|{kind:'link';href:string}
+export type MediaNode={kind:'image'|'video'|'unsupported';start:number;end:number;alt?:string;url?:string;href?:string|null;source?:VideoSource|null}
+export function safeFloorMedia(value:unknown):string|null
+export function videoSource(value:unknown):VideoSource|null
+export function analyzeFloorMedia(body:string):{nodes:MediaNode[];tooLong:boolean}
+export function mediaProblem(body:string,context:MediaContext):string
+export function selectedMedia(body:string,context:MediaContext):{text:string;selected:MediaNode[];omitted:boolean;tooLong:boolean}
+export function insertFloorMedia(body:string,kind:'image'|'video',value:string,context:MediaContext,replaceImages?:boolean):{body?:string;error?:string;confirm?:boolean}

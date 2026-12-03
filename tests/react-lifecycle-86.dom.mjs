@@ -2159,6 +2159,60 @@ test('shared Markdown renders supported syntax and rejects executable markup and
  }finally{await app.close()}
 })
 
+test('floor players are user-activated, suppress historical mixed media and keep ordinary Markdown unchanged',async()=>{
+ const {SafeMarkdown}=await server.ssrLoadModule('/plugins/shared/src/SafeMarkdown.tsx')
+ const image='![poster](https://cdn.example.test/p.png)',direct='@[video](https://cdn.example.test/a.mp4)',unknown='@[video](https://example.test/watch)',yt='@[video](https://youtu.be/dQw4w9WgXcQ)'
+ const body='start\n\n'+image+'\n\n> '+unknown+'\n\n- '+direct+'\n\n'+yt+'\n\nend'
+ const app=await mount('/','/',SafeMarkdown,{body,mediaContext:'issue-floor'})
+ try{
+  assert.equal(app.host.querySelector('video,iframe,img'),null)
+  assert.match(app.host.textContent,/start[\s\S]*end/)
+  assert.equal(app.host.querySelectorAll('[aria-label="楼层视频"]').length,1)
+  await act(async()=>buttonWith(app.host,'播放视频（外部来源）').click())
+  const v=app.host.querySelector('video')
+  assert.equal(v.getAttribute('src'),'https://cdn.example.test/a.mp4');assert.ok(v.controls);assert.equal(v.autoplay,false);assert.equal(v.getAttribute('preload'),'none')
+  assert.equal(app.host.querySelector('img,iframe'),null)
+  await act(async()=>v.dispatchEvent(new Event('error')))
+  assert.equal(app.host.querySelector('video,img'),null);assert.match(app.host.textContent,/视频加载失败/)
+  assert.ok(app.host.querySelector('a[href="https://cdn.example.test/a.mp4"]'))
+ }finally{await app.close()}
+ for(const [props,images,players] of [
+   [{body:image+'\n'+image,mediaContext:'issue-floor'},2,0],
+   [{body:image+'\n'+image,mediaContext:'venture-update'},1,0],
+   [{body:unknown+'\n'+image,mediaContext:'issue-floor'},0,1],
+   [{body:'@[video](http://example.test/a.mp4)\n'+image,mediaContext:'issue-floor'},1,0],
+   [{body:yt+'\n'+image,mediaContext:'issue-floor',compact:true},0,0],
+   [{body:yt+'\n'+image},1,0],
+   [{body:'\x60'+image+'\x60\n\n\x60\x60\x60\n'+yt+'\n\x60\x60\x60',mediaContext:'issue-floor'},0,0],
+ ]){
+  const view=await mount('/','/',SafeMarkdown,props)
+  try{assert.equal(view.host.querySelectorAll('img').length,images);assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,players);assert.equal(view.host.querySelector('video,iframe'),null)}finally{await view.close()}
+ }
+ const embed=await mount('/','/',SafeMarkdown,{body:yt,mediaContext:'venture-update'})
+ try{
+  await act(async()=>buttonWith(embed.host,'播放视频（外部来源）').click())
+  const frame=embed.host.querySelector('iframe')
+  assert.equal(frame.getAttribute('src'),'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=0&playsinline=1')
+  assert.equal(frame.getAttribute('sandbox'),'allow-scripts allow-same-origin')
+  assert.equal(frame.getAttribute('referrerpolicy'),'strict-origin-when-cross-origin')
+  await act(async()=>buttonWith(embed.host,'关闭播放器').click());assert.equal(embed.host.querySelector('iframe'),null)
+ }finally{await embed.close()}
+ const {FloorMediaInput}=await server.ssrLoadModule('/plugins/shared/src/FloorMediaInput.tsx')
+ const {useState}=React
+ function Editor(){const [draft,setDraft]=useState('draft\n'+image);return h('form',null,h('textarea',{value:draft,readOnly:true}),h(FloorMediaInput,{body:draft,onChange:setDraft,context:'venture-update',imageHelp:true}))}
+ const editor=await mount('/','/',Editor,{})
+ const confirm=window.confirm
+ try{
+  const link=editor.host.querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]');assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'))
+  const initial=editor.host.querySelector('textarea').value
+  await act(async()=>input(editor.host.querySelector('input'),'https://cdn.example.test/a.mp4'))
+  window.confirm=()=>false;await act(async()=>buttonWith(editor.host,'添加视频链接').click());assert.equal(editor.host.querySelector('textarea').value,initial)
+  window.confirm=()=>true;await act(async()=>buttonWith(editor.host,'添加视频链接').click());assert.equal(editor.host.querySelector('textarea').value,'draft\n@[video](https://cdn.example.test/a.mp4)')
+  await act(async()=>input(editor.host.querySelector('input'),'https://cdn.example.test/p.png'));await act(async()=>buttonWith(editor.host,'添加图片链接').click())
+  assert.match(editor.host.textContent,/图片与视频不能同时提交/);assert.equal(editor.host.querySelector('textarea').value,'draft\n@[video](https://cdn.example.test/a.mp4)')
+ }finally{window.confirm=confirm;await editor.close()}
+})
+
 test('anonymous discussion is readable; confirmed reply length and empty body are enforced by the mounted page',async()=>{
  const long=replyComment(101,'长'.repeat(1500))
  for(const authorized of [false,true]){

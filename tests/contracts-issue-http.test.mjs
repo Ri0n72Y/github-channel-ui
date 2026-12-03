@@ -119,11 +119,11 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
     GITHUB_OAUTH_COOKIE_KEY: key })
   delete process.env.GITHUB_INSTALLATION_ID
   const cookie = sessionCookie('user-oauth-token', 3600, Buffer.from(key, 'base64url'),'https://example.test')
-  const request = (number=1,actorId=9) => productionRequest('https://example.test/api/github-issue-comment', {
+  const request = (number=1,actorId=9,body='Test comment') => productionRequest('https://example.test/api/github-issue-comment', {
     method: 'POST', headers: { origin: 'https://example.test',
       'content-type': 'application/json', 'x-labourchain-write': '1',
       cookie: SESSION_COOKIE + '=' + cookie.split('=')[1].split(';')[0] },
-    body: JSON.stringify({ owner: 'sample', repo: 'repo', number, body: 'Test comment', actorId }),
+    body: JSON.stringify({ owner: 'sample', repo: 'repo', number, body, actorId }),
   })
   try {
     let mock = fakeGitHub()
@@ -136,6 +136,10 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
       call.path === '/repos/sample/repo/issues/1/comments' &&
       call.auth === 'Bearer user-oauth-token'))
 
+    for(const body of ['![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<img src="https://cdn.example.test/x.png">']){
+      mock=fakeGitHub();globalThis.fetch=mock.fetcher
+      const rejected=await issuePost.fetch(request(1,9,body));assert.equal(rejected.status,400);assert.equal((await rejected.json()).outcomeUnknown,false);assert.ok(mock.calls.every(c=>c.method==='GET'||c.path.endsWith('/access_tokens')))
+    }
     for(const [options,number,status] of [[{},12,403],[{ready:false},1,409]]){
       mock=fakeGitHub(options);globalThis.fetch=mock.fetcher
       assert.equal((await issuePost.fetch(request(number))).status,status)

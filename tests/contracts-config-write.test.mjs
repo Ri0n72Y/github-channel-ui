@@ -530,7 +530,10 @@ test('Venture publication uses only the locked configured Issue and preserves un
   const mock=mockFetcher({protected:false,...options})
   const handler=createVentureConfigHandler({fetcher:mock.fetcher,publication:true})
   const payload={...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}
-  const wrong=await handler.fetch(http.post('/api/repo-feed',{...payload,issueNumber:1}));assert.ok(wrong.status>=400);assert.deepEqual(writes(mock.calls),[])
+  if(!Object.keys(options).length)for(const content of ['![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)','![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<video src="https://cdn.example.test/a.mp4">']){
+     const invalid=await handler.fetch(http.post('/api/repo-feed',{...payload,content}));assert.equal(invalid.status,400);assert.equal((await invalid.json()).outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
+   }
+   const wrong=await handler.fetch(http.post('/api/repo-feed',{...payload,issueNumber:1}));assert.ok(wrong.status>=400);assert.deepEqual(writes(mock.calls),[])
   const res=await handler.fetch(http.post('/api/repo-feed',payload)),data=await res.json()
   if(options.unlocked||options.closed||options.userPermissions){assert.ok(res.status>=400,JSON.stringify(data));assert.deepEqual(writes(mock.calls),[])}
   else{assert.equal(res.status,200,JSON.stringify(data));assert.equal(data.state,options.publishUnknown?'partial_failure':'published');checkWrites(mock,[['POST',BASE+'/issues/12/comments']]);if(options.publishUnknown)assert.equal(data.outcomeUnknown,true);else assert.equal(data.comment.url,'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91')}

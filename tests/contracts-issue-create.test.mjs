@@ -180,6 +180,9 @@ test('channel creation validates existing user permission, actual default branch
  }))
 
 test('ordinary discussion is permitted for a verified non-admin only after the project opens',async()=>withSession(async({request,mock})=>{
+ for(const body of ['![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','![x][ref]\n\n[ref]: https://cdn.example.test/x.png']){
+   const remote=mock({admin:false}),response=await issueCreate.fetch(request({body}));assert.equal(response.status,400);assert.equal((await response.json()).outcomeUnknown,false);assert.equal(remote.postCount(),0)
+ }
  for(const [options,status] of [[{admin:false},201],[{config:'missing'},409],[{source:{locked:false}},409]]){
   const remote=mock(options),response=await issueCreate.fetch(request())
   assert.equal(response.status,status);assert.equal(remote.postCount(),status===201?1:0)
