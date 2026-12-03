@@ -325,15 +325,32 @@ test('Topic registered settings route clears old draft and aborts previous metad
 test('public Topic introduction uses measured overflow, safe Markdown and no implicit management or media read',async()=>{
  const {createTopicPagePlugin}=await vite.ssrLoadModule('/plugins/topic-page/src/index.tsx')
  const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const media='https://example.test/intro.png'
  const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
   coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\n',
-  headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+  headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied'
- const api={reportAvailable:false,getSession:async()=>!!actor,getSessionActor:async()=>({authenticated:!!actor,actor,installation}),
-  getConfigCapability:async()=>{checks++;if(capability==='denied')throw Error('permission denied');return {target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'commit',canSave:true}},
-  getSnapshot:async()=>snapshot,getProjects:async()=>({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})}
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  assert.equal(init.method||'GET','GET')
+  if(u.pathname==='/api/github-session'){
+   const body=sessionWire(!!actor,actor)
+   if(body.authenticated)body.accountInstallation={state:installation}
+   return Response.json(body)
+  }
+  assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
+  if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  if(u.pathname==='/api/topic-projects'){
+   assert.equal(u.searchParams.get('head'),snapshot.headSha)
+   return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
+  }
+  assert.equal(u.pathname,'/api/topic-config');assert.equal(u.searchParams.get('capability'),'1')
+  assert.equal(Number(u.searchParams.get('actorId')),actor);checks++
+  if(capability==='denied')return Response.json({error:'permission denied'},{status:403})
+  return Response.json({state:'ready',target:'sample/repo',branch:'main',headSha:snapshot.headSha,fileSha:snapshot.configSha,mode:'commit',canSave:true,...(typeof capability==='object'?capability:{})})
+ })
  const runtime=await pluginRuntime([createTopicPagePlugin(api),createRepoConfigPlugin(undefined,{topicApi:api})])
  const view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/repo']},h(App,{ui:runtime.ui})))
  try{
@@ -372,13 +389,16 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))}
   actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null)
   installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null)
-  capability='allowed';await change();assert.equal(checks,2);assert.equal(gear().getAttribute('href'),'/sample/repo/config/topic')
+  for(const mismatch of [{target:'sample/other'},{branch:'other'},{headSha:'1a'.repeat(20)},{fileSha:null},{canSave:false}]){
+   const before=checks;capability=mismatch;await change();assert.equal(checks,before+1);assert.equal(gear(),null)
+  }
+  capability='allowed';await change();assert.equal(checks,7);assert.equal(gear().getAttribute('href'),'/sample/repo/config/topic')
   assert.equal(view.host.querySelector('textarea'),null)
-  actor=null;installation='unknown';await change();assert.equal(gear(),null);assert.equal(checks,2)
-  actor=1;installation='installed';await change();assert.equal(checks,3)
+  actor=null;installation='unknown';await change();assert.equal(gear(),null);assert.equal(checks,7)
+  actor=1;installation='installed';await change();assert.equal(checks,8)
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
-  assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,3);assert.equal(view.host.querySelector('textarea'),null)
-  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/Topic 配置/,'explicit settings capability');assert.equal(checks,4)
+  assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);assert.equal(view.host.querySelector('textarea'),null)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/Topic 配置/,'explicit settings capability');assert.equal(checks,9)
  }finally{await view.close();await runtime.dispose()}
 })
 

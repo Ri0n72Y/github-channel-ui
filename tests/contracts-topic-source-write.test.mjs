@@ -38,7 +38,7 @@ test('public search excludes private, malformed, mismatched and source candidate
 })
 
 function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
-  userPush=true,sha=null,actual='topic: labourchain\nwhitelist: true\n',
+  userPush=true,userMaintain=false,headSha='b'.repeat(40),sha=null,actual='topic: labourchain\nwhitelist: true\n',
   mismatch=false,prFailure=false,refDenied=false,rulesFailure=false,readbackFailure=null,revoked=false,notMember=false,defaultBranch='main',personalStatus=200,actorId=42,login='sample'}={}){
   const calls=[]
   const base=ROOT
@@ -66,7 +66,7 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
     if(path==='/user')return reply(200,{id:actorId,login,type:'User'})
     if(path===base&&method==='GET')return reply(200,{
       id:50,private:false,full_name:'sample/repo',default_branch:defaultBranch,owner:{login:'sample',type:'User'},
-      permissions:{push:userPush}})
+      permissions:{push:userPush,maintain:userMaintain}})
     if(path===base+'/branches/'+defaultBranch){
       if(savedByBranch.has('main')&&readbackFailure?.stage==='branch'){
         if(readbackFailure.type==='network')throw Error('timed out')
@@ -75,7 +75,7 @@ function configMock({protectedBranch=false,appWrite=true,appPrWrite=true,
           readbackFailure.status===429?{'x-ratelimit-remaining':'0'}:{})
       }
       return reply(200,{name:defaultBranch,
-        protected:protectedBranch,commit:{sha:mismatch?'d'.repeat(40):'b'.repeat(40)}})
+        protected:protectedBranch,commit:{sha:mismatch?'d'.repeat(40):headSha}})
     }
     if(path.startsWith(base+'/branches/labourchain%2Ftopic-'))return reply(200,{
       name:decodeURIComponent(path.split('/').slice(-1)[0]),
@@ -317,14 +317,14 @@ test('protected Topic edits remain pending, reuse the same open PR, and isolate 
 })
 
 test('explicit Topic config capability is read-only, exact target and actual default branch, and fails closed',async()=>{
- for(const [args,status,mode] of [[{},200,'commit'],[{protectedBranch:true},200,'pr'],[{protectedBranch:true,appPrWrite:false},403],[{appWrite:false},403],[{userPush:false},403],[{notMember:true},403],[{revoked:true},403],[{rulesFailure:true},403]]){
+ for(const [args,status,mode] of [[{},200,'commit'],[{userPush:false,userMaintain:true,headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',sha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf'},200,'commit'],[{protectedBranch:true},200,'pr'],[{protectedBranch:true,appPrWrite:false},403],[{appWrite:false},403],[{userPush:false},403],[{notMember:true},403],[{revoked:true},403],[{rulesFailure:true},403]]){
   const mock=configMock(args),invalidated=[]
   const endpoint=createTopicConfigEndpoint({fetcher:mock.fetcher,invalidate:(...args)=>invalidated.push(args)})
   const headers=new Headers({cookie:http.post('/api/topic-config',{}).headers.get('cookie')})
   const response=await endpoint.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers}))
   assert.equal(response.status,status,JSON.stringify(args))
   assert.equal(response.headers.get('cache-control'),'no-store')
-  if(status===200)assert.deepEqual(await response.json(),{state:'ready',target:'sample/repo',branch:'main',headSha:'b'.repeat(40),fileSha:null,mode,canSave:true})
+  if(status===200)assert.deepEqual(await response.json(),{state:'ready',target:'sample/repo',branch:'main',headSha:args.headSha??'b'.repeat(40),fileSha:args.sha??null,mode,canSave:true})
   assert.ok(mock.calls.every(c=>c.method==='GET'))
   assert.equal(invalidated.length,0)
  }

@@ -209,7 +209,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   }
   async function getConfigCapability(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>{
     const data=responseObject(await read(request,'/api/topic-config?'+query(route)+'&capability=1&actorId='+actorId,signal,'topic-config:'+actorId+':'+sourceKey(route)))
-    if(data.state!=='ready'||data.canSave!==true||typeof data.target!=='string'||data.target.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||typeof data.branch!=='string'||!data.branch||typeof data.headSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.headSha)||data.fileSha!==null&&(typeof data.fileSha!=='string'||!/^[a-f\\d]{40}$/i.test(data.fileSha))||data.mode!=='pr'&&data.mode!=='commit')throw topicError('Topic 管理能力响应无效',502)
+    if(data.state!=='ready'||data.canSave!==true||typeof data.target!=='string'||data.target.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||typeof data.branch!=='string'||!data.branch||typeof data.headSha!=='string'||!/^[a-f0-9]{40}$/i.test(data.headSha)||data.fileSha!==null&&(typeof data.fileSha!=='string'||!/^[a-f0-9]{40}$/i.test(data.fileSha))||data.mode!=='pr'&&data.mode!=='commit')throw topicError('Topic 管理能力响应无效',502)
     return {target:data.target,branch:data.branch,headSha:data.headSha,fileSha:data.fileSha,mode:data.mode,canSave:true}
   }
   async function getReportTarget(route:TopicRoute,signal:AbortSignal,actorId:number){
