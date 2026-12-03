@@ -14,6 +14,7 @@ import VentureSettingsFields from './VentureSettingsFields'
 const kinds=['venture-init','venture-config','venture-channel-sync'] as const
 const locked=(r:WriteCheck|null|undefined)=>!!r&&r.state!=='confirmed'
 const message=(e:unknown)=>e instanceof Error?e.message:'Venture 请求失败'
+type SaveReadback={key:string;config:VentureConfig;fileSha?:string}
 export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:RepoConfigApi;owner:string;repo:string;helpHref?:string;fixture?:boolean}){
   const base='/'+owner+'/'+repo,github='https://github.com/'+owner+'/'+repo
   const [channelName,setChannelName]=useState('')
@@ -24,7 +25,10 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const [confirmed,setConfirmed]=useState(false),[issue,setIssue]=useState(''),[imported,setImported]=useState<ConfigSnapshot|null>(null),[importLoading,setImportLoading]=useState(false)
   const readAbort=useRef<AbortController|null>(null),importAbort=useRef<AbortController|null>(null),dirty=useRef(false),discardOnSuccess=useRef(false),draftBase=useRef<{head?:string;file?:string|null;branch?:string}|null>(null)
   const live=useRef(draft);live.current=draft
-  const lastSave=useRef<{actor:number;config:VentureConfig;fileSha?:string}|null>(null)
+  // Unmatched save evidence belongs to this mounted page, not to the draft or success message.
+  const pendingReadbacks=useRef(new Map<string,SaveReadback>())
+  const lastSave=useRef<SaveReadback|null>(null)
+  const readbackKey=(actor:number,branch:string)=>JSON.stringify([owner.toLowerCase(),repo.toLowerCase(),actor,branch])
   const savedDraft=useRef<{actor:number;draft:VentureSettingsDraft;head?:string;file?:string|null;branch?:string}|null>(null)
   const writes=useVentureWrites(api.getAppSession,owner,repo,kinds,fixture,actor=>{
     if(actor&&dirty.current&&live.current)savedDraft.current={actor,draft:live.current,head:draftBase.current?.head,file:draftBase.current?.file,branch:draftBase.current?.branch}
@@ -38,6 +42,14 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     void api.get(owner,repo,abort.signal,undefined,writes.actor??undefined).then(value=>{
       if(abort.signal.aborted)return
       if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
+      const readContext=writes.actor?ventureContext(value,writes.actor):null
+      if(readContext?.expectedFileSha){
+        const key=readbackKey(readContext.actorId,readContext.branch),pending=pendingReadbacks.current.get(key)
+        const actual=parseVentureConfig(value.configText??null,owner,repo)
+        if(pending&&actual.state==='ready'&&(!pending.fileSha||pending.fileSha===readContext.expectedFileSha)&&changedSettings(pending.config,actual.config).length===0){
+          pendingReadbacks.current.delete(key);lastSave.current=pending
+        }
+      }
       setSnapshot(value)
       const previous=savedDraft.current
       const incoming=readSettingsDraft(value.configText??null,owner,repo)
@@ -60,7 +72,8 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   if(draft)try{prepared=prepareSettingsDraft(draft,owner,repo)}catch(e){validationError=message(e)}
   const changedGroups=effective.state==='ready'&&prepared?changedSettings(effective.config,prepared.config):[]
   const changed=!!draft&&(effective.state!=='ready'||!prepared||changedGroups.length>0)
-  const saved=!!lastSave.current&&lastSave.current.actor===writes.actor&&effective.state==='ready'&&!loading&&!!snapshot&&!!context?.expectedFileSha&&(!lastSave.current.fileSha||lastSave.current.fileSha===snapshot.fileSha)&&changedSettings(lastSave.current.config,effective.config).length===0
+  const currentReadbackKey=context?readbackKey(context.actorId,context.branch):null
+  const saved=!!lastSave.current&&lastSave.current.key===currentReadbackKey&&effective.state==='ready'&&!loading&&!!context?.expectedFileSha&&(!lastSave.current.fileSha||lastSave.current.fileSha===context.expectedFileSha)&&changedSettings(lastSave.current.config,effective.config).length===0
   const downgrade=effective.state==='ready'&&effective.config.version===2&&draft?.version===1
   const formAllowed=effective.state==='ready'&&snapshot?.state!=='invalid_config'&&cap?.canSaveConfig===true&&!!context?.expectedFileSha&&!!draft
   const formDisabled=blocked||anyLock||!formAllowed||downgrade
@@ -71,7 +84,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const channels=draft?draftChannels(draft):undefined
   const plan=snapshot?.plan
   const canSave=formAllowed&&!formDisabled&&changed&&!!prepared&&snapshot?.configText!=null
-  const channelReadbackReady=(!lastSave.current||saved)&&!!context?.expectedFileSha
+  const channelReadbackReady=!!context?.expectedFileSha&&!!currentReadbackKey&&!pendingReadbacks.current.has(currentReadbackKey)
   const canSync=channelReadbackReady&&snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
   function reload(discard=false){
     if(writes.pending||loading)return
@@ -163,7 +176,10 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         ...(operation?{operation,defaultBranch:context.branch}:{}),...((next.issueNumber??initial.issueNumber)?{issueNumber:next.issueNumber??initial.issueNumber}:{})}
       if(!writes.persist(job,record)){setSnapshot(s=>s?{...s,capability:undefined}:s);return}
       setResult(next)
-      if(kind==='venture-config'&&record.state==='confirmed'&&prepared)lastSave.current={actor:context.actorId,config:prepared.config,fileSha:next.fileSha}
+      if(kind==='venture-config'&&record.state==='confirmed'&&prepared){
+        const key=readbackKey(context.actorId,context.branch)
+        pendingReadbacks.current.set(key,{key,config:prepared.config,fileSha:next.fileSha});lastSave.current=null
+      }
       if(kind==='venture-channel-sync')lastSave.current=null
       if(next.state==='partial_failure'){setSnapshot(s=>s?{...s,capability:undefined}:s)}
       else if(next.state!=='awaiting_pr_merge'){dirty.current=false;setRevision(n=>n+1)}
@@ -189,6 +205,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {kind==='venture-init'&&record.state==='pending'&&writes.canUseApp&&record.operation&&!record.issueNumber&&<p><a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a></p>}
     {kind==='venture-init'&&record.state==='pending'&&!writes.canUseApp&&<p>原默认分支：{record.defaultBranch} · <a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a>{!record.issueNumber&&api.checkOriginalInitialization&&<button type="button" disabled={writes.checking||writes.pending||!!writes.error} onClick={()=>void checkStoredInitialization()}>核查原初始化</button>}。核查不会创建 Issue 或解除原操作锁；恢复初始化仍需安装 APP。</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
+    {saved&&!result&&<p role="status">设置已保存</p>}
     {result&&<div role="status"><p>{saved?'设置已保存':result.state==='operation_found'?'已找到原动态发布位置，请确认继续开通':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?(result.issueNumber?'项目动态发布位置已建立，开通尚未完成':'操作尚未全部完成，请核查'):result.state==='sync_pending'?'设置已提交，请核对频道变更':result.state==='ready'?'操作已确认，请核对重新读取的设置':'操作已提交，请重新读取确认'}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看修改</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看动态发布位置</a>}</p>{result.failed?.map((failure,index)=><p key={index}>{failure.name?.replace(/^channel:/,'')??failure.label?.replace(/^channel:/,'')??(failure.number?'讨论 #'+failure.number:'操作失败')}：{failure.error}{failure.retryAfter?' 请至少等待 '+failure.retryAfter+' 秒后重试。':''}</p>)}</div>}
     {snapshot?.state==='sync_branch_missing'&&<p role="alert">项目默认分支不存在。请 <a href={github+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。分支修正前不能开通项目互动。</p>}
     {snapshot&&['source_invalid','source_unlocked','error'].includes(snapshot.state)&&<p role="alert">项目动态发布位置异常：{snapshot.error||'当前来源无法核验'}。请 <a href={github} target="_blank" rel="noreferrer">在 GitHub 检查设置与运营记录</a>，修复后重新读取。</p>}
@@ -212,7 +229,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       {!plan?<p role="status">暂时无法确认频道变更，请重新读取。</p>:plan.hasChanges&&<div className={styles.planGroup}>
         <p>{changed?'请先保存设置，实际生效后再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
         {plan.createLabels.map(label=>cap?.canCreateLabels===true&&<button key={label.name} disabled={!canCreateOnly(label.name)} onClick={()=>void execute('venture-channel-sync',false,label.name)}>启用频道 {label.name.slice(8)}</button>)}
-        {plan.requiresConfirmation&&cap?.canRemoveLabels===true&&<><details className={styles.secondaryDetails}><summary>查看受影响的讨论</summary><p>将从 {plan.impact.issues} 条讨论中移除 {plan.impact.removals} 项频道关联，讨论内容及其他频道不会删除。</p><ul>{plan.removeIssueLabels.map(x=><li key={x.number}><a href={github+'/issues/'+x.number} target="_blank" rel="noreferrer">讨论 #{x.number}</a>：{x.labels.map(label=>label.replace(/^channel:/,'')).join('、')}</li>)}</ul></details><label className={styles.confirm}><input type="checkbox" checked={confirmed} disabled={blocked||anyLock||changed} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述频道关联</label></>}
+        {plan.requiresConfirmation&&cap?.canRemoveLabels===true&&<><details className={styles.secondaryDetails}><summary>查看受影响的讨论</summary><p>将从 {plan.impact.issues} 条讨论中移除 {plan.impact.removals} 项频道关联，讨论内容及其他频道不会删除。</p><ul>{plan.removeIssueLabels.map(x=><li key={x.number}><a href={github+'/issues/'+x.number} target="_blank" rel="noreferrer">讨论 #{x.number}</a>：{x.labels.map(label=>label.replace(/^channel:/,'')).join('、')}</li>)}</ul></details><label className={styles.confirm}><input type="checkbox" checked={confirmed} disabled={blocked||anyLock||changed||!channelReadbackReady} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述频道关联</label></>}
         {(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&<button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}>应用频道变更</button>}
       </div>}
     </section>}

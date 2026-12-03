@@ -472,9 +472,9 @@ test('Config combined form save retains all fields; definitive rejection and mai
  window.sessionStorage.clear()
  const missing='version: 1\nupdates: 12\nteam: []\n'
  const blankPlan={createLabels:[],removeIssueLabels:[],impact:{definitions:0,issues:0,removals:0},hasChanges:false,requiresConfirmation:false}
- let current={...configSnapshot(missing),plan:blankPlan},readOverride=null,submitted,saves=0
+ let current={...configSnapshot(missing),plan:blankPlan},readOverride=null,submitted,saves=0,readActor=123
  const sha=n=>n.repeat(40),preview='d'.repeat(64)
- const readback=await configJourney({read:()=>readOverride?readOverride():Response.json(current),write:entry=>{
+ const readback=await configJourney({session:()=>({authenticated:true,user:{id:readActor,login:'fixture-operator'},accountInstallation:{state:'installed'}}),read:()=>readOverride?readOverride():Response.json({...current,capability:{...current.capability,user:{...current.capability.user,id:readActor}}}),write:entry=>{
   if(entry.body.action==='sync_labels')return Response.json({state:'ready',createdLabels:[],removedAssociations:[{number:12,label:'channel:obsolete'}]})
   submitted=entry.body.content;saves++
   return Response.json({state:'sync_pending',commitSha:sha(saves===1?'e':'9'),fileSha:sha(saves===1?'f':'8')})
@@ -492,7 +492,11 @@ test('Config combined form save retains all fields; definitive rejection and mai
   current={...current,headSha:sha('e'),fileSha:sha('f'),configText:submitted}
   readOverride=null;first.resolve(Response.json(current));await flush()
   assert.equal(success(),true);assert.equal(readback.posts().length,1)
-  await act(async()=>button('设置频道').click())
+  // Observe a real managed channel before the next save; the older plan can legitimately create review.
+  current={...configSnapshot(submitted+'namespaces:\n  channel: [review]\n'),headSha:sha('6'),fileSha:sha('7')}
+  await refresh()
+  assert.ok(!button('启用频道 review').disabled)
+  await act(async()=>button('移除频道 review').click())
   await act(async()=>input(host.querySelector('#venture-description'),'profile and empty channels'))
   const second=deferred();readOverride=()=>second.promise
   await act(async()=>button('保存设置').click());await flush()
@@ -501,10 +505,25 @@ test('Config combined form save retains all fields; definitive rejection and mai
   assert.equal(success(),false);assert.equal(button('应用频道变更'),undefined)
   second.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
   assert.match(host.textContent,/GitHub temporarily unavailable/);assert.equal(success(),false)
-  readOverride=null;current={...configSnapshot(current.configText),headSha:sha('e'),fileSha:sha('f')}
+  readOverride=null
   await refresh()
-  assert.equal(success(),false);assert.ok(button('应用频道变更').disabled);assert.ok(button('启用频道 review').disabled)
+  const assertOldPlanBlocked=async()=>{
+   assert.equal(success(),false);assert.ok(button('应用频道变更').disabled);assert.ok(button('启用频道 review').disabled)
+   assert.ok(host.querySelector('input[type="checkbox"]').disabled)
+   await act(async()=>{button('启用频道 review').click();button('应用频道变更').click()})
+   assert.equal(readback.posts().length,2)
+  }
+  await assertOldPlanBlocked()
+  const recheck=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
+  await recheck();await assertOldPlanBlocked()
+  const oldDescription=host.querySelector('#venture-description').value
+  await act(async()=>input(host.querySelector('#venture-description'),'temporary edit'))
+  await act(async()=>input(host.querySelector('#venture-description'),oldDescription))
+  assert.ok(button('保存设置').disabled);await assertOldPlanBlocked()
+  // The other actor must not inherit the first actor's readback gate or success message.
+  readActor=124;await recheck();assert.equal(success(),false);assert.ok(!button('启用频道 review').disabled)
   assert.equal(readback.posts().length,2)
+  readActor=123;await recheck();await assertOldPlanBlocked()
   current={...configSnapshot(submitted),headSha:sha('9'),fileSha:sha('8'),snapshotId:preview,
    plan:{createLabels:[],removeIssueLabels:[{number:12,labels:['channel:obsolete']}],impact:{definitions:0,issues:1,removals:1},hasChanges:true,requiresConfirmation:true}}
   await refresh()
