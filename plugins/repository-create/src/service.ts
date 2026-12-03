@@ -1,6 +1,6 @@
 import {createActivityCreationApi} from './activity-creation-service'
 import {readSessionPayload,parseAppSession,type AccountInstallationState} from '../../github-access/src/access'
-import {browserRequest,readResponse,record,requestFailure,type RequestFn} from '../../shared/src/browser-http'
+import {browserRequest,readResponse,record,requestFailure,readRateLimitDetails,type RequestFn} from '../../shared/src/browser-http'
 import {validCreationActor,creationPath,validDescription,parseCreationReceipt,type CreationActor,type CreationReceipt} from './domain.mjs'
 export type CreationUser=CreationActor&{avatarUrl:string|null;installation:AccountInstallationState;actionUrl?:string}
 // Only the creation endpoint's explicit, consistent rejection contract can release a pending write.
@@ -42,7 +42,7 @@ export function createRepositoryCreateApi(request:RequestFn=browserRequest){
       if(data?.outcomeUnknown===false&&typeof state==='string'&&Object.hasOwn(rejectionStatus,state)&&
         rejectionStatus[state].includes(response.status)&&typeof data.error==='string'&&data.error.trim()&&
         Object.keys(data).every(key=>['error','state','outcomeUnknown'].includes(key)))
-        throw requestFailure(data.error,response.status,{state,outcomeUnknown:false})
+        throw requestFailure(data.error,response.status,{state,outcomeUnknown:false,...readRateLimitDetails(response)})
       throw unknownCreation()
     }
     const receipt=parseCreationReceipt(data?.repository,actor,name)

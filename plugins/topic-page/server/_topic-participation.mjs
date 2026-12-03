@@ -4,6 +4,7 @@ import { writeRequestBody } from '../../github-access/server/_issue-interaction.
 import { inspectInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
 import { personalRepositoryEvidence, personalRepositoryPage } from '../../github-access/server/_personal-repositories.mjs'
 import { readParticipationSource } from './_topic-source.mjs'
+import { TopicFetchError } from './_topic.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 import { creationPath,validCreationActor,validDescription,parseCreationReceipt } from '../../repository-create/src/domain.mjs'
 import { topicCreationPath } from '../../repo-issues/src/target.mjs'
@@ -26,6 +27,46 @@ class Denied extends Error{
   constructor(message,status=403,state='rejected',headers={},actionUrl){super(message);this.status=status;this.state=state;this.headers=headers;this.actionUrl=actionUrl}
 }
 const deny=(...args)=>{throw new Denied(...args)}
+// Only known domain errors cross the wire. Never expose arbitrary upstream text.
+function safeRejection(error){
+  const known=error instanceof Denied||error instanceof ProbeError||error instanceof TopicFetchError
+  const status=known&&Number.isInteger(error.status)&&error.status>=400&&error.status<=599?error.status:502
+  let state='rejected',message='活动核验请求未完成，请稍后重试。'
+  if(error instanceof Denied){
+    state=error.state||'rejected';message=error.message
+  }else if(error instanceof TopicFetchError){
+    const part=({config:'活动配置',whitelist:'活动登记名单',repository:'活动仓库',readme:'活动说明'})[error.stage]||'活动来源'
+    if(status===429){
+      state='rate_limited'
+      message=(error.message.startsWith('Raw CDN')?'Raw CDN':'GitHub API')+' 已限流，暂时无法读取'+part+'。'
+    }else if(status===422)message=part+'无效或无法完整核验，请联系活动管理者检查。'
+    else if(status===404||status===403)message='无法读取'+part+'，请联系活动管理者检查公开状态及配置。'
+    else if(status===409)message=part+'已变化，请重新读取活动后确认。'
+    else message=part+'读取失败，暂时无法核验。'
+  }else if(error instanceof ProbeError){
+    state=error.state||'rejected'
+    if(status===429)message='GitHub 账号或安装核验已限流。'
+    else if(status===401)message='GitHub 登录已失效，请重新登录。'
+    else if(state==='account_installation_required')message='请先在个人 GitHub 账号安装 APP。'
+    else if(state==='account_installation_suspended'||state==='installation_suspended')message='GitHub APP 安装已暂停。'
+    else if(state==='actor_changed')message='当前 GitHub 账号已变化，请重新核验。'
+    else if(state==='repo_access_required')message='当前项目尚未授权访问，请检查 APP 的仓库授权。'
+    else if(state==='repository_unavailable')message='项目不存在或已不公开。'
+    else if(status===403)message='GitHub 拒绝权限核验，请检查账号和 APP 授权。'
+    else if(status===409)message='项目路径已变化，请核实当前 GitHub 地址。'
+    else message='GitHub 账号、安装或项目权限暂时无法核验。'
+  }
+  const headers={}
+  if(status===429&&known){
+    const source=error.headers||error.rateLimitHeaders||{}
+    for(const name of ['Retry-After','X-RateLimit-Reset']){
+      const value=source[name]
+      if(typeof value==='string'&&/^\d{1,12}$/.test(value))headers[name]=value
+    }
+  }
+  return {status,body:{state,error:message,outcomeUnknown:false,
+    ...(error instanceof Denied&&error.actionUrl?{actionUrl:error.actionUrl}:{})},headers}
+}
 function parseTopics(value,response){
   const names=value?.names
   if(!Array.isArray(names)||names.length>20||names.some(n=>!topicName(n))||
@@ -232,17 +273,21 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           const created={state:'created',repository}
           try{
             const current=await fresh(p)
-            if(!same(stamp,sourceStamp(current))||clock()>=proof.exp)throw Error('source changed')
+            if(!same(stamp,sourceStamp(current)))deny('活动信息已更新，请重新确认',409,'source_changed')
+            if(clock()>=proof.exp)deny('确认已过期，请重新选择项目',403,'invalid_proof')
             const currentActor=await readPersonalActor(token,fetcher)
-            if(currentActor.id!==actor.id||currentActor.login.toLowerCase()!==actor.login.toLowerCase())throw Error('actor changed')
+            if(currentActor.id!==actor.id||currentActor.login.toLowerCase()!==actor.login.toLowerCase())deny('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
             const grant=await personal(currentActor)
             const chosen=await target(currentActor,token,grant,{targetOwner:repository.owner.login,targetRepo:repository.name,targetId:repository.id},current)
             const names=await readTopics(repoPath(chosen.owner,chosen.repo),token)
-            if(!names.includes(s.config.topic)&&names.length>=20)throw Error('topic limit')
+            if(!names.includes(s.config.topic)&&names.length>=20)deny('项目已有20个主题，无法添加',409,'topic_limit')
             return reply({...created,association:{state:'ready',sourceId:s.repository.id,topic:s.config.topic,names,
               proof:seal({...binding,targetId:repository.id,topics:hash(ordered(names)),exp:proof.exp},'topic-create-join',config.key)}},201)
-          }catch{
-            return reply({...created,association:{state:'not_ready'}},201)
+          }catch(error){
+            const failure=safeRejection(error)
+            return reply({...created,association:{state:'not_ready',reason:{...failure.body,status:failure.status,
+              ...(failure.headers['Retry-After']?{retryAfter:failure.headers['Retry-After']}:{ }),
+              ...(failure.headers['X-RateLimit-Reset']?{rateLimitReset:failure.headers['X-RateLimit-Reset']}:{ })}}},201,failure.headers)
           }
         }
         if(proof.targetId!==p.targetId)deny('新建项目身份不匹配',403,'invalid_proof')
@@ -283,9 +328,8 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false},names)
     }catch(error){
       if(issued)return reply({state:'unknown',error:'参与结果待确认。请先核查项目主题，避免重复提交。',outcomeUnknown:true},502)
-      const status=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:502
-      return reply({state:error instanceof Denied||error instanceof ProbeError?error.state||'rejected':'rejected',
-        error:error instanceof Denied?error.message:'暂时无法核实参与条件，请重试',outcomeUnknown:false,...(error instanceof Denied&&error.actionUrl?{actionUrl:error.actionUrl}:{})},status,error.headers||error.rateLimitHeaders||{})
+      const failure=safeRejection(error)
+      return reply(failure.body,failure.status,failure.headers)
     }
   }})
 }

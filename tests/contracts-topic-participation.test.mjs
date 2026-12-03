@@ -16,19 +16,20 @@ function getRequest(view,fields={},loggedIn=true){
   return productionRequest('https://labour.test'+root+'?'+new URLSearchParams({view,...source,...fields}),
     {headers:cookie?{cookie}:{}})
 }
-function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'],items,personalStatus=200,grant='write'}={}){
+function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'],items,personalStatus=200,grant='write',config}={}){
   const state={names:[...initial],grant,personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],creates:[],createMode:'ok',listed}
   const calls=[]
-  const fixture=topicReadFixture({config:'topic: labourchain\nwhitelist: '+whitelist+'\n',
+  const fixture=topicReadFixture({config:config??'topic: labourchain\nwhitelist: '+whitelist+'\n',
     projects:projects??(whitelist?{'registered.yml':'repository: member/project\n'}:{}),
     intercept:async(u,init)=>{
       const method=init.method||'GET',auth=init.headers?.Authorization,path=u.pathname
       calls.push({path,method,auth,search:u.search})
-      if(path==='/repos/sample/repo')return json({id:50,private:false,full_name:'sample/repo',default_branch:'main'})
+      if(path==='/repos/sample/repo')return state.mode==='source-rate'?json({},429,{'Retry-After':'17'}):json({id:50,private:false,full_name:'sample/repo',default_branch:'main'})
+      if(u.hostname==='raw.githubusercontent.com'&&path.endsWith('/topics.config.yaml')&&state.mode==='raw-rate')return new Response('not json',{status:429,headers:{'Retry-After':'19'}})
       if(path==='/user'){assert.equal(auth,'Bearer user-token');return json(state.actor)}
       if(path==='/users/member/installation'){
         http.assertApp(auth)
-        return state.personalStatus===200?json({id:17,account,suspended_at:null,permissions:{administration:state.grant}}):json({},state.personalStatus)
+        return state.personalStatus===200?json({id:17,account,suspended_at:null,permissions:{administration:state.grant}}):json({},state.personalStatus,state.personalStatus===429?{'Retry-After':'21'}:{})
       }
       if(path==='/user/repos'&&method==='POST'){
         assert.equal(auth,'Bearer user-token')
@@ -37,6 +38,10 @@ function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'
         if(state.createMode==='unknown')throw Error('controlled create transport loss')
         if(state.createMode==='bad201')return json({id:77},201)
         if(state.createMode==='revoked')state.grant='read'
+        if(state.createMode==='post-create-actor')state.actor={...account,id:43,login:'other'}
+        if(state.createMode==='post-create-installation')state.personalStatus=404
+        if(state.createMode==='post-create-rate')state.mode='raw-rate'
+        if(state.createMode==='rate')return json({},429,{'Retry-After':'23'})
         return json({...project,html_url:'https://github.com/member/project',visibility:'public',has_issues:true,default_branch:'develop'},201)
       }
       if(path==='/user/installations/17/repositories'){
@@ -192,6 +197,20 @@ test('activity create uses exact referer, current source, personal grant and pro
   const s=setup(opts),res=await activityPost(s,'preview_create_topic',change,referer)
   assert.equal(res.status,status,await res.clone().text());assert.deepEqual(s.state.creates,[]);assert.deepEqual(s.state.puts,[])
  }
+ const failures=[
+  [{config:'topic: invalid_topic\n'},'ok',422,/活动配置/],
+  [{whitelist:true,projects:{'bad.yml':'unknown: value\n'}},'ok',422,/活动登记名单/],
+  [{},'source-rate',429,/GitHub API 已限流/,'17'],
+  [{},'raw-rate',429,/Raw CDN 已限流/,'19'],
+  [{personalStatus:429},'ok',429,/账号或安装核验已限流/,'21']
+ ]
+ for(const [options,mode,status,message,retry] of failures){
+  const failed=setup(options);failed.state.mode=mode
+  const response=await activityPost(failed,'preview_create_topic'),body=await response.json()
+  assert.equal(response.status,status);assert.match(body.error,message);assert.equal(body.outcomeUnknown,false)
+  if(retry)assert.equal(response.headers.get('Retry-After'),retry)
+  assert.deepEqual(failed.state.creates,[]);assert.deepEqual(failed.state.puts,[])
+ }
  const s=setup(),proof=await activityPreview(s)
  for(const change of [{description:'changed'},{name:'other'},{actorId:43},{confirmed:false},{proof:'tampered'}]){
   const res=await activityPost(s,'create_topic_repository',{proof,confirmed:true,...change});assert.ok(res.status>=400,JSON.stringify(change))
@@ -217,12 +236,24 @@ test('activity creation real 201 and stable target proof precede independent ful
  assert.equal(s.state.creates.length,1)
 })
 test('activity creation rejection, unknown 201 or post-create grant revocation never authorize Topic write',async()=>{
- for(const [mode,status,state] of [['conflict',422,'name_conflict'],['unknown',502,'unknown'],['bad201',502,'unknown'],['revoked',201,'created']]){
+ for(const [mode,status,state] of [['conflict',422,'name_conflict'],['unknown',502,'unknown'],['bad201',502,'unknown'],['revoked',201,'created'],['post-create-rate',201,'created'],['post-create-actor',201,'created'],['post-create-installation',201,'created'],['rate',429,'rate_limited']]){
   const s=setup(),proof=await activityPreview(s);s.state.createMode=mode
   const result=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal(result.status,status,await result.clone().text())
   const data=await result.json();assert.equal(data.state,state);assert.equal(s.state.creates.length,1);assert.deepEqual(s.state.puts,[])
-  if(status===201){assert.equal(data.repository.id,77);assert.deepEqual(data.association,{state:'not_ready'})}
-  else{assert.equal(data.outcomeUnknown,mode!=='conflict');assert.equal(data.association,undefined)}
+  if(status===201){
+   assert.equal(data.repository.id,77);assert.equal(data.association.state,'not_ready')
+   const [reasonState,message]=({
+    revoked:['administration_required',/暂不支持为项目添加主题/],
+    'post-create-rate':['rate_limited',/Raw CDN 已限流/],
+    'post-create-actor':['actor_changed',/账号已变化/],
+    'post-create-installation':['account_installation_required',/安装 APP/]
+   })[mode]
+   assert.equal(data.association.reason.state,reasonState);assert.match(data.association.reason.error,message)
+   assert.equal(data.association.reason.outcomeUnknown,false);assert.equal(data.association.reason.status,mode==='post-create-rate'?429:403)
+   assert.equal(data.association.proof,undefined)
+   if(mode==='post-create-rate'){assert.equal(data.association.reason.retryAfter,'19');assert.equal(result.headers.get('Retry-After'),'19')}
+  }
+  else{assert.equal(data.outcomeUnknown,!['conflict','rate'].includes(mode));assert.equal(data.association,undefined);if(mode==='rate')assert.equal(result.headers.get('Retry-After'),'23')}
  }
 })
 test('activity association independently rejects changed Topics or grant and preserves unknown outcome on lost response',async()=>{

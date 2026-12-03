@@ -11,7 +11,7 @@ import {displayBranchKey} from '../../repo-home/src/service'
 import {parseTopicCreationPath,resourcePath} from '../../repo-issues/src/target.mjs'
 import {readmeFields} from '../../topic-page/src/domain.mjs'
 import type {TopicSnapshot} from '../../topic-page/src/service'
-import type {ActivityIntent} from './activity-creation-service'
+import {activitySessionInvalidated,creationFailureText,type ActivityIntent} from './activity-creation-service'
 import {topicParticipationScopes} from '../../shared/src/write-check'
 import {ExternalIcon,PublicIcon,RefreshIcon,CheckIcon,PlusIcon} from '../../shared/src/Presentation'
 import styles from './repository-create.module.css'
@@ -23,7 +23,6 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   const invalidActivity=!!(location.search||location.hash)&&!activityRoute
   const activityKey=activityRoute?activityPath:''
   const [source,setSource]=useState<TopicSnapshot|null>(null),[sourceError,setSourceError]=useState(''),[sourceRevision,setSourceRevision]=useState(0)
-  const [onlyCreate,setOnlyCreate]=useState(false)
   const [activityResult,setActivityResult]=useState<{receipt:CreationReceipt;message:string}|null>(null)
   const [phase,setPhase]=useState('')
   const sourceCurrent=useRef<TopicSnapshot|null>(null)
@@ -46,7 +45,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
     lastActor.current=null
     flight.current?.abort();flight.current=null;checkFlight.current?.abort();checkFlight.current=null
     setPending(false);setChecking(false);setName('');setDescription('');setNameError('');setError('')
-    setPermissionBlocked(false);setRecords([]);setStorageError('');setDiagnostic(null);setActivityResult(null);setPhase('');setOnlyCreate(false)
+    setPermissionBlocked(false);setRecords([]);setStorageError('');setDiagnostic(null);setActivityResult(null);setPhase('')
   })
   useEffect(()=>{
     if(!activityKey||!activityRoute)return
@@ -55,7 +54,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       if(c.signal.aborted)return
       if(value.configState!=='ready'||value.config?.topic!==activityRoute.topic||!value.repository.id||!Number.isSafeInteger(value.repository.id))throw Error('活动信息已变化，请返回活动重新进入')
       sourceCurrent.current=value;setSource(value)
-    }).catch(e=>{if(!c.signal.aborted)setSourceError(e instanceof Error?e.message:'无法读取活动')})
+    }).catch(e=>{if(!c.signal.aborted)setSourceError(creationFailureText(e))})
     return ()=>{c.abort();sourceCurrent.current=null}
   },[api,activityKey,sourceRevision])
   useEffect(()=>{
@@ -112,12 +111,12 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
   }
   async function submit(event:FormEvent){
     event.preventDefault()
-    if(!user||!canUseApp||session.current.current!==user||flight.current||storageError||locked||permissionBlocked||invalidActivity||activityRoute&&!onlyCreate&&!activityReady)return
+    if(!user||!canUseApp||session.current.current!==user||flight.current||storageError||locked||permissionBlocked||invalidActivity||activityRoute&&!activityReady)return
     setError('');setNameError('')
     if(!validCreationName(name)||!target){setNameError('请输入有效的 1–100 位仓库名称（字母、数字、点、下划线、连字符）。');nameRef.current?.focus();return}
     if(!validDescription(description)){setError('简介格式无效或超过 350 字符。');return}
-    if(activityRoute&&!onlyCreate){await submitActivity(user);return}
-    if(!window.confirm((activityRoute?'确认仅创建公开仓库（不关联活动主题） ':'确认在当前 GitHub 个人账号创建公开仓库 ')+targetLabel+'？仓库将公开，初始化 README 并启用 Issues。'))return
+    if(activityRoute){await submitActivity(user);return}
+    if(!window.confirm('确认在当前 GitHub 个人账号创建公开仓库 '+targetLabel+'？'))return
     if(!canUseApp||session.current.current!==user||flight.current||checkFlight.current)return
     const scope=scopeFor(user,name)
     try{
@@ -138,7 +137,6 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       loadRecords(user)
       // Reuse the existing display preference for this newly created repository.
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
-      if(activityRoute){setActivityResult({receipt,message:'仅创建项目成功，未发送主题关联请求。'});return}
       try{await navigate(receipt.path,{state:{creationHandoff:true}})}catch{setError('仓库已创建，请通过已确认的仓库入口打开。')}
     }catch(failure){
       if(abort.signal.aborted||session.current.current!==user)return
@@ -147,10 +145,10 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       if(definitive){
         try{clearWriteCheck(scope);loadRecords(user)}catch{setStorageError(WRITE_CHECK_ERROR)}
       }else loadRecords(user)
-      const message=failure instanceof Error?failure.message:'创建结果尚未确认'
+      const message=creationFailureText(failure)
       if(state==='name_conflict'){setNameError(message);nameRef.current?.focus()}
       else{
-        if(definitive&&state.startsWith('account_installation_'))session.refresh()
+        if(definitive&&status!==429&&state.startsWith('account_installation_')&&[401,403].includes(status))session.refresh()
         else if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
         setError(definitive?message:'创建结果尚未确认，请先在 GitHub 核查目标仓库。')
       }
@@ -178,11 +176,21 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       receipt=parseCreationReceipt(created.repository,user,name)
       if(!receipt||receipt.id===intent.sourceId)throw Error('创建结果待确认')
       try{putWriteCheck(scope,{state:'confirmed',source:receipt.html_url,defaultBranch:receipt.default_branch})}
-      catch{setUnsavedReceipt(receipt);setActivityResult({receipt,message:'仓库已创建；核查记录保存失败，未发送主题关联请求。'});return}
+      catch{
+        setUnsavedReceipt(receipt)
+        setActivityResult({receipt,message:'仓库已创建；核查记录保存失败，未发送主题关联请求。'})
+        if(created.association.state==='not_ready'&&activitySessionInvalidated(created.association.failure))session.refresh()
+        return
+      }
       loadRecords(user)
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
       setActivityResult({receipt,message:'仓库已创建，主题尚未关联。请返回活动选择已有项目，重新核验后确认参与。'})
-      if(created.association.state!=='ready'||!current())return
+      if(created.association.state!=='ready'){
+        if(activitySessionInvalidated(created.association.failure)){session.refresh();return}
+        if(created.association.failure)setActivityResult({receipt,message:'仓库已创建，主题关联未完成。'+creationFailureText(created.association.failure)+' 请返回活动选择已有项目。'})
+        return
+      }
+      if(!current())return
       const topicScope:WriteCheckScope={actor:user.id,owner:route.owner,repo:route.repo,kind:'topic-participation',fixture,sourceId:intent.sourceId,targetId:receipt.id,topic:route.topic,targetOwner:receipt.owner.login,targetRepo:receipt.name}
       const original={state:'pending' as const,source:receipt.html_url,priorTopics:created.association.names}
       try{
@@ -201,13 +209,12 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(!current())return
         if(definitiveCreationRejection(e)){
           try{clearWriteCheck(topicScope)}catch{setStorageError(WRITE_CHECK_ERROR)}
-          const state=requestState(e)
-          if(state==='actor_changed'||state.startsWith('account_installation_')||state==='unauthenticated'){
+          if(activitySessionInvalidated(e)){
             // The server has definitively rejected this association. Invalidate
             // all shared session consumers; the proven creation and other locks survive.
             session.refresh();return
           }
-          setActivityResult({receipt,message:'仓库已创建，主题关联未完成。'+(e instanceof Error?e.message:'')+' 请返回活动重新选择已有项目。'})
+          setActivityResult({receipt,message:'仓库已创建，主题关联未完成。' +creationFailureText(e)+' 请返回活动重新选择已有项目。'})
         }else setActivityResult({receipt,message:'仓库已创建，主题关联结果待确认，请返回活动核查原操作。'})
       }
     }catch(e){
@@ -217,8 +224,10 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(definitiveCreationRejection(e)){try{clearWriteCheck(scope)}catch{setStorageError(WRITE_CHECK_ERROR)}}
         loadRecords(user)
       }
-      setError(started&&!definitiveCreationRejection(e)?'创建结果尚未确认，请先核查目标仓库。':e instanceof Error?e.message:'活动创建条件无法确认')
-      if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_'))session.refresh()
+      const state=requestState(e),definitive=!started||definitiveCreationRejection(e)
+      if(definitive&&state==='name_conflict'){setNameError(creationFailureText(e));nameRef.current?.focus()}
+      else setError(definitive?creationFailureText(e):'创建结果尚未确认，请先核查目标仓库。')
+      if(activitySessionInvalidated(e))session.refresh()
     }finally{if(flight.current===abort){flight.current=null;setPending(false);setPhase('')}}
   }
   function owns(scope:WriteCheckScope){
@@ -269,7 +278,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
-        {activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('');setOnlyCreate(false)}}>创建其他项目</button></div>}</section>}
+        {activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('')}}>创建其他项目</button></div>}</section>}
         {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}
         {confirmedHere&&<section role="status" className={styles.notice+' '+styles.confirmed}>
           <strong>仓库已创建：{confirmedHere.full_name}</strong>
@@ -306,12 +315,10 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         </div>
         <div className={styles.divider}/>
         <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success}><CheckIcon/></span> 项目介绍</span><span><span className={styles.success}><CheckIcon/></span> 项目讨论</span></div>
-        {activityRoute&&<div className={styles.notice}><p>{onlyCreate?'仅创建公开项目，不关联活动主题。':'创建公开项目后自动关联 '+activityRoute.topic+'。'}</p><label className={styles.onlyCreate}><input type="checkbox" checked={onlyCreate} disabled={pending||!!activityResult} onChange={e=>{setOnlyCreate(e.target.checked);setError('')}}/> 仅创建项目</label></div>}
         <div className={styles.footer}>
-          <small>项目保存在 GitHub，任何人均可阅读。默认不设置作品使用许可。<br/>离开或重新登录前，请复制尚未提交的内容。</small>
           <div className={styles.actions}>
             {!pending&&<button className={styles.ghost} type="button" onClick={cancel}>取消</button>}
-            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!onlyCreate&&!activityReady}>{pending?'正在创建…':<><PlusIcon/> {activityRoute?(onlyCreate?'仅创建项目':'创建并参与主题'):'创建项目'}</>}</button>
+            <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!activityReady}>{pending?'正在创建…':<><PlusIcon/> {activityRoute?'创建并参与活动':'创建项目'}</>}</button>
           </div>
         </div>
         </>}

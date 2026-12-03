@@ -59,7 +59,7 @@ test('Changed actor/login or non-personal upstream user cannot create repository
 test('Create distinguishes definite rejection and unknown outcomes; only trusted 201 confirms',async()=>{
  for(const [status,result,headers,expected,state] of [
   [401,{}, {},401,'rejected'],[403,{}, {},403,'rejected'],
-  [403,{}, {'x-ratelimit-remaining':'0'},429,'rate_limited'],[429,{}, {},429,'rate_limited'],
+  [403,{}, {'x-ratelimit-remaining':'0'},429,'rate_limited'],[429,{}, {'Retry-After':'12','X-RateLimit-Reset':'1234567890'},429,'rate_limited'],
   [422,{errors:[{field:'name',code:'already_exists'}]}, {},422,'name_conflict'],[422,{}, {},422,'validation'],
   [500,{}, {},502,'unknown'],[200,repo,{},502,'unknown'],
   [201,{...repo,private:true},{},502,'unknown'],[201,{...repo,owner:{...profile,id:43}},{},502,'unknown'],
@@ -71,6 +71,7 @@ test('Create distinguishes definite rejection and unknown outcomes; only trusted
   assert.equal(response.status,expected);assert.equal(body.state,state)
   assert.equal(body.outcomeUnknown,state==='unknown');assert.equal(calls.filter(c=>c.method==='POST').length,1)
   assert.equal(Object.hasOwn(body,'repository'),false)
+  if(status===429){assert.equal(response.headers.get('Retry-After'),'12');assert.equal(response.headers.get('X-RateLimit-Reset'),'1234567890')}
  }
  const calls=remote({fail:true}),response=await handler.fetch(http.post('/api/repos',intent))
  assert.equal((await response.json()).outcomeUnknown,true);assert.equal(calls.filter(c=>c.method==='POST').length,1)
