@@ -270,7 +270,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
       {readmePreview&&<div className={styles.readmePreview}><SafeMarkdown body={active.readme} article/></div>}
       {readmeDirty&&<p role="status">详细介绍有未保存的修改。</p>}
       {active.readmeConflict&&conflictActions('README.md',active.readmeConflict,'详细介绍')}
-  
+    </>}
+    {recoveryFor('venture-readme')}{receiptFor('README.md')}
+   </section>
    <VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload}
     bannerNotice={picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.'))}/>
    {active.profile&&<>
