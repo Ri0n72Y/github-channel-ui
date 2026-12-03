@@ -50,6 +50,5 @@ export default function DisplayBranchPreference({ owner, repo, base }: {
     </div>
     {message && <p className={styles.success} role="status">{message}</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
-    <p>仓库级展示分支如需对所有访客生效，必须另行定义服务端配置读写及授权契约；本设置不提供仓库级写入。</p>
   </section>
 }

@@ -1,3 +1,4 @@
+import {ChevronDownIcon} from '../../shared/src/Presentation'
 import { loginHref, readSessionPayload,parseAppSession,retainSessionSnapshot,appSessionMessage,type AppSession } from '../../github-access/src/access'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
@@ -158,7 +159,7 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
             {session.user.login.slice(0,1).toUpperCase()}
           </span>}
         <span className={styles.username}>{session.user.login}</span>
-        <span aria-hidden="true">▾</span>
+        <ChevronDownIcon/>
       </button>
       {open&&<div className={styles.menu} id="lc-account-menu" role="group"
         aria-label="GitHub 账户操作">

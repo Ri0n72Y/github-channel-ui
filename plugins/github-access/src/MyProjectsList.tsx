@@ -1,3 +1,4 @@
+import {ArrowRightIcon} from '../../shared/src/Presentation'
 import { useEffect,useId,useRef,useState } from 'react'
 import { appSessionMessage,officialActionUrl,type AppSession } from './access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
@@ -96,7 +97,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false,is
           if(path&&isProjectPathAllowed!==undefined){
             try{if(isProjectPathAllowed(path)!==true)path=null}catch{path=null}
           }
-          const content=<><span className={styles.name}><strong>{p.repo}</strong><small>{p.full_name}</small>{p.archived&&<small>已归档</small>}</span><span>{path?'→':'在 GitHub 查看'}</span></>
+          const content=<><span className={styles.name}><strong>{p.repo}</strong><small>{p.full_name}</small>{p.archived&&<small>已归档</small>}</span><span>{path?<ArrowRightIcon/>:'在 GitHub 查看'}</span></>
           return <li key={p.id}>{path?<RepositoryLink className={styles.row} to={path}>{content}</RepositoryLink>:
             <a className={styles.row} href={p.html_url} target="_blank" rel="noopener noreferrer">{content}</a>}</li>
         })}</ul>

@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router'
 import {anonymousVentureActor,useVentureWrites} from '../../shared/src/useVentureWrites'
-import {LocalTime} from '../../shared/src/Presentation'
+import {LocalTime,ExternalIcon,RefreshIcon} from '../../shared/src/Presentation'
 import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot} from '../../repo-config/src/service'
 import {SafeMarkdown} from './SafeMarkdown'
 import type {RepoFeedPage} from './service'
@@ -50,7 +50,7 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
  }
  if(!visible)return null
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
-  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="运营 Issue 原文（GitHub）" title="查看 GitHub 原记录">↗</a>}<button className={styles.iconAction} type="button" disabled={loading||writes.pending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态">↻</button></div></div>
+  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="运营 Issue 原文（GitHub）" title="查看 GitHub 原记录"><ExternalIcon/></a>}<button className={styles.iconAction} type="button" disabled={loading||writes.pending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<p role="alert">动态读取失败：{error}</p>}
   {feed&&states[feed.state]&&<p role="status">{states[feed.state]}</p>}
@@ -63,7 +63,7 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
   {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">发布动态（支持文字格式）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={writes.pending} onChange={e=>setDraft(e.target.value)}/><details className={styles.secondaryDetails}><summary>谁可以发布动态？</summary><p>锁定遵循 GitHub 原生权限；其他经 GitHub 许可的评论也会成为动态。团队展示不决定权限。</p></details><button type="submit" disabled={writes.pending||!draft.trim()}>发布运营动态</button></form>}
   <div className={styles.feed}>{feed?.items.map(item=><article className={[styles.card,styles.ventureEvent].join(' ')} key={item.id}><span className={styles.timelineAvatar} aria-hidden="true">{item.author?.charAt(0).toUpperCase()||'?'}</span><div className={styles.timelineBody}>
     <div className={styles.cardMeta}><strong>{item.author||'未知作者'}</strong><span>发布于 <LocalTime value={item.createdAt}/></span>{item.createdAt!==item.updatedAt&&<span>编辑于 <LocalTime value={item.updatedAt}/></span>}</div>
-    <SafeMarkdown body={item.body} article/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">GitHub 评论原文 ↗</a></div>
+    <SafeMarkdown body={item.body} article/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">GitHub 评论原文 <ExternalIcon/></a></div>
   </article>)}</div>
   {feed&&['ready','closed'].includes(feed.state)&&!feed.items.length&&!loading&&<p>暂无项目运营动态。</p>}
  </section>
