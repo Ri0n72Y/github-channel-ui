@@ -1262,14 +1262,16 @@ test('formal resource routes perform one verified first read; anonymous or block
   assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]')?.textContent,'查看活动')
   const activityBanner=view.host.querySelector('img[src="https://images.example/activity.png"]');assert.ok(activityBanner)
   assert.equal(view.host.querySelector('a[href="/sample/repo/channels"]'),null)
-  const beforeImageFailure=business().length
+  const firstHomeReads=business()
+  assert.deepEqual(firstHomeReads,['/api/repo-home?owner=sample&repo=repo'])
+  const beforeImageFailure=firstHomeReads.length
   await act(async()=>activityBanner.dispatchEvent(new Event('error')))
   assert.equal(view.host.querySelector('img[src="https://images.example/activity.png"]'),null)
   assert.equal(business().length,beforeImageFailure)
   homeCover=false;await open('/sample/repo',/查看活动/)
   assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]')?.textContent,'查看活动')
   assert.equal(view.host.querySelector('img[src="https://images.example/activity.png"]'),null)
-  assert.deepEqual(business(),['/api/repo-home?owner=sample&repo=repo&branch=main'])
+  assert.deepEqual(business(),firstHomeReads)
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
 
