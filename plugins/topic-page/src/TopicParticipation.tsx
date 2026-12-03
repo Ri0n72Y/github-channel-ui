@@ -331,28 +331,28 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
         {busy&&<p role="status">{preview?'正在确认…关闭仅停止等待，提交结果仍需核查。':'正在核验参与条件…'}</p>}
         {storageFailed&&<p role="alert">{WRITE_CHECK_ERROR}</p>}
         {result?<><p>项目：<a href={result.target.html_url} target="_blank" rel="noopener noreferrer">{result.target.full_name}</a></p>
-          <p role="status">{result.state==='already_associated'?'项目已关联此主题，无需重复操作。':'项目已关联此主题。'}</p>
-          {!result.registered?<p>尚未满足活动登记条件，请联系活动管理者。</p>:found?<p>已在当前公开项目列表中找到。</p>:listError?<p>项目已关联，暂时无法更新公开列表。</p>:null}
+          <p role="status">{result.state==='already_associated'?'项目已加入活动，无需重复操作。':'已加入活动。'}</p>
+          {!result.registered?<p>尚未满足活动登记条件，请联系活动管理者。</p>:found?<p>已在当前公开项目列表中找到。</p>:listError?<p>已加入活动，暂时无法更新公开列表。</p>:null}
         </>:original?<><p>参与结果待确认：<a href={original.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(original.scope).full_name}</a></p>
           <p>原主题：{original.scope.topic}。此操作仍需核查；关闭或选择其他项目不会解除待核查记录。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>void check(original)}>核查原参与结果</button>
           {checkedAbsent&&<button type="button" disabled={busy||!installed} onClick={acknowledge}>已人工核查，重新选择并确认</button>}
-          {installed&&valid&&<button type="button" disabled={busy||storageFailed} onClick={()=>void chooseOther()}>选择其他独立操作</button>}</div>
+          {installed&&valid&&<button type="button" disabled={busy||storageFailed} onClick={()=>void chooseOther()}>选择其他项目</button>}</div>
         </>:!session?<>{!busy&&<button type="button" onClick={()=>emitSessionChanged()}>重新核验</button>}</>
         :!session.authenticated?<><p>登录 GitHub 后选择你的项目。</p><a href={loginHref(path)} onClick={e=>{if(api.fixture){e.preventDefault();setMessage('Fixture：登录导航未执行')}else remember(null)}}>登录 GitHub</a></>
         :!installed?<><p>{appSessionMessage(session)}</p><button type="button" disabled={busy} onClick={()=>{installIntent.current=session.installation==='not_installed'&&stableActor(actor)?actor:null;emitSessionChanged()}}>{session.installation==='not_installed'?'核验并安装 APP':'重新核验'}</button></>
         :preview?<><p>活动：{readmeFields(snapshot?.readme??'').title}</p><p>项目：{preview.target.full_name}</p>
-          <p>保留已读取的主题。同期修改仍可能被覆盖；发现冲突后请重新确认。</p>
-          <p>{snapshot?.config?.whitelist?'已满足活动登记条件。':''}关联成功后，公开项目列表可能需要一些时间更新。</p>
+          <p>将此项目加入活动。若项目主题同时被修改，可能覆盖同期修改。</p>
+          <p>{snapshot?.config?.whitelist?'已满足活动登记条件。':''}加入后，公开项目列表可能需要一些时间更新。</p>
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>setPreview(null)}>返回修改</button><button type="button" disabled={busy||storageFailed||!valid} onClick={()=>void submit()}>确认参与</button></div></>
         :<>{shelved&&<p>原操作仍待核查：<a href={shelved.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(shelved.scope).full_name}</a> · {shelved.scope.topic} <button type="button" disabled={busy} onClick={()=>showOriginal(shelved)}>返回核查原操作</button></p>}{last&&<p>上次已确认关联：<a href={last.record.source} target="_blank" rel="noopener noreferrer">{targetFrom(last.scope).full_name}</a> <button type="button" disabled={busy} onClick={()=>void check(last)}>核查当前状态</button></p>}
           <label>查找项目<input value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}} placeholder="在已加载项目中查找"/></label>
           <fieldset><legend>选择一个项目</legend>{displayed.map(p=><label className={styles.projectChoice} key={p.id}><input type="radio" name="participation-project" checked={selected?.id===p.id} disabled={busy} onChange={()=>{setSelected(p);setActionUrl('');setMessage('')}}/>{p.full_name}</label>)}
-            {!busy&&!displayed.length&&<p>{page===0?'暂未读取可参与项目。':items.length?'已加载项目中没有匹配结果。':'当前已加载授权范围内暂无可参与项目。'}</p>}
+            {!busy&&!displayed.length&&<p>{page===0?'尚未加载可参与项目。':items.length?'已加载项目中没有找到匹配的项目。':'已加载范围内暂无可参与项目。'}</p>}
           </fieldset>
-          {more&&<p>还有项目未加载。</p>}{exhausted&&<p>已达到本次项目读取上限，未枚举全部账号项目。</p>}
+          {more&&<p>还有项目未加载。</p>}{exhausted&&<p>已达到本次读取上限，可能还有未显示的项目。</p>}
           <div className={styles.errorActions}>
-            {more&&<button type="button" disabled={busy} onClick={()=>void load(page+1)}>加载更多项目</button>}
+            {more&&<button type="button" disabled={busy} onClick={()=>void load(page+1)}>加载更多</button>}
             {!busy&&!page&&<button type="button" onClick={()=>void load(1)}>重新读取</button>}
             {actionUrl&&<button type="button" disabled={busy||!selected} onClick={()=>void prepare(true)}>授权项目</button>}
             <button type="button" disabled={!selected||busy||storageFailed||!valid} onClick={()=>void prepare()}>下一步</button>

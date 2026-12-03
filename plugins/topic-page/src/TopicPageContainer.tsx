@@ -300,7 +300,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         configUncertain || pendingConfigBase.current !== null) return
     const text=topicFormSubmission(snapshot,draft)
     if(text===null)return
-    if (!window.confirm('确认提交活动配置？受保护分支将创建待合并 PR。')) return
+    if (!window.confirm('确认保存活动设置？若需审核，合并后生效。')) return
     if(!configScope||actor.current!==configScope.actor)return
     try{beginWriteCheck(configScope)}catch(error){setConfigError(asError(error,'config-write').message);setConfigUncertain(true);return}
     const abort=new AbortController()

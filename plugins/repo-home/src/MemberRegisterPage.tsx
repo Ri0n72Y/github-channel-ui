@@ -126,7 +126,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     let member
     try { member = validateMemberInput(fields) }
     catch (e) { setError(e instanceof Error ? e.message : '资料无效'); return }
-    if(!window.confirm('确认将成员资料公开写入 Venture 配置？'))return
+    if(!window.confirm('确认提交成员资料？资料将公开展示。'))return
     const job=writes.begin('venture-member');if(!job)return
     setError('');setResult(null)
     try{
@@ -167,20 +167,20 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     <header className={styles.registerHeader}>
       <h1>添加团队成员</h1>
       <p>将成员添加到 <strong>{owner}/{repo}</strong>。</p>
-      <details className={styles.secondaryDetails}><summary>写入详情</summary><p>成员登记写入实际默认分支 <strong>{branch}</strong>（不受本机展示偏好影响）。</p></details>
+      
     </header>
     {result && <section className={styles.submitResult} role="status" aria-live="polite">
       <h2 ref={resultHeading} tabIndex={-1}>
         {result.status === 'pending_pr' ? '等待管理员审核' : '成员资料已提交'}
       </h2>
       <p>{result.status === 'pending_pr'
-        ? '管理员在 GitHub 审核并合并到实际默认分支后，登记才会生效。'
-        : 'GitHub Commit 已提交，返回团队成员页面后可重新加载查看。'}</p>
+        ? '管理员审核并合并后，成员资料生效。'
+        : '返回成员列表查看已提交的资料。'}</p>
       <div className={styles.resultActions}>
         {result.status!=='pending_pr'&&<Link className={styles.resultPrimary} to={base + '/members'}>查看成员列表</Link>}
         {resultUrl ? <a className={result.status==='pending_pr'?styles.resultPrimary:undefined} href={resultUrl}
           target="_blank" rel="noopener noreferrer">
-          {result.status === 'pending_pr' ? '查看 GitHub 审核记录（新标签）' : '查看 GitHub Commit（新标签）'}
+          查看修改记录
         </a> : <p role="alert">提交已返回结果，但 GitHub 来源链接未通过校验。请自行核查仓库中的记录，勿重复提交。</p>}
         {result.status==='pending_pr'&&<Link to={base + '/members'}>查看成员列表</Link>}
       </div>
@@ -201,9 +201,8 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     {authStatus === 401 && <a href={login}>登录 GitHub 后返回此表单</a>}
     {authStatus !== null && authStatus !== 401 && !accessReason && <button type="button"
       onClick={()=>writes.refresh()}>重新检查权限</button>}
-    {!capability&&Object.entries(fields).some(([key,value])=>key==='links'?fields.links.some(link=>link.label||link.url):Boolean(value))&&<section aria-label="保留的成员草稿"><p>当前不能提交，成员草稿已保留。</p><pre>{JSON.stringify(fields,null,2)}</pre></section>}
-    {capability && <><p className={styles.registerOperator}>GitHub 操作者：<strong>@{capability.user.login}</strong>。由 LabourChain Bot
-      {capability.mode === 'pr' ? ' 创建维护 PR，待审核合并后生效。' : ' 提交 Commit。'}</p>
+    {!capability&&Object.entries(fields).some(([key,value])=>key==='links'?fields.links.some(link=>link.label||link.url):Boolean(value))&&<section aria-label="保留的成员草稿"><p>当前不能提交，成员草稿已保留。</p><dl><dt>姓名</dt><dd>{fields.name}</dd><dt>GitHub 用户名</dt><dd>{fields.githubUsername}</dd><dt>项目角色</dt><dd>{fields.role}</dd><dt>个人介绍</dt><dd>{fields.bio}</dd><dt>头像链接</dt><dd>{fields.avatarUrl}</dd>{fields.links.map((link,index)=><div key={index}><dt>链接 {index+1} 名称</dt><dd>{link.label}</dd><dt>链接地址</dt><dd>{link.url}</dd></div>)}</dl></section>}
+    {capability && <><p className={styles.registerOperator}>当前账号：<strong>@{capability.user.login}</strong>{capability.mode === 'pr' ? ' · 管理员审核合并后生效。' : ''}</p>
       <form className={styles.memberForm} onSubmit={submit} noValidate>
         <section className={styles.registerGroup} aria-labelledby="member-identity-heading">
           <h2 id="member-identity-heading"><span aria-hidden="true">01</span> 成员身份</h2>
@@ -240,7 +239,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
           </label>
         </section>
         <details className={styles.secondaryDetails}><summary>头像与个人链接（选填）</summary>
-          <label>头像链接（HTTPS，选填）<input type="url" value={fields.avatarUrl}
+          <label>头像链接（选填）<input type="url" value={fields.avatarUrl}
             ref={node => { fieldRefs.current.avatarUrl = node }}
             aria-invalid={Boolean(fieldErrors.avatarUrl)}
             aria-describedby={fieldErrors.avatarUrl ? 'member-error-avatar' : undefined}
@@ -260,7 +259,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
                 {fieldErrors[labelKey] && <small className={styles.fieldError} id={`member-error-link-${index}-label`}>
                   {fieldErrors[labelKey]}</small>}
               </label>
-              <label>HTTPS URL<input type="url" value={link.url}
+              <label>链接地址<input type="url" value={link.url}
                 ref={node => { fieldRefs.current[urlKey] = node }}
                 aria-invalid={Boolean(fieldErrors[urlKey])}
                 aria-describedby={fieldErrors[urlKey] ? `member-error-link-${index}-url` : undefined}

@@ -273,7 +273,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     {actorVisible&&!created&&ledger?.state==='confirmed'&&ledger.source&&<p role="status"><a href={ledger.source} target="_blank" rel="noreferrer">查看已确认创建的讨论</a></p>}
     {actorVisible&&created && <section className={styles.success} role="status" aria-live="polite">
       <h2 ref={resultHeading} tabIndex={-1}>讨论已发布 · #{created.number}</h2>
-      <p>提交已由 GitHub 确认。</p>
+
       {created.channel && <p>{publicationChannelMessage(created)}</p>}
       <div className={styles.actions}>
         <Link className={styles.primaryResult} to={base + '/issues/' + created.number} replace state={{publicationReceipt:created}}>查看讨论</Link>

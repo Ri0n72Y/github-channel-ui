@@ -51,8 +51,8 @@ export default function TopicProjectCard({ project }: { project: TopicRepository
   return <article className={styles.projectCard}>
     {path ? <Link className={styles.projectLink} to={path}
       aria-label={project.full_name + ' — 打开项目'}>{content}</Link> :
-      <div className={styles.projectLink}>{content}<p className={styles.cardSource}>站内项目路径不可用</p></div>}
+      <div className={styles.projectLink}>{content}<p className={styles.cardSource}>此项目无法在本站打开</p></div>}
     {exact && <a className={styles.cardSource} href={exact.url} target="_blank" rel="noopener noreferrer"
-      aria-label={project.full_name + ' — GitHub 来源'}>GitHub 来源</a>}
+      aria-label={project.full_name + ' — 在 GitHub 查看'}>在 GitHub 查看</a>}
   </article>
 }

@@ -55,18 +55,18 @@ export default function TopicPageView(props: TopicPageViewProps) {
         onConfirmUnknown={props.onConfirmConfigUnknown ?? (() => {})}/>
   if(props.configOnly){
     const topicPath=resourcePath(props.owner,props.repo,'topic')
-    return <main className={styles.configOnlyPage}>
+    return <section className={styles.configOnlyPage} aria-label="活动设置">
       <nav className={styles.configBreadcrumb} aria-label="面包屑">{topicPath&&<><Link to={topicPath}>活动主页</Link><span aria-hidden="true">/</span></>}<span aria-current="page">活动设置</span></nav>
       <header className={styles.configHeader}><p>{props.owner}/{props.repo}</p><h1>活动设置</h1></header>
-      <section className={styles.configReadPanel} aria-label={props.configAllowed?"活动配置状态":"活动权限核验"}>
-        <div className={styles.configReadHead}><h2>{props.configAllowed?'活动配置状态':'活动权限核验'}</h2>
+      <section className={styles.configReadPanel} aria-label={props.configAllowed?"设置状态":"管理权限"}>
+        <div className={styles.configReadHead}><h2>{props.configAllowed?'设置状态':'管理权限'}</h2>
         {props.configAllowed||props.error||props.configPermissionError?<button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" disabled={props.loading||props.configChecking||props.configPending} onClick={props.onRetry}><RefreshIcon/></button>:null}</div>
         {!props.configAllowed&&!props.loading&&!props.error&&(!props.authenticated?<a href={login}>登录 GitHub 后核验活动管理权限</a>:!props.appAllowed?<p role="status">{props.appMessage||'个人 APP 安装状态待确认。'}</p>:<button type="button" disabled={props.configChecking} onClick={props.onConfigCheck}>{props.configChecking?'正在核验活动管理权限…':'检查活动管理权限'}</button>)}
         {!props.configAllowed&&props.configPermissionError&&<p role="alert">{props.configPermissionError}</p>}
-        {props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}{props.error.stage==='config'&&props.error.status===422&&<> <a href={'https://github.com/'+props.owner+'/'+props.repo} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a></>}</p>}{props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</p>}
+        {props.loading&&<p role="status">读取中…</p>}{props.error&&<p role="alert">{props.error.message}{props.error.stage==='config'&&props.error.status===422&&<> <a href={'https://github.com/'+props.owner+'/'+props.repo} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a></>}</p>}{props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.configState==='missing'?'尚未设置':'已配置'}</p>}
       </section>
       {editor}
-    </main>
+    </section>
   }
   return <div className={styles.page}>
     {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry} settingsPath={props.settingsPath}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot} settingsPath={props.settingsPath}/>}
@@ -74,7 +74,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       <div className={styles.sectionHeading}>
         <div className={styles.feedTitle}><h2 id="topic-projects-heading">参与项目</h2></div>
         <div className={styles.projectActions}>
-          <span className={styles.count}>{props.projects.length} 个已加载项目</span>
+          <span className={styles.count}>{props.loading||props.error||props.canLoadMore||props.loadingMore||props.moreError||props.windowExhausted?'已显示 '+props.projects.length+' 个项目':props.projects.length+' 个项目'}</span>
           {!props.error && <button type="button" onClick={props.onRetry} disabled={props.loading} aria-label="刷新项目" title="刷新项目"><RefreshIcon/></button>}
         </div>
       </div>
@@ -87,7 +87,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         loginUrl={props.authenticated?undefined:login}/>
       {props.snapshot?.configState === 'missing' ?
         <div className={styles.empty} role="status">
-          活动项目尚未初始化。请联系活动管理者。
+          活动项目尚未设置。请联系活动管理者。
         </div> :
         !props.loading && !props.error && !props.windowExhausted && !props.canLoadMore && !props.moreError && props.projects.length === 0 &&
         <div className={styles.empty}>暂无项目</div>}
@@ -98,12 +98,12 @@ export default function TopicPageView(props: TopicPageViewProps) {
       {props.canLoadMore && <div className={styles.loadMore} ref={props.sentinelRef}>
         <button type="button" onClick={props.onLoadMore} disabled={props.loadingMore}>
           {props.loadingMore ? '正在加载更多…' :
-            props.moreError ? '重试加载更多' : '加载更多项目'}
+            props.moreError ? '重试加载更多' : '加载更多'}
         </button>
       </div>}
     </section>
     {props.writeCheckError&&<p role="alert">{props.writeCheckError}</p>}
-    {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">打开已创建 Issue</a></p>}
+    {!props.error&&props.report.url&&<p role="status"><a href={props.report.url} target="_blank" rel="noopener noreferrer">查看已提交报告</a></p>}
     {!props.error&&props.report.uncertain&&props.canReport&&<button type="button" onClick={props.onOpenReport}>核查上次报告提交</button>}
     {props.report.open && <TopicReportDialog
       returnFocusRef={reportButtonRef}
