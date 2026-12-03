@@ -29,10 +29,10 @@ Read the source's default-branch snapshot and root `README.md`. The first Markdo
 ```yaml
 topic: example-topic
 whitelist: true
-# Optional cover: an approved direct HTTPS GitHub raster image URL
+# Optional cover: an absolute HTTP or HTTPS image URL
 ```
 
-The optional `cover` must pass the approved GitHub image URL grammar; raw.githubusercontent.com images require a full commit SHA. No implicit cover.jpg discovery. The parser rejects unsupported or duplicate fields, invalid values and invalid project declarations. Missing configuration displays an uninitialized state without searching; malformed or unavailable configuration reports an error, with no fallback to arbitrary searches.
+The optional `cover` accepts an absolute HTTP or HTTPS URL without embedded credentials or control characters, subject to the existing size limit. Images are rendered directly without a referrer; the application does not probe or proxy them. No implicit cover.jpg discovery. The parser rejects unsupported or duplicate fields, invalid values and invalid project declarations. Missing configuration displays an uninitialized state without searching; malformed or unavailable configuration reports an error, with no fallback to arbitrary searches.
 
 The whitelist defaults to true. With it enabled, valid declarations directly under the root `projects/` directory (`.yaml` or `.yml`, case-insensitive extensions) contribute their sole `repository: owner/name` field; repository names are case-insensitive. A missing directory or empty valid set yields no projects. The directory may contain at most 50 entries matching these extensions, counted before filename, blob and declaration validation; exceeding this limit or using an invalid `projects` directory fails closed with HTTP 422, without truncation. Unsupported filenames, non-regular or invalid blob entries, and invalid parsed declarations are skipped. For eligible files, a read, size, encoding or blob-integrity failure fails the entire source snapshot; it does not return a partial whitelist. Only explicit `whitelist: false` skips declarations. Results are the configured public Topic search intersected with that set when enabled; the source itself is excluded. Neither the source nor candidates need App Installation or login for these public reads. Ordinary repository-resource reads can display verified public resources with installation authorization unconfirmed, while preserving structured access denials and disabling writes until independently verified authorization is available.
 

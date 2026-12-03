@@ -32,6 +32,10 @@ test('Venture source uses actual default branch HEAD, fixed file allowlist and n
  assert.equal(s.state,'ready');assert.equal(s.branch,'develop');assert.equal(s.headSha,head)
  assert.deepEqual(s.namespaces,{channel:['channel:ideas']})
  assert.deepEqual(f.calls,[base,base+'/branches/develop',base+'/contents/venture.config.yaml?ref='+head])
+ const banner='https://cdn.example.test/render?width=1200#banner'
+ const imageFixture=fixture({config:file(configText+'cover: '+banner+'\n')})
+ const imageSource=await readVentureSource(imageFixture.access,owner,repo,imageFixture)
+ assert.equal(imageSource.state,'ready');assert.deepEqual(imageFixture.calls,f.calls)
  for(const path of [base+'/contents/other.yaml?ref='+head,base+'/contents/venture.config.yaml?ref='+head+'&ref=main','/repos/other/repo/contents/venture.config.yaml?ref='+head])
   assert.throws(()=>readAuthorizationHeaders(f.access,path))
  for(const config of [null,{...file(configText),path:'other.yaml'},{...file(configText),size:999},file('bad')]){

@@ -1,3 +1,4 @@
+import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
 import {parseAllDocuments,isMap,isSeq,isScalar,stringify} from 'yaml'
 import {parseTeamFile} from './domain.mjs'
 import {parseConfigNamespaces} from '../../repo-config/src/domain.mjs'
@@ -32,12 +33,7 @@ function plainYaml(text){
   return decode(docs[0].contents,0)
 }
 export function safeVentureCover(value,owner,repo){
-  if(typeof value!=='string'||value.length>2048)return null
-  const match=/^https:\/\/raw\.githubusercontent\.com\/([a-z\d-]{1,39})\/([a-z\d._-]{1,100})\/([a-f\d]{40})\/([a-z\d._/-]+\.(?:png|jpe?g|gif|webp|avif))$/i.exec(value)
-  if(!match||match[0]!==value||['.','..'].includes(match[2])||typeof owner!=='string'||typeof repo!=='string'||
-    match[1].toLowerCase()!==owner.toLowerCase()||match[2].toLowerCase()!==repo.toLowerCase()||
-    match[4].split('/').some(p=>!p||p==='.'||p==='..'))return null
-  return value
+  return safeConfiguredImageUrl(value)
 }
 function validateTeam(team){
   if(!Array.isArray(team)||team.some(member=>!shape(member,['id','name','role','bio','githubUsername','avatarUrl','links'])||
@@ -61,8 +57,8 @@ function channelLabels(values){
 export function validateVentureConfig(data,owner,repo){
   if(!shape(data,['version','description','banner','cover','updates','team','namespaces'])||![1,2].includes(data.version)||!positive(data.updates)||data.version===1&&Object.hasOwn(data,'banner'))fail('需要 version: 1 或 2、正整数 updates 和 team 数组；v1 不支持 banner')
   if(data.description!==undefined&&(typeof data.description!=='string'||Array.from(data.description).length>350||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.description)))fail('Venture 简介格式无效')
-  if(data.banner!==undefined&&!safeVentureCover(data.banner,owner,repo))fail('项目横幅（Banner）必须是同仓固定提交的安全图片 URL')
-  if(data.cover!==undefined&&!safeVentureCover(data.cover,owner,repo))fail((data.version===1?'项目横幅（Banner，v1 cover）':'项目封面（Cover，可选）')+'必须是同仓固定提交的安全图片 URL')
+  if(data.banner!==undefined&&!safeVentureCover(data.banner,owner,repo))fail('项目横幅（Banner）必须是有效的 HTTP 或 HTTPS 图片链接')
+  if(data.cover!==undefined&&!safeVentureCover(data.cover,owner,repo))fail((data.version===1?'项目横幅（Banner，v1 cover）':'项目封面（Cover，可选）')+'必须是有效的 HTTP 或 HTTPS 图片链接')
   const team=validateTeam(data.team)
   const namespaces={}
   if(data.namespaces!==undefined){

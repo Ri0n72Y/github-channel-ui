@@ -340,9 +340,10 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const media='https://example.test/intro.png'
+ const banner='https://cdn.example.test/render?width=1200#banner'
  const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
-  coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\nwhitelist: false\n',
+  coverUrl:banner,config:{topic:'activity',whitelist:false,cover:banner},configState:'ready',configText:'topic: activity\nwhitelist: false\ncover: '+banner+'\n',
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied'
  const api=createTopicPageApi(async(address,init={})=>{
@@ -377,6 +378,8 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  try{
   await expectLoaded(view.host,/暂无项目/,'public introduction');noEditor()
   assert.equal(checks,0)
+  const image=view.host.querySelector('img[src="'+banner+'"]');assert.ok(image);assert.equal(image.getAttribute('referrerpolicy'),'no-referrer')
+  await act(async()=>image.dispatchEvent(new Event('error')));assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null)
   assert.doesNotMatch(view.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限|展示符合活动条件/)
   const intro=view.host.querySelector('[aria-label="活动简介"]')
   assert.ok(intro)
@@ -419,7 +422,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   actor=1;installation='installed';await change();assert.equal(checks,8);noEditor()
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
   assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
-  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,'');assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'));assert.equal(view.host.querySelector('textarea'),null)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,banner);assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'));assert.equal(view.host.querySelector('textarea'),null)
  }finally{await view.close();await runtime.dispose()}
 })
 

@@ -205,7 +205,8 @@ test('RepoHome unopened compact card defers full README and keeps exact admin in
   assert.ok(reads>0)
   actor=1;await change();assert.equal(init(),null);assert.equal(verifies,1)
   admin=true;await change();assert.ok(init());assert.equal(init().querySelector('h2').textContent,'开通项目互动');assert.equal(init().querySelector('button,a'),null)
-  assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
+  assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]').textContent,'')
   assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/channels"],#team-heading'),null)
   state='invalid_config';await change();assert.equal(init(),null);assert.match(app.host.textContent,/项目互动设置需要修复/)
@@ -340,7 +341,7 @@ test('Config help entry is optional and belongs to the caller; reading and editi
 
 test('Config preserves a migrated image/YAML draft across permission reads, rejects stale writes, and discards only after a successful confirmed refresh',async()=>{
  const banner='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/legacy.png'
- const cover=banner.replace('legacy.png','portrait.webp')
+ const cover='https://cdn.example.test/portrait?id=42&width=320#preview'
  const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
  let snapshot=configSnapshot(configSnapshot().configText+'cover: '+banner+'\n'),nextRead=null
  const j=await configJourney({read:()=>nextRead?nextRead():Response.json(snapshot),
@@ -366,7 +367,7 @@ test('Config preserves a migrated image/YAML draft across permission reads, reje
   await act(async()=>preview.dispatchEvent(new Event('error')))
   assert.match(app.host.textContent,/图片加载失败/)
   assert.equal(buttonWith(app.host,'提交设置').disabled,false)
-  await act(async()=>input(field('cover'),'https://untrusted.test/portrait.png'))
+  await act(async()=>input(field('cover'),'javascript:alert(1)'))
   assert.equal(buttonWith(app.host,'提交设置').disabled,true)
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
   await act(async()=>buttonWith(app.host,'清除项目封面').click())
@@ -847,7 +848,8 @@ test('compact team layout preserves missing, empty, error and unauthorized state
   try{
    if(!['ready','empty'].includes(team.state)){
     assert.equal(app.host.querySelector('#team-heading,a[href="/sample/repo/channels"],a[href="/sample/repo/members/register"]'),null)
-    assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
+    assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]').textContent,'')
     continue
    }
    const panel=app.host.querySelector('#team-heading').parentElement
@@ -1505,7 +1507,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
   configText:'# 活动配置\n\ntopic: labourchain\n  # 登记项目说明\nwhitelist: false\n# 横幅说明\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
   defaultBranch:'main',allowedRepositories:[]}
- const image='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png'
+ const image='https://cdn.example.test/render?width=1200#banner'
  const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\n'
  let nextRead=()=>Promise.resolve(baseline),writes=0,current=baseline
  const refreshes=[]
@@ -1553,7 +1555,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   assert.equal(app.host.querySelector('[role="switch"]').checked,false);assert.equal(save().disabled,true)
   await act(async()=>save().click());assert.equal(writes,0)
   const cover=app.host.querySelector('#topic-config-cover')
-  await act(async()=>input(cover,'https://example.test/unsafe.png'));assert.equal(save().disabled,true);assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
+  await act(async()=>input(cover,'javascript:alert(1)'));assert.equal(save().disabled,true);assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
   await act(async()=>input(cover,image));assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
   await act(async()=>button('预览横幅').click());assert.equal(app.host.querySelector('img[alt="活动横幅预览"]').getAttribute('src'),image)
   await act(async()=>button('清除横幅').click());assert.equal(cover.value,'');assert.equal(save().disabled,true)
@@ -2525,6 +2527,7 @@ test('unconfirmed Config does not expose management configuration even with affi
 
 test('project home keeps public data while conflicting read evidence blocks interaction and member permission checks',async()=>{
  const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ const banner='https://cdn.example.test/render?width=1200#banner'
  let state='unconfirmed'
  const calls=[]
  const api=createRepoHomeApi(async(address,init={})=>{
@@ -2532,7 +2535,7 @@ test('project home keeps public data while conflicting read evidence blocks inte
   calls.push(url.pathname)
   if(url.pathname==='/api/repo-home')return Response.json({
    repository:{full_name:'sample/repo',name:'repo',description:'Public introduction',html_url:'https://github.com/sample/repo',default_branch:'main'},
-   branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12},readme:{state:'missing'},team:{state:'ready',members:[{id:'1',name:'Public member'}]}
+   branch:'main',venture:{state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),updates:12,version:2,banner},readme:{state:'missing'},team:{state:'ready',members:[{id:'1',name:'Public member'}]}
   },{headers:{'X-LabourChain-Repository-Access':state}})
   if(url.pathname==='/api/repo-feed')return Response.json({state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,issue:{number:12,locked:true,state:'open'},url:'https://github.com/sample/repo/issues/12',items:[{id:1,body:'Public discussion',author:'alice',createdAt:'2026-11-17T00:00:00Z',updatedAt:'2026-11-17T00:00:00Z',url:'https://github.com/sample/repo/issues/12#issuecomment-1'}]},{headers:installedHeaders})
   if(url.pathname==='/api/repo-member-permission')return Response.json({user:{id:1,login:'operator'},branch:'main',protected:false,mode:'commit'})
@@ -2543,6 +2546,9 @@ test('project home keeps public data while conflicting read evidence blocks inte
   assert.match(app.host.textContent,/Public introduction/)
   assert.match(app.host.textContent,/Public member/)
   assert.match(app.host.textContent,/Public discussion/)
+  const image=app.host.querySelector('img[src="'+banner+'"]')
+  assert.ok(image);assert.equal(image.getAttribute('referrerpolicy'),'no-referrer')
+  await act(async()=>image.dispatchEvent(new Event('error')));assert.equal(app.host.querySelector('img[src="'+banner+'"]'),null)
   assert.equal(app.host.querySelectorAll('[aria-label="仓库只读访问"]').length,1)
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
@@ -2551,7 +2557,8 @@ test('project home keeps public data while conflicting read evidence blocks inte
   await act(async()=>buttonWith(app.host,'重新核验并读取').click())
   await flush()
   assert.equal(app.host.querySelector('[aria-label="仓库只读访问"]'),null)
-  assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
+  assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]').textContent,'')
   assert.ok(app.host.querySelector('a[href="/sample/repo/members/register"]'))
   assert.ok(calls.includes('/api/repo-member-permission'))
   assert.ok(calls.every(path=>['/api/repo-home','/api/repo-feed','/api/repo-member-permission'].includes(path)))
@@ -2637,7 +2644,8 @@ test('L01 public home hides write affordances without authenticated operation ca
   assert.ok(checks>0)
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
   accessible=true;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.ok(app.host.querySelector('a[href="/sample/repo/config"]'))
+  assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
+  assert.equal(app.host.querySelector('a[href="/sample/repo/config"]').textContent,'')
   assert.equal(app.host.querySelector('a[href="/sample/repo/members/register"]'),null)
   signedIn=false;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"]'),null)
@@ -2795,7 +2803,7 @@ test('L01 Channel entry uses current admin permission and preserves readable dis
 test('L01 Topic management requires explicit exact capability and rejects stale session results',async()=>{
  const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
- const image='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png'
+ const image='https://cdn.example.test/render?width=1200#banner'
  const baseline={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false,cover:image},configState:'ready',
   configText:'# 活动主题\ntopic: labourchain\nwhitelist: false\n# 横幅备注\ncover: '+image+'\n# 文件尾注\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'development',allowedRepositories:[]}

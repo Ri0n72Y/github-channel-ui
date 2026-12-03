@@ -12,8 +12,8 @@ function ImageField({field,label,help,value,owner,repo,onChange}:{field:Field;la
  return <div className={styles.imageField}>
   <label htmlFor={id}>{label}</label>
   <p>{help}</p>
-  <input id={id} type="url" value={value} maxLength={2048} placeholder="https://raw.githubusercontent.com/…" onChange={event=>{setPreview('');setFailed('');onChange(field,event.target.value)}}/>
-  {value&&!url&&<p role="alert">{label}需要同仓固定 40 位提交 SHA 的 HTTPS 栅格图片 URL。</p>}
+  <input id={id} type="url" value={value} maxLength={2048} placeholder="https://example.com/image" onChange={event=>{setPreview('');setFailed('');onChange(field,event.target.value)}}/>
+  {value&&!url&&<p role="alert">{label}需要有效的 HTTP 或 HTTPS 图片链接。</p>}
   <div className={styles.imageActions}><button type="button" disabled={!url} onClick={()=>{setFailed('');setPreview(url!)}}>预览{label}</button><button type="button" disabled={!value} onClick={()=>{setPreview('');setFailed('');onChange(field,'')}}>清除{label}</button></div>
   {url&&preview===url&&(failed===url?<p role="status">图片加载失败。URL 合法，仍可在确认后保存设置。</p>:<img className={styles.imagePreview} src={url} alt={label+'预览'} referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
  </div>

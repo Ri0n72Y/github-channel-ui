@@ -19,20 +19,20 @@ test('Topic declaration defaults to a closed whitelist and only an explicit fals
     assert.equal(validTopicSlug(slug),false)
 })
 
-test('a Topic cover is a trusted HTTPS raster image; a raw repository cover must identify an immutable commit',()=>{
-  const cover='https://raw.githubusercontent.com/collective/ledger/'+'a'.repeat(40)+'/poster.webp'
-  assert.deepEqual(parseTopicYaml('topic: review\ncover: '+cover),{topic:'review',whitelist:true,cover})
-  assert.equal(safeTopicCoverUrl('https://user-images.githubusercontent.com/42/poster.png'),
-    'https://user-images.githubusercontent.com/42/poster.png')
-  for(const invalid of [cover.replace('a'.repeat(40),'main'),
-    cover.replace('raw.githubusercontent.com','raw.githubusercontent.com.evil.invalid'),
-    cover.replace('raw.githubusercontent.com','raw.githubusercontent.com@evil.invalid'),
-    cover.replace('raw.githubusercontent.com','raw.githubusercontent.com:8443'),
-    cover.replace('https:','http:'),cover.replace('.webp','.svg'),cover+'?x=1',cover+'#x',
-    cover.replace('/poster','/../poster'),cover.replace('/poster','/%2e%2e/poster'),
-    cover+'\u0000','javascript:alert(1)','data:image/png;base64,AA','//raw.githubusercontent.com/a.png'])
+test('Topic cover accepts ordinary absolute HTTP(S) image links without probing',()=>{
+  const legacy='https://raw.githubusercontent.com/collective/ledger/'+'a'.repeat(40)+'/poster.webp'
+  for(const cover of [legacy,'https://pub.mini-tools.uk/7-day/e97b5dd6-cd21-4452-8064-8ab91e38b438.jpg',
+    'https://cdn.example.test/render?id=42&size=large#preview','http://cdn.example.test:8080/%E4%B8%AD.svg',
+    'https://raw.githubusercontent.com/elsewhere/repo/main/poster.png']){
+    assert.equal(safeTopicCoverUrl(cover),cover)
+    assert.deepEqual(parseTopicYaml('topic: review\ncover: '+cover),{topic:'review',whitelist:true,cover})
+  }
+  for(const invalid of ['https://','https:///poster.png','https://user:pass@cdn.example.test/image','https://@cdn.example.test/image',
+    'https://cdn.example.test:bad/image','https://cdn.example.test/a b','https://cdn.example.test/image\u0000',
+    'https://cdn.example.test/image\n','javascript:alert(1)','data:image/png;base64,AA','file:///image','//cdn.example.test/image']){
     assert.equal(safeTopicCoverUrl(invalid),null,invalid)
-  assert.throws(()=>parseTopicYaml('topic: review\ncover: '+cover.replace('a'.repeat(40),'main')))
+    assert.throws(()=>parseTopicYaml('topic: review\ncover: '+JSON.stringify(invalid)))
+  }
 })
 
 test('Topic README description retains its line breaks and excludes contact metadata',()=>{

@@ -6,7 +6,7 @@ import { readmeFields, safeTopicCoverUrl } from './domain.mjs'
 import type { TopicSnapshot } from './service'
 import styles from './topic-page.module.css'
 
-/** @summary Render a safe compact README and validated configured raster image. */
+/** @summary Render a safe compact README and validated configured image URL. */
 export default function TopicPageHead({ snapshot,participation,settingsPath }: { snapshot: TopicSnapshot; participation?:ReactNode;settingsPath?:string }) {
   const { title, description, email, datetime } = readmeFields(snapshot.readme)
   const [expanded, setExpanded] = useState(false)

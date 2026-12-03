@@ -260,8 +260,7 @@ test('Config saves exactly the reviewed bytes to unprotected actual default bran
 })
 
 test('Config protected actual default branch receives only a reviewed PR with the exact maintenance branch and content', async () => {
-  const image='https://raw.githubusercontent.com/'+OWNER+'/'+REPO+'/'+'a'.repeat(40)+'/'
-  const next=NEXT_CONFIG.replace('version: 1','version: 2')+'banner: '+image+'banner.png\ncover: '+image+'portrait.webp\n'
+  const next=NEXT_CONFIG.replace('version: 1','version: 2')+'banner: https://cdn.example.test/render?width=1200#banner\ncover: http://cdn.example.test/portrait?id=42\n'
   const mock=mockFetcher()
   const handler=createRepoConfigHandler({fetcher:mock.fetcher})
   const response=await handler.fetch(http.post('/api/repo-config',{
