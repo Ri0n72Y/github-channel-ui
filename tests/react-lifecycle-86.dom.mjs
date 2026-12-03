@@ -3898,8 +3898,8 @@ async function participationJourney(state={}){
    if(view){assert.equal(Number(u.searchParams.get('actorId')),data.actor)}
    if(view==='participation_my_project'){data.navReads++;assert.equal(u.searchParams.get('sourceHead'),snapshot.headSha);assert.equal(u.searchParams.get('expectedTopic'),snapshot.config.topic);assert.equal(u.searchParams.get('sourceId'),'50');const body={state:'my_project',actorId:data.actor,sourceId:50,sourceHead:snapshot.headSha,topic:snapshot.config.topic,match:data.match,...(data.match==='unique'?{target}: {})};return data.navPending?data.navPending.promise:Response.json(data.navResponse?data.navResponse(body):body)}
    if(view==='participation_candidates'){data.lists++;return Response.json({state:'candidates',items:targets,page:1,hasNext:false,windowExhausted:false})}
-   if(view==='participation_preview'){data.previews++;const chosen=targets.find(p=>p.id===Number(u.searchParams.get('targetId')));return Response.json({...receipt,target:chosen,state:'ready',names:['existing'],sourceHead:snapshot.headSha,proof:'join-proof'})}
-   if(view==='participation_check'){data.checks++;if(data.checkFailure)return Response.json({state:data.checkFailure,error:'原操作无法核验',outcomeUnknown:false},{status:data.checkFailure==='source_changed'?409:403});return Response.json({...receipt,state:'already_associated',names:['existing',receipt.topic]})}
+   if(view==='participation_preview'){data.previews++;const chosen=targets.find(p=>p.id===Number(u.searchParams.get('targetId')));data.previewTargets?.push(chosen?.id);if(data.previewDenied)return Response.json({state:'target_authorization_required',error:'授权项目',outcomeUnknown:false,actionUrl:'https://github.com/settings/installations/123'},{status:403});return Response.json({...receipt,target:chosen,state:'ready',names:['existing'],sourceHead:snapshot.headSha,proof:'join-proof'})}
+   if(view==='participation_check'){data.checks++;if(data.checkFailure)return Response.json({state:data.checkFailure,error:'原操作无法核验',outcomeUnknown:false},{status:data.checkFailure==='source_changed'?409:403});return Response.json({...receipt,state:data.checkAbsent?'not_found':'already_associated',names:data.checkAbsent?['existing']:['existing',receipt.topic]})}
    const items=data.found?[{...target,name:'project',description:'visible',stargazers_count:0,language:null}]:[]
    return Response.json({page:1,offset:0,perPage:100,totalCount:items.length,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items})
   }
@@ -3908,17 +3908,18 @@ async function participationJourney(state={}){
  // The existing mutation tests explicitly inject the legacy port; the production
  // navigation test below uses the unmodified real service including myProject.
  const activeApi=data.navigation?api:{...api,participation:{...api.participation,myProject:undefined}}
- const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api:activeApi})
+ const mountTopic=()=>mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api:activeApi})
+ let app=await mountTopic()
  const scope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',fixture:false,sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'project'}
  const click=async label=>{const b=buttonWith(app.host,label);assert.ok(b,label);await act(async()=>b.click());await flush()}
  const select=async(index=0)=>{const radio=app.host.querySelectorAll('input[name="participation-project"]')[index];assert.ok(radio);await act(async()=>radio.click());await click('下一步')}
  const session=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
- return {app,data,scope,readWriteCheck,putWriteCheck,click,select,session,dialog:()=>app.host.querySelector('[role="dialog"]')}
+ return {get app(){return app},data,scope,readWriteCheck,putWriteCheck,click,select,session,remount:async()=>{await app.close();app=await mountTopic();await flush()},dialog:()=>app.host.querySelector('[role="dialog"]')}
 }
 
 
 test('Topic my project navigates only with a current unique binding and preserves original recovery',async()=>{
- const j=await participationJourney({navigation:true,actor:null})
+ const j=await participationJourney({navigation:true,actor:null,other:true,previewTargets:[]})
  try{
   const link=()=>Array.from(j.app.host.querySelectorAll('a')).find(a=>a.textContent==='我的项目')
   const old=()=>buttonWith(j.app.host,'添加已有项目')
@@ -3939,6 +3940,44 @@ test('Topic my project navigates only with a current unique binding and preserve
   j.data.actor=42;await j.session();assert.ok(buttonWith(j.app.host,'核查上次参与'));assert.equal(link(),undefined)
   await j.click('核查上次参与');await j.click('核查原参与结果')
   assert.equal(j.data.checks,1);assert.equal(j.data.posts,0);assert.equal(j.data.lists,0);assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+
+  // Original unknown outcome, target revoked, human check, then official authorization return.
+  j.putWriteCheck(j.scope,{state:'pending',source:'https://github.com/member/project',priorTopics:['existing']})
+  j.data.installation='installed';j.data.match='none';j.data.checkAbsent=true;j.data.previewDenied=true
+  await j.click('关闭');await j.session()
+  assert.equal(create(),undefined);await j.click('核查上次参与');await j.click('核查原参与结果')
+  await j.click('已人工核查，重新确认原项目')
+  const checked=j.readWriteCheck(j.scope)
+  assert.equal(checked.state,'pending');assert.equal(checked.participationRetry.sourceHead,'b'.repeat(40))
+  assert.equal(j.dialog().querySelector('input[name="participation-project"]'),null)
+  assert.equal(j.data.previews,0);assert.equal(j.data.posts,0)
+  await j.click('下一步')
+  assert.ok(buttonWith(j.dialog(),'授权项目'))
+  // JSDOM cannot leave the document; the real authorization handler saves the intent before navigation.
+  await j.click('授权项目')
+  const returnKey='labourchain:topic-participation-return:v1'
+  assert.equal(JSON.parse(window.sessionStorage.getItem(returnKey)).actor,42)
+  j.data.previewDenied=false;await j.remount()
+  assert.ok(j.dialog());assert.equal(window.sessionStorage.getItem(returnKey),null)
+  assert.match(j.dialog().textContent,/member\/project/)
+  assert.equal(j.dialog().querySelector('input[name="participation-project"]'),null)
+  assert.equal(j.data.previews,2);assert.equal(j.data.posts,0)
+  await j.click('下一步');assert.ok(buttonWith(j.dialog(),'确认参与'));assert.equal(j.data.previews,3)
+
+  // Closing/remounting discards the proof but preserves the original target.
+  await j.click('关闭');await j.remount()
+  assert.equal(j.dialog(),null);assert.deepEqual(j.readWriteCheck(j.scope),checked);assert.equal(create(),undefined)
+  j.data.actor=43;await j.session();assert.equal(buttonWith(j.app.host,'核查上次参与'),undefined)
+  j.data.actor=42;await j.session();await j.click('核查上次参与')
+  assert.match(j.dialog().textContent,/member\/project/);assert.equal(buttonWith(j.dialog(),'确认参与'),undefined)
+  await j.click('下一步');assert.equal(j.data.previews,4);assert.equal(j.data.posts,0)
+  // Expired checked evidence cannot submit even with a previously obtained proof.
+  j.putWriteCheck(j.scope,{...checked,participationRetry:{...checked.participationRetry,at:Date.now()-11*60*1000}})
+  await j.click('确认参与');assert.equal(j.data.posts,0);assert.ok(buttonWith(j.dialog(),'核查原参与结果'))
+  await j.click('核查原参与结果');await j.click('已人工核查，重新确认原项目')
+  await j.click('下一步');assert.equal(j.data.posts,0);assert.deepEqual(j.data.previewTargets,[77,77,77,77,77]);assert.equal(j.data.lists,0)
+  await j.click('确认参与');assert.equal(j.data.posts,1);assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+  assert.equal(j.readWriteCheck({...j.scope,targetId:78,targetRepo:'other'}),null)
  }finally{await j.app.close();window.sessionStorage.clear()}
 })
 
