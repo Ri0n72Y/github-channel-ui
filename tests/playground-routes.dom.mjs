@@ -253,27 +253,29 @@ test('Config registered route isolates draft and late write result between repos
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
-    await expectLoaded(view.host,/提交设置/,'alpha editor')
-    const field=view.host.querySelector('textarea')
-    const draft=field.value+'\n# alpha-only edit'
+    await expectLoaded(view.host,/保存设置/,'alpha editor')
+    const field=view.host.querySelector('#venture-description')
+    const draft='alpha-only edit'
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,draft)
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
-    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交设置')
+    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存设置')
     assert.ok(submit&&!submit.disabled)
     await act(async()=>submit.click())
     assert.equal(writes.length,1)
-    assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
+    const {parseVentureConfig}=await vite.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
+    assert.deepEqual(parseVentureConfig(writes[0].body.content,'sample','alpha').config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},description:draft})
+    assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:writes[0].body.content,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
     assert.equal(writes[0].write,'1')
     await act(async()=>view.host.querySelector('#target-nav').click())
-    await expectLoaded(view.host,/提交设置/,'beta editor')
+    await expectLoaded(view.host,/保存设置/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
-    assert.equal(view.host.querySelector('textarea').value,betaText)
+    assert.equal(view.host.querySelector('#venture-description').value,'');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))
-    assert.equal(view.host.querySelector('textarea').value,betaText)
+    assert.equal(view.host.querySelector('#venture-description').value,'');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     assert.equal(view.host.querySelector('a[href="https://github.com/sample/alpha/pull/88"]'),null)
-    assert.doesNotMatch(view.host.textContent,/等待 GitHub 审核与合并/)
+    assert.doesNotMatch(view.host.textContent,/等待合并后生效/)
     assert.equal(writes.length,1)
     assert.ok(reads.some(x=>x[1]==='alpha')&&reads.some(x=>x[1]==='beta'));assert.ok(reads.every(x=>x[0]==='sample'&&['alpha','beta'].includes(x[1])))
     assert.deepEqual(unexpected,[])
@@ -880,7 +882,7 @@ test('registered configuration routes keep real parent links and local read reco
   for(const owner of ['topic','ToPiC']){
    for(const [kind,current,loaded] of [
     ['labourchain','劳动协作',/现有配置：已配置/],
-    ['venture','项目互动',/查看技术详情/],
+    ['venture','项目互动',/项目资料/],
     ['topic','活动设置',/登录 GitHub 后核验活动管理权限/],
    ]){
     const project='/'+owner+'/demo'

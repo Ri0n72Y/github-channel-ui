@@ -339,112 +339,202 @@ test('Config help entry is optional and belongs to the caller; reading and editi
  }
 })
 
-test('Config preserves a migrated image/YAML draft across permission reads, rejects stale writes, and discards only after a successful confirmed refresh',async()=>{
+test('Config retains one edited form draft across revalidation, rejects stale writes, and discards only after successful confirmed refresh',async()=>{
  const banner='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/legacy.png'
  const cover='https://cdn.example.test/portrait?id=42&width=320#preview'
- const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
  let snapshot=configSnapshot(configSnapshot().configText+'cover: '+banner+'\n'),nextRead=null
- const j=await configJourney({read:()=>nextRead?nextRead():Response.json(snapshot),
-  write:()=>{throw Error('Unexpected write')}})
- const {app}=j
- const initial=snapshot.configText
- const confirm=window.confirm
- let draft
+ const j=await configJourney({read:()=>nextRead?nextRead():Response.json(snapshot),write:()=>{throw Error('Unexpected write')}})
+ const {app}=j,confirm=window.confirm
  try{
   const field=key=>app.host.querySelector('#venture-image-'+key)
-  const yaml=()=>app.host.querySelector('textarea')
+  const description=()=>app.host.querySelector('#venture-description')
+  const save=()=>buttonWith(app.host,'保存设置')
+  const retained=()=>app.host.querySelector('[aria-label="保留的项目设置草稿"]')
   assert.equal(field('banner').value,banner);assert.equal(field('cover').value,'')
-  assert.equal(yaml().value,initial)
+  assert.equal(description().value,'');assert.equal(save().disabled,true)
+  assert.equal(app.host.querySelector('#repo-config-source'),null)
+  assert.doesNotMatch(app.host.textContent,/高级 YAML|查看技术详情|默认分支 main|venture-config：/)
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
   await act(async()=>input(field('cover'),cover))
-  const migrated=parseVentureConfig(yaml().value,'sample','repo').config
-  assert.equal(migrated.version,2);assert.equal(migrated.banner,banner);assert.equal(migrated.cover,cover)
-  assert.deepEqual(migrated.namespaces,{channel:['todo']})
+  await act(async()=>input(description(),'retained description'))
+  assert.equal(field('banner').value,banner);assert.equal(field('cover').value,cover)
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
   await act(async()=>buttonWith(app.host,'预览项目封面').click())
   const preview=app.host.querySelector('img[alt*="项目封面"]')
   assert.equal(preview.getAttribute('src'),cover)
   await act(async()=>preview.dispatchEvent(new Event('error')))
-  assert.match(app.host.textContent,/图片加载失败/)
-  assert.equal(buttonWith(app.host,'提交设置').disabled,false)
+  assert.match(app.host.textContent,/图片加载失败/);assert.equal(save().disabled,false)
   await act(async()=>input(field('cover'),'javascript:alert(1)'))
-  assert.equal(buttonWith(app.host,'提交设置').disabled,true)
+  assert.equal(save().disabled,true);assert.equal(description().value,'retained description')
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
   await act(async()=>buttonWith(app.host,'清除项目封面').click())
-  assert.equal(parseVentureConfig(yaml().value,'sample','repo').config.cover,undefined)
+  assert.equal(field('cover').value,'')
   await act(async()=>input(field('cover'),cover))
-  draft=yaml().value+'\n# local work'
-  await act(async()=>input(yaml(),draft))
-  assert.equal(field('cover').value,cover)
-  assert.equal(buttonWith(app.host,'提交设置').disabled,false)
-  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
-  await flush()
-  assert.equal(app.host.querySelector('textarea').value,draft)
-  assert.equal(buttonWith(app.host,'提交设置').disabled,false)
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(field('cover').value,cover);assert.equal(description().value,'retained description');assert.equal(save().disabled,false)
   snapshot={...snapshot,headSha:'d'.repeat(40)}
-  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
-  await flush()
-  assert.equal(app.host.querySelector('textarea').value,draft)
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.match(app.host.textContent,/GitHub 配置版本已变化/)
-  assert.equal(buttonWith(app.host,'提交设置').disabled,true)
-  await act(async()=>buttonWith(app.host,'提交设置').click())
+  assert.equal(description(),null);assert.equal(save(),undefined)
+  assert.ok(retained().textContent.includes(cover));assert.ok(retained().textContent.includes('retained description'))
   const reads=j.requests.length
   window.confirm=()=>false
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
-  assert.equal(j.requests.length,reads)
-  assert.equal(app.host.querySelector('textarea').value,draft)
+  assert.equal(j.requests.length,reads);assert.ok(retained().textContent.includes(cover))
   window.confirm=()=>true
-  const delay=deferred()
-  nextRead=()=>delay.promise
-  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
-  await flush()
-  assert.ok(!buttonWith(app.host,'提交设置')||buttonWith(app.host,'提交设置').disabled)
-  delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}))
-  await flush()
+  const delay=deferred();nextRead=()=>delay.promise
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  assert.equal(save(),undefined)
+  delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
   assert.match(app.host.textContent,/GitHub temporarily unavailable/)
-  assert.equal(app.host.querySelector('textarea').value,draft)
-  assert.ok(buttonWith(app.host,'提交设置').disabled)
+  assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
   nextRead=null
-  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click())
-  await flush()
-  assert.equal(app.host.querySelector('textarea').value,initial)
-  assert.equal(j.posts().length,0)
-  j.verify()
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  assert.equal(description().value,'');assert.equal(field('cover').value,'');assert.equal(field('banner').value,banner)
+  assert.equal(j.posts().length,0);j.verify()
  }finally{window.confirm=confirm;await app.close()}
 })
 
-test('Config definitive rejection preserves draft; a maintenance PR persists the lock across same-actor revalidation',async()=>{
- let snapshot=configSnapshot(),attempt=0
+test('Config combined form save retains all fields; definitive rejection and maintenance PR keep actor-scoped recovery',async()=>{
+ const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
+ const banner='https://cdn.example.test/banner',cover='https://cdn.example.test/portrait'
+ const original='version: 1\nupdates: 12\nteam:\n  - id: stable\n    name: Alice\n    role: Ops\n    bio: Original bio\n    githubUsername: alice\n    avatarUrl: https://example.test/avatar\n    links: [{label: Site, url: https://example.test/site}]\n  - id: remove\n    name: Bob\nnamespaces:\n  channel: [todo]\ncover: '+banner+'\n'
+ let snapshot=configSnapshot(original),attempt=0
  const j=await configJourney({read:()=>Response.json(snapshot),write:()=>{
   attempt++
   if(attempt===1)return Response.json({state:'permission_denied',error:'Permission denied',outcomeUnknown:false},{status:403})
   if(attempt===2)return Response.json({state:'stale_preview',error:'Conflict',outcomeUnknown:false},{status:409})
   return Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/repo/pull/88'})
  }})
- const {app}=j,save=()=>buttonWith(app.host,'提交设置')
+ const {app}=j,save=()=>buttonWith(app.host,'保存设置'),description=()=>app.host.querySelector('#venture-description')
+ const field=key=>app.host.querySelector('#venture-image-'+key)
+ const labelInput=text=>[...app.host.querySelectorAll('label')].find(l=>l.childNodes[0]?.textContent===text)?.querySelector('input,textarea')
+ const confirm=window.confirm
  try{
-  const draft=snapshot.configText+'\n# reviewed change'
-  await act(async()=>input(app.host.querySelector('textarea'),draft))
-  for(const message of [/Permission denied/,/Conflict/]){
+  assert.equal(save().disabled,true)
+  await act(async()=>input(description(),'新的项目简介'))
+  await act(async()=>input(field('cover'),cover))
+  await act(async()=>buttonWith(app.host,'编辑成员 Alice').click())
+  await act(async()=>input(labelInput('姓名'),''));assert.equal(save().disabled,true)
+  await act(async()=>input(labelInput('姓名'),'Alice updated'))
+  await act(async()=>input(labelInput('角色'),'Lead'))
+  await act(async()=>input(labelInput('链接名称'),'Portfolio'))
+  await act(async()=>input(labelInput('链接地址'),'https://example.test/new'))
+  window.confirm=()=>false;await act(async()=>buttonWith(app.host,'移除成员 Bob').click())
+  assert.ok(buttonWith(app.host,'移除成员 Bob'));window.confirm=()=>true
+  await act(async()=>buttonWith(app.host,'移除成员 Bob').click())
+  assert.equal(buttonWith(app.host,'移除成员 Bob'),undefined)
+  await act(async()=>input(labelInput('新频道名称'),'review'))
+  await act(async()=>buttonWith(app.host,'添加频道').click())
+  assert.ok(buttonWith(app.host,'移除频道 review'))
+  window.confirm=()=>false;await act(async()=>buttonWith(app.host,'移除频道 todo').click())
+  // Only removal of the last channel requires its own confirmation.
+  assert.equal(buttonWith(app.host,'移除频道 todo'),undefined)
+  await act(async()=>buttonWith(app.host,'移除频道 review').click());assert.ok(buttonWith(app.host,'移除频道 review'))
+  window.confirm=()=>true
+  await act(async()=>buttonWith(app.host,'更换动态发布位置').click())
+  await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/other/repo/issues/99'))
+  assert.equal(save().disabled,true)
+  await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/sample/repo/issues/99'))
+  assert.equal(buttonWith(app.host,'启用频道 review').disabled,true)
+  assert.equal(buttonWith(app.host,'应用频道变更').disabled,true)
+  assert.equal(j.posts().length,0)
+  const retained=()=>app.host.querySelector('[aria-label="保留的项目设置草稿"]')
+  let body
+  for(const error of [/Permission denied/,/Conflict/]){
    assert.ok(!save().disabled);await act(async()=>save().click())
-   assert.match(app.host.textContent,message);assert.ok(save().disabled)
-   assert.equal(app.host.querySelector('textarea').value,draft)
+   assert.match(app.host.textContent,error);assert.equal(save(),undefined)
+   assert.ok(retained().textContent.includes('新的项目简介'));assert.ok(retained().textContent.includes(cover))
+   const request=j.posts().at(-1).body
+   if(body)assert.deepEqual(request,body);else body=request
+   assert.deepEqual(parseVentureConfig(request.content,'sample','repo').config,{
+    version:2,updates:99,description:'新的项目简介',banner,cover,
+    team:[{id:'stable',name:'Alice updated',role:'Lead',bio:'Original bio',githubUsername:'alice',avatarUrl:'https://example.test/avatar',links:[{label:'Portfolio',url:'https://example.test/new'}]}],
+    namespaces:{channel:['review']}
+   })
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-   assert.equal(app.host.querySelector('textarea').value,draft)
+   assert.equal(description().value,'新的项目简介');assert.equal(field('cover').value,cover)
    assert.doesNotMatch(app.host.textContent,/写入结果未知/)
   }
   assert.equal(j.posts().length,2)
   await act(async()=>save().click())
-  assert.match(app.host.textContent,/等待 GitHub 审核与合并/)
+  assert.match(app.host.textContent,/等待合并后生效/)
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/pull/88"]'));assert.ok(save().disabled)
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.ok(save().disabled);assert.match(app.host.textContent,/等待 GitHub 审核与合并/)
-  snapshot={...snapshot,headSha:'e'.repeat(40),fileSha:'f'.repeat(40),configText:draft}
+  assert.ok(save().disabled);assert.match(app.host.textContent,/等待合并后生效/)
+  snapshot={...snapshot,headSha:'e'.repeat(40),fileSha:'f'.repeat(40),configText:body.content}
   await act(async()=>buttonWith(app.host,'已核查，解除锁定').click());await flush()
-  assert.ok(save().disabled);assert.equal(app.host.querySelector('textarea').value,draft)
-  assert.deepEqual(j.posts().map(x=>x.body),Array(3).fill({action:'save_config',owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)}))
+  assert.equal(save(),undefined);assert.ok(retained().textContent.includes('新的项目简介'))
+  assert.deepEqual(j.posts().map(x=>x.body),Array(3).fill({action:'save_config',owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:body.content,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)}))
   j.verify()
- }finally{await app.close()}
+ }finally{window.confirm=confirm;await app.close()}
+
+ window.sessionStorage.clear()
+ const missing='version: 1\nupdates: 12\nteam: []\n'
+ const blankPlan={createLabels:[],removeIssueLabels:[],impact:{definitions:0,issues:0,removals:0},hasChanges:false,requiresConfirmation:false}
+ let current={...configSnapshot(missing),plan:blankPlan},readOverride=null,submitted,saves=0,readActor=123
+ const sha=n=>n.repeat(40),preview='d'.repeat(64)
+ const readback=await configJourney({session:()=>({authenticated:true,user:{id:readActor,login:'fixture-operator'},accountInstallation:{state:'installed'}}),read:()=>readOverride?readOverride():Response.json({...current,capability:{...current.capability,user:{...current.capability.user,id:readActor}}}),write:entry=>{
+  if(entry.body.action==='sync_labels')return Response.json({state:'ready',createdLabels:[],removedAssociations:[{number:12,label:'channel:obsolete'}]})
+  submitted=entry.body.content;saves++
+  return Response.json({state:'sync_pending',commitSha:sha(saves===1?'e':'9'),fileSha:sha(saves===1?'f':'8')})
+ }})
+ const host=readback.app.host,button=label=>buttonWith(host,label),refresh=async()=>{await act(async()=>button('重新读取当前设置').click());await flush()}
+ const success=()=>[...host.querySelectorAll('[role="status"]')].some(x=>x.textContent.includes('设置已保存'))
+ try{
+  assert.match(host.textContent,/尚未设置讨论频道/)
+  await act(async()=>input(host.querySelector('#venture-description'),'profile only'))
+  const first=deferred();readOverride=()=>first.promise
+  await act(async()=>button('保存设置').click());await flush()
+  assert.equal(readback.posts().length,1)
+  assert.equal(parseVentureConfig(submitted,'sample','repo').config.namespaces?.channel,undefined)
+  assert.equal(success(),false);assert.equal(button('应用频道变更'),undefined)
+  current={...current,headSha:sha('e'),fileSha:sha('f'),configText:submitted}
+  readOverride=null;first.resolve(Response.json(current));await flush()
+  assert.equal(success(),true);assert.equal(readback.posts().length,1)
+  // Observe a real managed channel before the next save; the older plan can legitimately create review.
+  current={...configSnapshot(submitted+'namespaces:\n  channel: [review]\n'),headSha:sha('6'),fileSha:sha('7')}
+  await refresh()
+  assert.ok(!button('启用频道 review').disabled)
+  await act(async()=>button('移除频道 review').click())
+  await act(async()=>input(host.querySelector('#venture-description'),'profile and empty channels'))
+  const second=deferred();readOverride=()=>second.promise
+  await act(async()=>button('保存设置').click());await flush()
+  assert.equal(readback.posts().length,2)
+  assert.deepEqual(parseVentureConfig(submitted,'sample','repo').config.namespaces.channel,[])
+  assert.equal(success(),false);assert.equal(button('应用频道变更'),undefined)
+  second.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
+  assert.match(host.textContent,/GitHub temporarily unavailable/);assert.equal(success(),false)
+  readOverride=null
+  await refresh()
+  const assertOldPlanBlocked=async()=>{
+   assert.equal(success(),false);assert.ok(button('应用频道变更').disabled);assert.ok(button('启用频道 review').disabled)
+   assert.ok(host.querySelector('input[type="checkbox"]').disabled)
+   await act(async()=>{button('启用频道 review').click();button('应用频道变更').click()})
+   assert.equal(readback.posts().length,2)
+  }
+  await assertOldPlanBlocked()
+  const recheck=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
+  await recheck();await assertOldPlanBlocked()
+  const oldDescription=host.querySelector('#venture-description').value
+  await act(async()=>input(host.querySelector('#venture-description'),'temporary edit'))
+  await act(async()=>input(host.querySelector('#venture-description'),oldDescription))
+  assert.ok(button('保存设置').disabled);await assertOldPlanBlocked()
+  // The other actor must not inherit the first actor's readback gate or success message.
+  readActor=124;await recheck();assert.equal(success(),false);assert.ok(!button('启用频道 review').disabled)
+  assert.equal(readback.posts().length,2)
+  readActor=123;await recheck();await assertOldPlanBlocked()
+  current={...configSnapshot(submitted),headSha:sha('9'),fileSha:sha('8'),snapshotId:preview,
+   plan:{createLabels:[],removeIssueLabels:[{number:12,labels:['channel:obsolete']}],impact:{definitions:0,issues:1,removals:1},hasChanges:true,requiresConfirmation:true}}
+  await refresh()
+  assert.equal(success(),true);assert.ok(button('应用频道变更').disabled);assert.equal(readback.posts().length,2)
+  await act(async()=>host.querySelector('input[type="checkbox"]').click())
+  assert.equal(button('应用频道变更').disabled,false)
+  window.confirm=()=>false;await act(async()=>button('应用频道变更').click());assert.equal(readback.posts().length,2)
+  window.confirm=()=>true;await act(async()=>button('应用频道变更').click());await flush()
+  assert.deepEqual(readback.posts()[2].body,{action:'sync_labels',owner:'sample',repo:'repo',actorId:123,branch:'main',expectedHeadSha:sha('9'),expectedFileSha:sha('8'),confirmed:true,previewId:preview,confirmRemovals:true})
+  assert.equal(readback.posts().length,3);readback.verify()
+ }finally{window.confirm=confirm;await readback.app.close()}
 })
 
 async function memberJourney(write){
@@ -545,21 +635,23 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
      : Response.json({state:'ready',createdLabels:['channel:review'],removedAssociations:1})
   })
   const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api,owner:'sample',repo:'repo'})
-  const save=()=>buttonWith(app.host,'提交设置')
-  const sync=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('确认并执行 Label 同步'))
+  const save=()=>buttonWith(app.host,'保存设置')
+  const sync=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('应用频道变更'))
   const checkbox=()=>app.host.querySelector('input[type="checkbox"]')
   const unlock=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('解除锁定并重新读取'))
   const originalConfirm=window.confirm
   try{
-   const draft=snapshot.configText+'\n# local change'
+   const draft='local change'
    // The selected operation must really be enabled before the uncertain write.
-   if(action==='save_config')await act(async()=>input(app.host.querySelector('textarea'),draft))
+   if(action==='save_config')await act(async()=>input(app.host.querySelector('#venture-description'),draft))
    else await act(async()=>checkbox().click())
    const submit=action==='save_config'?save:sync
    assert.ok(submit()&&!submit().disabled)
    await act(async()=>submit().click())
+   const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
+   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},description:draft})
    const expected=action==='save_config'
-    ? {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha}
+    ? {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:posts[0].body.content,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha}
     : {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha,previewId:snapshot.snapshotId,confirmRemovals:true}
    assert.deepEqual(posts,[{body:expected,write:'1',credentials:'same-origin'}])
    if(action==='save_config'){
@@ -571,15 +663,15 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
     await flush()
    }
    assert.match(app.host.textContent,/写入结果未知/)
-   assert.ok(save().disabled)
-   assert.ok(sync().disabled)
+   assert.ok(!save()||save().disabled)
+   assert.ok(!sync()||sync().disabled)
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await flush()
    assert.ok(reads.length>=2)
-   if(action==='save_config')assert.equal(app.host.querySelector('textarea').value,draft)
-   assert.ok(save().disabled)
-   assert.ok(sync().disabled)
-   await act(async()=>{save().click();sync().click()})
+   if(action==='save_config')assert.equal(app.host.querySelector('#venture-description').value,draft)
+   assert.ok(!save()||save().disabled)
+   assert.ok(!sync()||sync().disabled)
+   await act(async()=>{save()?.click();sync()?.click()})
    assert.equal(posts.length,1)
    window.confirm=()=>false
    await act(async()=>unlock().click())
@@ -588,8 +680,8 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    window.confirm=()=>true
    await act(async()=>unlock().click())
    await flush()
-   if(action==='save_config'&&app.host.querySelector('textarea').value!==draft)
-     await act(async()=>input(app.host.querySelector('textarea'),draft))
+   if(action==='save_config'&&app.host.querySelector('#venture-description').value!==draft)
+     await act(async()=>input(app.host.querySelector('#venture-description'),draft))
    if(action==='sync_labels'&&!checkbox().checked)await act(async()=>checkbox().click())
    assert.ok(!submit().disabled)
    await act(async()=>submit().click())
@@ -2513,16 +2605,26 @@ test('missing repository evidence cannot authorize an already logged-in discussi
 })
 
 test('unconfirmed Config does not expose management configuration even with affirmative capability',async()=>{
- const snapshot=configSnapshot()
- const j=await configJourney({accessHeaders:{'X-LabourChain-Repository-Access':'unconfirmed'},
-   read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
- try{
-  assert.match(j.app.host.textContent,/当前账号未确认管理权限/)
-  assert.equal(j.app.host.querySelector('#repo-config-source'),null)
-  assert.equal(buttonWith(j.app.host,'提交设置'),undefined)
-  assert.equal(buttonWith(j.app.host,'确认并执行 Label 同步'),undefined)
-  assert.deepEqual(j.posts(),[])
- }finally{await j.app.close()}
+ const original=configSnapshot('version: 1\nupdates: 12\nteam:\n  - id: stable\n    name: Alice\nnamespaces:\n  channel: [todo]\n')
+ for(const mode of ['unconfirmed','no-save','wrong-actor','missing-file']){
+  const snapshot={...original,capability:{...original.capability,
+   ...(mode==='no-save'?{canSaveConfig:false}:{}),
+   ...(mode==='wrong-actor'?{user:{id:124,login:'other'}}:{})},
+   ...(mode==='missing-file'?{fileSha:null}:{})}
+  const j=await configJourney({accessHeaders:mode==='unconfirmed'?{'X-LabourChain-Repository-Access':'unconfirmed'}:installedHeaders,
+    read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
+  try{
+   if(mode==='unconfirmed')assert.match(j.app.host.textContent,/当前账号未确认管理权限/)
+   for(const selector of ['#venture-description','#venture-image-banner','#venture-image-cover','a[href="/sample/repo/members/register"]'])assert.equal(j.app.host.querySelector(selector),null,mode+': '+selector)
+   for(const label of ['编辑成员 Alice','移除成员 Alice','更换动态发布位置','添加频道','移除频道 todo','设置频道','保存设置'])assert.equal(buttonWith(j.app.host,label),undefined,mode+': '+label)
+   assert.equal([...j.app.host.querySelectorAll('label')].some(l=>l.textContent.includes('新频道名称')),false)
+   const create=buttonWith(j.app.host,'启用频道 review'),sync=buttonWith(j.app.host,'应用频道变更')
+   if(mode==='no-save'){assert.ok(create&&!create.disabled);assert.ok(sync&&sync.disabled)}
+   else if(mode==='missing-file'){assert.ok(create&&create.disabled);assert.ok(sync&&sync.disabled)}
+   else {assert.equal(create,undefined);assert.equal(sync,undefined)}
+   assert.deepEqual(j.posts(),[])
+  }finally{await j.app.close()}
+ }
 })
 
 test('project home keeps public data while conflicting read evidence blocks interaction and member permission checks',async()=>{
@@ -3069,26 +3171,28 @@ test('Venture original-operation no-number check preserves lock until independen
  putWriteCheck(scope,{state:'pending',operation,defaultBranch:'main'})
  const j=await configJourney({read:entry=>Response.json({...snapshot,...(entry.query.view==='import'?{importPreview:{data:{team:[]},importId:'c'.repeat(64),source:'main'}}:{})}),write:entry=>Response.json({state:'operation_not_found',operation,outcomeUnknown:true})})
  try{
-  await act(async()=>buttonWith(j.app.host,'读取迁移预览').click());await flush()
+  await act(async()=>buttonWith(j.app.host,'读取开通核查资料').click());await flush()
   await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
   assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.action,'check_initialize')
   assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',operation,defaultBranch:'main'})
+  const query='https://github.com/sample/repo/issues?q='+encodeURIComponent('is:issue '+operation)
+  assert.ok(j.app.host.querySelector('a[href="'+query+'"]'))
   window.confirm=()=>false;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click())
   assert.ok(readWriteCheck(scope));assert.equal(j.posts().length,1)
   window.confirm=()=>true;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click());await flush()
   assert.equal(readWriteCheck(scope),null);assert.equal(j.posts().length,1)
-  assert.equal(buttonWith(j.app.host,'确认开通项目互动'),undefined)
+  assert.equal(buttonWith(j.app.host,'确认开通'),undefined)
  }finally{window.confirm=()=>true;await j.app.close()}
 })
 test('Venture invalid source stays read only despite capability and valid replacement text',async()=>{
  const snapshot={...configSnapshot(),state:'invalid_config',configText:'version: [',error:'invalid source',plan:null}
  const j=await configJourney({read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
  try{
-  assert.equal(j.app.host.querySelector('textarea').readOnly,true)
+  assert.equal(j.app.host.querySelector('textarea'),null);assert.equal(j.app.host.querySelector('#venture-description'),null)
   assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/blob/'+snapshot.headSha+'/venture.config.yaml"]'))
-  assert.equal(buttonWith(j.app.host,'提交设置'),undefined)
-  assert.equal(buttonWith(j.app.host,'确认并执行 Label 同步'),undefined)
+  assert.equal(buttonWith(j.app.host,'保存设置'),undefined)
+  assert.equal(buttonWith(j.app.host,'应用频道变更'),undefined)
   assert.equal(j.posts().length,0)
  }finally{await j.app.close()}
 })
@@ -3283,15 +3387,15 @@ test('registered config shows exact-label conflict and locks a contradictory tar
  const j=await configJourney({read:()=>Response.json(snapshot),write:()=>Response.json({state:'ready',createdLabels:['channel:other'],removedAssociations:[]})})
  try{
   assert.match(j.app.host.textContent,/大小写冲突/);assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/labels"]'))
-  assert.equal(buttonWith(j.app.host,'仅创建 channel:review 标签'),undefined);assert.equal(j.posts().length,0)
+  assert.equal(buttonWith(j.app.host,'启用频道 review'),undefined);assert.equal(j.posts().length,0)
   snapshot=configSnapshot()
   await act(async()=>j.app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
-  const create=buttonWith(j.app.host,'仅创建 channel:review 标签');assert.ok(create);assert.equal(create.disabled,false)
+  const create=buttonWith(j.app.host,'启用频道 review');assert.ok(create);assert.equal(create.disabled,false)
   await act(async()=>create.click());await flush()
   assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.channel,'channel:review');assert.equal(j.posts()[0].body.createOnly,true);assert.equal(j.posts()[0].body.confirmRemovals,false)
   assert.match(j.app.host.textContent,/核查|结果未知/)
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.equal(buttonWith(j.app.host,'仅创建 channel:review 标签').disabled,true);assert.equal(j.posts().length,1)
+  assert.equal(buttonWith(j.app.host,'启用频道 review').disabled,true);assert.equal(j.posts().length,1)
  }finally{await j.app.close()}
 })
 
@@ -3301,11 +3405,11 @@ test('registered fixture targeted label creation updates readback without removi
  const calls=[]
  const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api:{...api,sync:async(...args)=>{calls.push(args[6]);return api.sync(...args)}}})
  try{
-  const create=buttonWith(app.host,'仅创建 channel:wishlist 标签')
+  const create=buttonWith(app.host,'启用频道 wishlist')
   assert.ok(create&&!create.disabled)
   await act(async()=>create.click());await flush()
   assert.deepEqual(calls,['channel:wishlist'])
-  assert.equal(buttonWith(app.host,'仅创建 channel:wishlist 标签'),undefined)
+  assert.equal(buttonWith(app.host,'启用频道 wishlist'),undefined)
   const after=await api.get('sample','repo',signal,'venture')
   assert.equal(after.state,'sync_pending')
   assert.deepEqual(after.plan.createLabels,[])
@@ -3354,13 +3458,13 @@ test('project interaction settings explain missing actual default branch without
  let snapshot={state:'sync_branch_missing',branch:'main',headSha:null,fileSha:null,configText:null,capability:{state:'error',canInitialize:false,canSaveConfig:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
  const j=await configJourney({read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
  try{
-  assert.match(j.app.host.textContent,/实际默认分支 main 不存在/)
+  assert.match(j.app.host.textContent,/项目默认分支不存在/)
   assert.ok(j.app.host.querySelector('a[href="https://github.com/sample/repo/settings"]'))
-  assert.equal(buttonWith(j.app.host,'读取迁移预览'),undefined)
-  assert.equal(buttonWith(j.app.host,'提交设置'),undefined)
+  assert.equal(buttonWith(j.app.host,'开通项目互动'),undefined)
+  assert.equal(buttonWith(j.app.host,'保存设置'),undefined)
   snapshot=configSnapshot()
   await act(async()=>j.app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
-  assert.doesNotMatch(j.app.host.textContent,/实际默认分支 main 不存在/)
+  assert.doesNotMatch(j.app.host.textContent,/项目默认分支不存在/)
   assert.deepEqual(j.posts(),[])
  }finally{await j.app.close()}
 })
@@ -3454,7 +3558,7 @@ test('Venture stored initialization remains read-only and actor scoped across in
   await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
   assert.equal(j.posts().length,1);assert.deepEqual(readWriteCheck(scope),original)
   assert.equal(buttonWith(j.app.host,'人工核查后解除原操作锁'),undefined)
-  assert.equal(buttonWith(j.app.host,'恢复原初始化'),undefined)
+  assert.equal(buttonWith(j.app.host,'继续开通项目互动'),undefined)
   for(const next of ['unknown','installed']){
    installation=next;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
    assert.deepEqual(readWriteCheck(scope),original);assert.equal(j.posts().length,1)
