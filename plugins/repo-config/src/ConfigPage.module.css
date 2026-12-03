@@ -288,3 +288,27 @@
 .profileFiles textarea { width:100%; box-sizing:border-box; resize:vertical; }
 .profileFiles input[type=file] { max-width:100%; min-width:0; }
 .profileReceipt { overflow-wrap:anywhere; }
+
+/* File-backed settings: a single preview, an independent action group and a native document modal. */
+.imageLayout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.imageVisual,.imageControls{display:grid;gap:8px;min-width:0;align-content:start;overflow-wrap:anywhere}
+.imageVisual{border:1px solid var(--lc-stroke);border-radius:8px;padding:8px;background:var(--lc-surface-input)}
+.imagePlaceholder{display:grid;place-items:center;min-height:108px;color:var(--lc-text-muted)}
+.imageControls>[hidden],.imageControls input[hidden]{display:none}
+.imageControls>button{justify-self:start}
+.imageUpload .fieldHint{text-align:start}
+.fieldActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-width:0}
+.page button:has(>svg),.profileFiles button:has(>svg){display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.page button>svg,.profileFiles button>svg{flex:none;width:18px;height:18px}
+.page button.primaryAction,.profileFiles button.primaryAction{color:var(--lc-on-primary);background:var(--lc-primary);border-color:transparent;font-weight:700}
+.page button.primaryAction:hover:not(:disabled),.profileFiles button.primaryAction:hover:not(:disabled){color:var(--lc-on-primary);background:var(--lc-primary-hover)}
+.page .actions button:not(:first-child){background:var(--lc-surface-input);color:var(--lc-text);border-color:var(--lc-stroke-strong)}
+.uploadDialog{box-sizing:border-box;width:min(calc(100% - 32px),420px);max-height:calc(100% - 32px);border:1px solid var(--lc-stroke-strong);border-radius:var(--lc-radius);padding:24px;background:var(--lc-surface);color:var(--lc-text);text-align:center}
+.uploadDialog::backdrop{background:rgb(0 0 0 / 58%)}
+.uploadDialog p{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;line-height:1.5}
+@container (min-width:560px){.imageLayout{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}}
+@media(max-width:600px){
+ .fieldActions>.primaryAction,.imageControls>button{width:100%}
+ .profileFiles .imageUpload>button.primaryAction{width:100%;margin:0;justify-self:stretch}
+ .fieldActions>.primaryAction{flex:1 1 100%}
+}

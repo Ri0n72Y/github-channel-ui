@@ -5,6 +5,7 @@ import type {FileWriteEvidence,VentureWriteKind} from '../../shared/src/write-ch
 import type {ProfileApi,ProfileAction,ProfileFileState,ProfilePath,ProfileSnapshot,ProfileResult,ProfileCheck} from './profile-service'
 import VentureImageFields from './VentureImageFields'
 import VentureDescriptionField from './VentureDescriptionField'
+import {CheckIcon,RefreshIcon,SettingsActionIcon} from '../../shared/src/Presentation'
 import {SafeMarkdown} from '../../shared/src/SafeMarkdown'
 import styles from './ConfigPage.module.css'
 
@@ -37,6 +38,14 @@ function seed(snapshot:ProfileSnapshot,owner:string,repo:string):Editor{
 function hex(bytes:ArrayBuffer){return [...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('')}
 async function digest(bytes:Uint8Array){return hex(await crypto.subtle.digest('SHA-256',bytes as Uint8Array<ArrayBuffer>))}
 function base64(bytes:Uint8Array){let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s)}
+// One deadline covers file preparation, the one POST and its readback. A timeout after
+// starting the POST must keep the existing reconciliation lock.
+function waitUpload<T>(promise:Promise<T>,deadline:number|undefined,message:string):Promise<T>{
+ if(deadline===undefined)return promise
+ let timer:number|undefined
+ const timeout=new Promise<never>((_,reject)=>{timer=window.setTimeout(()=>reject(Error(message)),Math.max(0,deadline-Date.now()))})
+ return Promise.race([promise,timeout]).finally(()=>window.clearTimeout(timer))
+}
 // Retain existing separators on unchanged lines, including mixed LF/CRLF files.
 function readmeEdit(previous:string,value:string){
  const lines=previous.split(/\r\n|\r|\n/),seps=previous.match(/\r\n|\r|\n/g)??[],next=value.split('\n')
@@ -53,6 +62,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  const [open,setOpen]=useState(autoOpen),[editor,setEditor]=useState<Editor|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
  const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,{actor:number;result:ProfileResult}>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
  const read=useRef<AbortController|null>(null),check=useRef<AbortController|null>(null),prepare=useRef(false)
+ const uploadDialog=useRef<HTMLDialogElement|null>(null),uploadRelease=useRef<(()=>void)|null>(null)
  const active=enabled&&writes.canUseApp&&writes.actor!==null&&(!readmeOnly||writes.actor===expectedActor&&editor?.snapshot.repositoryId===expectedRepositoryId)&&editor?.snapshot.actorId===writes.actor?editor:null
  const live=useRef<Editor|null>(active);live.current=active
  const actorRef=useRef(writes.actor);actorRef.current=writes.actor
@@ -61,13 +71,13 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  const readmeDirty=!!active&&!!baseline&&(!!active.readmeConflict||active.readme!==baseline.readme)
  const descriptionDirty=!!active&&!!baseline&&(!!active.descriptionConflict||active.description!==baseline.description)
  useEffect(()=>{onDirty(profileDirty||readmeDirty||descriptionDirty)},[onDirty,profileDirty,readmeDirty,descriptionDirty])
- useEffect(()=>()=>{read.current?.abort();check.current?.abort()},[])
+ useEffect(()=>()=>{read.current?.abort();check.current?.abort();uploadRelease.current?.()},[])
  useEffect(()=>()=>{if(picked?.url)URL.revokeObjectURL(picked.url)},[picked?.url])
- const load=async(actor:number,mode:'session'|'discard'|'after'|'after_description',result?:ProfileResult,previous?:Editor)=>{
+ const load=async(actor:number,mode:'session'|'discard'|'after'|'after_description',result?:ProfileResult,previous?:Editor,upload?:{slot:'cover'|'banner';deadline:number})=>{
   if(!api.getProfileFiles)return
   read.current?.abort();const controller=new AbortController();read.current=controller;setLoading(true);setError('')
   try{
-   const snapshot=await api.getProfileFiles(owner,repo,actor,controller.signal,readmeOnly)
+   const snapshot=await waitUpload(api.getProfileFiles(owner,repo,actor,controller.signal,readmeOnly),upload?.deadline,'图片结果回读超时，请重新读取资料核对。')
    if(controller.signal.aborted||actorRef.current!==actor)return
    if(readmeOnly&&snapshot.repositoryId!==expectedRepositoryId)throw Error('活动来源仓库身份已变化，请重新核验')
    const fresh={...seed(snapshot,owner,repo),revision:writes.revision}
@@ -94,8 +104,8 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
       profileConflict:conflict('venture.config.yaml',retainProfile,prior.profileConflict),
       readmeConflict:conflict('README.md',retainReadme,prior.readmeConflict)}
    })
-  }catch(e){if(!controller.signal.aborted&&actorRef.current===actor){setError(errorText(e));setEditor(old=>old?.snapshot.actorId===actor?{...old,stale:true}:null)}}
-  finally{if(read.current===controller){read.current=null;setLoading(false)}}
+  }catch(e){if(!controller.signal.aborted&&actorRef.current===actor){if(upload)setImageError({slot:upload.slot,message:errorText(e)});else setError(errorText(e));setEditor(old=>old?.snapshot.actorId===actor?{...old,stale:true}:null)}}
+  finally{if(upload)controller.abort();if(read.current===controller){read.current=null;setLoading(false)}}
  }
  useEffect(()=>{
   read.current?.abort();check.current?.abort();setLoading(false);setError('');setRecovery(null);setDescriptionCheck(null);setDescriptionReceipt(null);setPicked(null);setReadmePreview(false);setImageError(null)
@@ -148,66 +158,110 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   try{return prepareVentureProfilePatch(active.snapshot.config.text??null,active.profile,owner,repo)}catch{return null}
  }
  const prepared=prepareProfile()
- async function submit(action:ProfileAction,bytes:Uint8Array){
+ // The native modal blocks the entire document, including host navigation and theme/session controls.
+ function beginUpload(slot:'cover'|'banner'){
+  const candidate=uploadDialog.current
+  if(!candidate||candidate.open||typeof candidate.showModal!=='function')throw Error('当前浏览器无法安全阻断上传期间的操作，请使用支持的浏览器。')
+  const dialog:HTMLDialogElement=candidate
+  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
+  dialog.showModal()
+  dialog.querySelector<HTMLElement>('[role="status"]')?.focus()
+  const leave=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''}
+  const outside=(event:Event)=>{if(!(event.target instanceof Node)||!dialog.contains(event.target)){event.preventDefault();event.stopImmediatePropagation()}}
+  const keys=(event:KeyboardEvent)=>{event.stopImmediatePropagation();event.preventDefault()}
+  const events=['click','auxclick','pointerdown','submit','input','change','contextmenu'] as const
+  for(const type of events)window.addEventListener(type,outside,true)
+  window.addEventListener('keydown',keys,true)
+  window.addEventListener('keyup',keys,true)
+  window.addEventListener('beforeunload',leave)
+  function release(){
+   if(uploadRelease.current!==release)return
+   uploadRelease.current=null
+   for(const type of events)window.removeEventListener(type,outside,true)
+   window.removeEventListener('keydown',keys,true)
+   window.removeEventListener('keyup',keys,true)
+   window.removeEventListener('beforeunload',leave)
+   if(dialog.open)dialog.close()
+   // A successful upload removes the old upload button; restore focus to the file picker then.
+   window.setTimeout(()=>{
+    if(!dialog.isConnected||uploadRelease.current)return
+    const target=previous?.isConnected&&!previous.matches(':disabled')?previous:document.getElementById('profile-image-pick-'+slot)
+    if(target instanceof HTMLElement&&!target.matches(':disabled'))target.focus()
+    else document.getElementById('venture-image-'+slot+'-heading')?.focus()
+   })
+  }
+  uploadRelease.current=release
+  return release
+ }
+ async function submit(action:ProfileAction,sourceBytes:Uint8Array|(()=>Promise<Uint8Array>)){
   const prior=live.current,actor=writes.actor,kind=kindFor(action),path=pathFor(action)
   if(!prior||actor===null||!api.writeProfileFile||blocked||prepare.current||lock(writes,kind)||!prior.snapshot.headSha||prior.snapshot.branch!=='main')return
   const fileSha=shaFor(prior.snapshot,path)
   if(fileSha===undefined||action.action==='save_profile'&&(!prior.snapshot.canSaveProfile||configLocked||prior.profileConflict)||action.action==='save_readme'&&prior.readmeConflict||action.action!=='save_profile'&&!prior.snapshot.canSaveFiles)return
   if(!window.confirm(action.action==='upload_profile_image'?(fileSha?'确认替换 '+path+' 并提交到项目？':'确认上传 '+path+' 并提交到项目？'):action.action==='save_profile'?'确认保存项目资料？':'确认保存详细介绍？'))return
   prepare.current=true;setPreparing(true);setError('')
+  const imageSlot=action.action==='upload_profile_image'?action.slot:null
+  const upload=imageSlot?{slot:imageSlot,deadline:Date.now()+90000}:undefined
+  const report=(message:string)=>imageSlot?setImageError({slot:imageSlot,message}):setError(message)
+  let release:(()=>void)|undefined
   try{
-   const expectedDigest=await digest(bytes)
-   if(live.current!==prior||actorRef.current!==actor)return
+   if(imageSlot){setImageError(null);release=beginUpload(imageSlot)}
+   const bytes=typeof sourceBytes==='function'?await waitUpload(sourceBytes(),upload?.deadline,'读取图片超时，未提交文件。'):sourceBytes
+   if(live.current!==prior||actorRef.current!==actor||release&&uploadRelease.current!==release)return
+   if(action.action==='upload_profile_image')action={...action,content:base64(bytes)}
+   const expectedDigest=await waitUpload(digest(bytes),upload?.deadline,'准备图片超时，未提交文件。')
+   if(live.current!==prior||actorRef.current!==actor||release&&uploadRelease.current!==release)return
+   if(upload&&Date.now()>=upload.deadline)throw Error('准备图片超时，未提交文件。')
    const evidence:FileWriteEvidence={repositoryId:prior.snapshot.repositoryId,branch:'main',path,expectedHeadSha:prior.snapshot.headSha,expectedFileSha:fileSha,digest:expectedDigest}
    const job=writes.begin(kind,{state:'pending',fileEvidence:evidence},false,actor)
    if(!job)return
    try{
-    const result=await api.writeProfileFile(owner,repo,actor,evidence,action,job.controller.signal)
+    const result=await waitUpload(api.writeProfileFile(owner,repo,actor,evidence,action,job.controller.signal),upload?.deadline,'图片上传超时，写入结果未知，请先核查。')
     if(!writes.isCurrent(job))return
     const source=result.prUrl??result.branchUrl??(result.commitSha?'https://github.com/'+owner+'/'+repo+'/commit/'+result.commitSha:undefined)
     const unknown=result.state==='file_unknown'||result.state==='partial_failure'
     if(result.state==='file_unchanged'){if(!writes.clear(kind,job))return}
     else if(!writes.persist(job,{state:unknown?'pending':result.state==='awaiting_pr_merge'?'pending_pr':'confirmed',...(source?{source}:{}),fileEvidence:evidence}))return
     setReceipts(old=>({...old,[kind]:{actor,result}}))
-    if(unknown||result.state==='awaiting_pr_merge'){if(unknown)await load(actor,'session');return}
+    if(unknown||result.state==='awaiting_pr_merge'){if(unknown)await load(actor,'session',undefined,undefined,upload);return}
     let next=prior
     if(action.action==='upload_profile_image'&&result.url&&prior.profile){
      next={...prior,profile:{...prior.profile,[action.slot]:result.url}};setEditor(next);setPicked(null)
     }
-    await load(actor,'after',result,next)
+    await load(actor,'after',result,next,upload)
     if(result.state==='file_committed'&&writes.isCurrent(job))onSaved()
    }catch(e){
     if(writes.isCurrent(job)){
      if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear(kind,job)
-     setError(errorText(e));setEditor(old=>old?{...old,stale:true}:old)
+     report(errorText(e));setEditor(old=>old?{...old,stale:true}:old)
     }
-   }finally{writes.finish(job)}
-  }catch(e){if(actorRef.current===actor)setError(errorText(e))}
-  finally{prepare.current=false;setPreparing(false)}
+   }finally{writes.finish(job);if(upload)job.controller.abort()}
+  }catch(e){if(actorRef.current===actor)report(errorText(e))}
+  finally{prepare.current=false;setPreparing(false);release?.()}
  }
  function changeField(key:keyof VentureProfileFields,value:string){
-  if(!editProfile)return
+  if(!editProfile||prepare.current)return
   setEditor(old=>{if(!old?.profile)return old;const profile={...old.profile};if((key==='cover'||key==='banner')&&!value)delete profile[key];else profile[key]=value;return {...old,profile}})
  }
+ function discardSelection(slot:'cover'|'banner'){
+  if(prepare.current||blocked)return false
+  if(picked?.slot!==slot)return true
+  if(!window.confirm('放弃当前待上传的图片，继续？'))return false
+  setPicked(null);setImageError(null);return true
+ }
  function choose(slot:'cover'|'banner',file?:File){
-  setPicked(null);setError('');setImageError(null)
-  if(!file)return
+  if(!file||!active||blocked||prepare.current||!active.snapshot.canSaveFiles||lock(writes,slot==='cover'?'venture-cover':'venture-banner'))return
   const format=/\.jpe?g$/i.test(file.name)?'jpg':/\.webp$/i.test(file.name)?'webp':null
   if(!format||file.size<1||file.size>1048576||file.type&&file.type!==(format==='jpg'?'image/jpeg':'image/webp')){setImageError({slot,message:'仅支持不超过1MiB的 JPG 或静态有损 WebP 图片'});return}
-  if(!active||blocked)return
-  try{setPicked({file,slot,format,url:URL.createObjectURL(file),decoded:false,base:draftBase(active.snapshot,slot+'.'+format)})}catch{setImageError({slot,message:'无法预览所选图片'})}
+  if(picked&&picked.slot!==slot&&!window.confirm('放弃另一组待上传的图片，继续选择？'))return
+  try{const url=URL.createObjectURL(file);setError('');setImageError(null);setPicked({file,slot,format,url,decoded:false,base:draftBase(active.snapshot,slot+'.'+format)})}catch{setImageError({slot,message:'无法预览所选图片'})}
  }
  async function upload(){
   if(!picked?.decoded||!pickedCurrent||blocked||!active||!active.snapshot.canSaveFiles||prepare.current)return
-  const selected=picked
-  try{
-   const bytes=new Uint8Array(await selected.file.arrayBuffer())
-   if(live.current!==active||actorRef.current!==writes.actor)return
-   const path=selected.slot+'.'+selected.format
-   const expected=shaFor(active.snapshot,path)
-   if(expected===undefined)return
-   await submit({action:'upload_profile_image',slot:selected.slot,format:selected.format,content:base64(bytes),replace:expected!==null},bytes)
-  }catch(e){setError(errorText(e))}
+  const selected=picked,expected=shaFor(active.snapshot,selected.slot+'.'+selected.format)
+  if(expected===undefined)return
+  // Confirmation and the synchronous prepare gate in submit precede even the file read.
+  await submit({action:'upload_profile_image',slot:selected.slot,format:selected.format,content:'',replace:expected!==null},async()=>new Uint8Array(await selected.file.arrayBuffer()))
  }
  async function checkOriginal(kind:VentureWriteKind){
   const record=writes.records[kind],actor=writes.actor,e=record?.fileEvidence
@@ -237,8 +291,8 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   return <div className={styles.profileReceipt}>
    {original.headSha&&<a href={github+'/blob/'+original.headSha+'/'+path} target="_blank" rel="noreferrer">原版本 {original.headSha.slice(0,7)}</a>}{' '}
    {current.headSha&&<a href={github+'/blob/'+current.headSha+'/'+path} target="_blank" rel="noreferrer">当前版本 {current.headSha.slice(0,7)}</a>}
-   {canAdopt&&<button type="button" disabled={disabled} onClick={()=>resolve(true)}>核对并采用{label}新版本</button>}
-   <button type="button" disabled={disabled} onClick={()=>resolve(false)}>使用当前{label}</button>
+   {canAdopt&&<button type="button" disabled={disabled} onClick={()=>resolve(true)}><CheckIcon/>核对并采用{label}新版本</button>}
+   <button type="button" disabled={disabled} onClick={()=>resolve(false)}><RefreshIcon/>使用当前{label}</button>
   </div>
  }
 
@@ -251,9 +305,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    return <div key={kind} role="status" className={styles.profileReceipt}><p>{fileLabel(e.path)}：{record.state==='pending_pr'?'修改已提交，等待合并后生效':'写入结果待核查，不能重复提交'}</p>
     <a href={record.source??github+'/blob/'+e.expectedHeadSha+'/'+e.path} target="_blank" rel="noreferrer">查看原文件或提交</a>{' '}
     <a href={github+'/blob/main/'+e.path} target="_blank" rel="noreferrer">查看当前文件</a>
-    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>void checkOriginal(kind)}>核查文件结果</button>
+    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>void checkOriginal(kind)}><RefreshIcon/>核查文件结果</button>
     {checked&&<p>{checked.currentMatches?'当前文件与原提交内容一致':'当前文件与原提交内容不同或不存在'}。{checked.commitMatches!==undefined?(checked.commitMatches?'原提交文件内容一致。':'原提交文件内容不同。'):''}此核查不证明原请求的因果结果。</p>}
-    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){setRecovery(null);if(writes.actor!==null)void load(writes.actor,'session')}}}>人工核查后解除文件锁</button></div>
+    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){setRecovery(null);if(writes.actor!==null)void load(writes.actor,'session')}}}><CheckIcon/>人工核查后解除文件锁</button></div>
   })
  }
  function receiptFor(path:string){
@@ -264,31 +318,56 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {visibleReceipt.error&&<p>{visibleReceipt.error}</p>}
   </div>)
  }
+ function selectedPreview(slot:'cover'|'banner'){
+  if(picked?.slot!==slot)return null
+  const selected=picked
+  return <div><img key={selected.url} className={styles.imagePreview} src={selected.url} alt="本地待上传图片预览" onLoad={event=>{
+   const {naturalWidth:w,naturalHeight:h}=event.currentTarget
+   if(prepare.current)return
+   if(!w||!h||w>4096||h>4096||w*h>16000000){setPicked(old=>old?.url===selected.url?null:old);setImageError({slot,message:'图片尺寸超出限制'});return}
+   setPicked(old=>old?.url===selected.url?{...old,decoded:true}:old)
+  }} onError={()=>{if(!prepare.current){setPicked(old=>old?.url===selected.url?null:old);setImageError({slot,message:'图片无法解码'})}}}/><p role="status">待上传 · {selected.file.name}（{selected.file.size} 字节）</p></div>
+ }
  function imageUpload(slot:'cover'|'banner'){
-  const kind=slot==='cover'?'venture-cover':'venture-banner'
-      return <div className={styles.imageUpload}><label>{slot==='cover'?'选择项目封面':'选择项目横幅'}<input type="file" accept=".jpg,.jpeg,.webp,image/jpeg,image/webp" disabled={blocked||!active?.snapshot.canSaveFiles||lock(writes,slot==='cover'?'venture-cover':'venture-banner')} onChange={e=>choose(slot,e.target.files?.[0])}/></label>
-    {picked?.slot===slot&&<><p>{picked.file.name}（{picked.file.size} 字节）</p><img className={styles.imagePreview} src={picked.url} alt="本地图片预览" onLoad={e=>{const {naturalWidth:w,naturalHeight:h}=e.currentTarget;if(!w||!h||w>4096||h>4096||w*h>16000000){setPicked(null);setImageError({slot,message:'图片尺寸超出限制'});return}setPicked(old=>old?.url===picked.url?{...old,decoded:true}:old)}} onError={()=>{setPicked(null);setImageError({slot,message:'图片无法解码'})}}/>
-    {!pickedCurrent&&<p role="status">图片目标版本已变化，请重新选择图片后核对替换目标。</p>}
-    <button type="button" disabled={blocked||!active?.snapshot.canSaveFiles||!pickedCurrent||!picked.decoded||shaFor(active!.snapshot,slot+'.'+picked.format)===undefined||lock(writes,slot==='cover'?'venture-cover':'venture-banner')} onClick={()=>void upload()}>上传并提交{slot==='cover'?'封面':'横幅'}</button><button type="button" onClick={()=>setPicked(null)}>取消选择</button></>}
-    {imageError?.slot===slot&&<p role="alert">{imageError.message}</p>}
-    <p className={styles.fieldHint}>JPG 或静态有损 WebP，最多1MiB。上传后保存项目资料才会引用图片。</p>{recoveryFor(kind)}{receiptFor(slot)}</div>
+  const kind=slot==='cover'?'venture-cover':'venture-banner',label=slot==='cover'?'封面':'横幅'
+  const selected=picked?.slot===slot,canFiles=active?.snapshot.canSaveFiles===true,disabled=blocked||!canFiles||lock(writes,kind)
+  const inputId='profile-image-file-'+slot
+  return <div className={styles.imageUpload}>
+   {canFiles&&<>
+    <input hidden id={inputId} aria-label={'选择项目'+label} type="file" accept=".jpg,.jpeg,.webp,image/jpeg,image/webp" disabled={disabled} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';choose(slot,file)}}/>
+    <button type="button" id={'profile-image-pick-'+slot} aria-label={(selected?'重新选择':active?.profile?.[slot]?'替换':'选择')+'项目'+label} className={selected?undefined:styles.primaryAction} disabled={disabled} onClick={()=>{if(!prepare.current)(document.getElementById(inputId) as HTMLInputElement|null)?.click()}}><SettingsActionIcon name="image"/>{selected?'重新选择':active?.profile?.[slot]?'替换图片':'选择文件'}</button>
+    {selected&&picked&&<>
+     {!pickedCurrent&&<p role="status">图片目标版本已变化，请重新选择图片后核对替换目标。</p>}
+     <div className={styles.fieldActions}>
+      <button type="button" className={styles.primaryAction} disabled={disabled||!pickedCurrent||!picked.decoded||!active||shaFor(active.snapshot,slot+'.'+picked.format)===undefined} onClick={()=>void upload()}><SettingsActionIcon name="upload"/>上传{label}</button>
+      <button type="button" disabled={blocked} onClick={()=>{if(!prepare.current){setPicked(null);setImageError(null)}}}><SettingsActionIcon name="close"/>取消选择</button>
+     </div>
+    </>}
+    <p className={styles.fieldHint}>JPG 或静态有损 WebP，最多1MiB。上传后保存项目资料才会引用图片。</p>
+   </>}
+   {imageError?.slot===slot&&<p role="alert">{imageError.message}</p>}
+   {recoveryFor(kind)}{receiptFor(slot)}
+  </div>
  }
  if(!enabled)return null
  return <section className={styles.panel+' '+styles.profileFiles} aria-label={readmeOnly?'活动详细介绍':'项目资料与详细介绍'}>
+  <dialog ref={uploadDialog} className={styles.uploadDialog} aria-modal="true" aria-busy="true" aria-labelledby="profile-upload-status" onCancel={event=>event.preventDefault()}>
+   <p id="profile-upload-status" role="status" tabIndex={-1}><SettingsActionIcon name="upload"/>正在上传图片，请勿离开页面</p>
+  </dialog>
   <h2>{readmeOnly?'活动详细介绍':'项目资料与详细介绍'}</h2>
   {(!active||active.snapshot.branch!=='main')&&kinds.flatMap(kind=>recoveryFor(kind))}
-  {!open&&<button type="button" disabled={!writes.ready||interactionDirty||interactionLoading||writes.pending} onClick={()=>setOpen(true)} >{readmeOnly?'编辑活动详细介绍':'编辑项目资料与详细介绍'}</button>}
+  {!open&&<button type="button" disabled={!writes.ready||interactionDirty||interactionLoading||writes.pending} onClick={()=>setOpen(true)} ><SettingsActionIcon name="edit"/>{readmeOnly?'编辑活动详细介绍':'编辑项目资料与详细介绍'}</button>}
   {interactionDirty&&<p role="status">请先保存或放弃当前设置草稿。</p>}
   {open&&loading&&<p role="status">正在核验资料文件…</p>}
   {error&&<p role="alert">{error}</p>}
-  {open&&writes.ready&&!loading&&!active&&<button type="button" onClick={()=>writes.actor!==null&&void load(writes.actor,'discard')}>重新读取资料文件</button>}
-  {!readmeOnly&&writes.actor!==null&&lock(writes,'venture-description')&&<section role="status"><p>仓库简介写入结果未知，核查前不能再次保存。</p><a href={'https://github.com/'+owner+'/'+repo}>查看 GitHub 仓库</a><button type="button" disabled={!writes.ready||writes.pending||loading} onClick={()=>void checkDescription()}>核查原仓库简介</button>{descriptionCheck?.actor===writes.actor&&descriptionCheck.repositoryId===writes.records['venture-description']?.descriptionEvidence?.repositoryId&&descriptionCheck.digest===writes.records['venture-description']?.descriptionEvidence?.digest&&<p>{descriptionCheck.matches?'当前仓库简介与原提交内容一致。':'当前仓库简介与原提交内容不一致。'} </p>}<button type="button" disabled={!writes.ready||writes.pending||loading} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原仓库及简介，只解除核查锁？')&&writes.clear('venture-description')){setDescriptionCheck(null);if(writes.actor!==null)void load(writes.actor,'session')}}}>人工核查后解除简介锁</button></section>}
+  {open&&writes.ready&&!loading&&!active&&<button type="button" onClick={()=>writes.actor!==null&&void load(writes.actor,'discard')}><RefreshIcon/>重新读取资料文件</button>}
+  {!readmeOnly&&writes.actor!==null&&lock(writes,'venture-description')&&<section role="status"><p>仓库简介写入结果未知，核查前不能再次保存。</p><a href={'https://github.com/'+owner+'/'+repo}>查看 GitHub 仓库</a><button type="button" disabled={!writes.ready||writes.pending||loading} onClick={()=>void checkDescription()}><RefreshIcon/>核查原仓库简介</button>{descriptionCheck?.actor===writes.actor&&descriptionCheck.repositoryId===writes.records['venture-description']?.descriptionEvidence?.repositoryId&&descriptionCheck.digest===writes.records['venture-description']?.descriptionEvidence?.digest&&<p>{descriptionCheck.matches?'当前仓库简介与原提交内容一致。':'当前仓库简介与原提交内容不一致。'} </p>}<button type="button" disabled={!writes.ready||writes.pending||loading} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原仓库及简介，只解除核查锁？')&&writes.clear('venture-description')){setDescriptionCheck(null);if(writes.actor!==null)void load(writes.actor,'session')}}}><CheckIcon/>人工核查后解除简介锁</button></section>}
   {active&&active.snapshot.branch!=='main'&&<p role="status">当前项目使用其他默认分支，暂不能在这里保存资料。请在 GitHub 核实项目设置。</p>}
   {active&&active.snapshot.branch==='main'&&<>
    {active.stale&&<p role="alert">文件版本或权限已变化。当前草稿已保留，请核对后重新读取。</p>}
    {active.profileConflict&&<p role="alert">项目资料草稿的原版本已变化，请核对后处理。</p>}
    {active.readmeConflict&&<p role="alert">详细介绍草稿的原版本已变化，请核对后处理。</p>}
-   <button type="button" className={styles.compactAction} disabled={loading||writes.pending||preparing} onClick={()=>{if((profileDirty||readmeDirty||descriptionDirty)&&!window.confirm('重新读取将放弃未保存的资料或详细介绍草稿，继续？'))return;if(writes.actor!==null)void load(writes.actor,'discard')}}>重新读取资料文件</button>
+   <button type="button" className={styles.compactAction} disabled={loading||writes.pending||preparing} onClick={()=>{if((profileDirty||readmeDirty||descriptionDirty)&&!window.confirm('重新读取将放弃未保存的资料或详细介绍草稿，继续？'))return;if(writes.actor!==null)void load(writes.actor,'discard')}}><RefreshIcon/>重新读取资料文件</button>
    {readmeOnly&&active.snapshot.headSha!==interactionHead&&<p role="status">活动来源版本已变化，请重新读取活动配置并核验管理权限。</p>}
    {active.snapshot.protectedBranch&&<p role="status">当前分支需要审核，详细介绍{!readmeOnly&&'与图片'}暂不能在这里直接提交。{!readmeOnly&&!active.snapshot.canSaveProfile&&' 当前资料也不满足维护申请条件。'}</p>}
    {!active.snapshot.protectedBranch&&!active.snapshot.canSaveFiles&&<p role="status">当前 GitHub App 未授予 Contents 写入权限，资料文件仅供读取。</p>}
@@ -301,26 +380,27 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     <VentureDescriptionField id="profile-description" value={active.description??''} original={baseline?.description??''} disabled={!editDescription} onChange={value=>{if(editDescription)setEditor(old=>old?{...old,description:value}:old)}}/>
     {active.description===null?<p role="status">仓库简介无法核验。</p>:!active.snapshot.canSaveDescription?<p role="status">当前 GitHub App 未获仓库管理写入权限，可前往 GitHub 修改简介。</p>:null}
     {active.descriptionConflict&&<p role="alert">仓库简介已变化，请重新读取后再修改。</p>}
-    <button type="button" disabled={!editDescription||!descriptionDirty||!validVentureDescriptionChange(active.description??'')} onClick={()=>void submitDescription()}>保存项目介绍</button>
+    <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editDescription||!descriptionDirty||!validVentureDescriptionChange(active.description??'')} onClick={()=>void submitDescription()}><CheckIcon/>保存项目介绍</button></div>
     {descriptionReceipt?.actor===writes.actor&&descriptionReceipt.repositoryId===active.snapshot.repositoryId&&descriptionReceipt.value===active.snapshot.repositoryDescription&&<p role="status">项目介绍已保存至 GitHub 仓库。</p>}
    </section>}
    <section aria-label={readmeOnly?'活动详细介绍内容':'项目详细介绍'}>{!readmeOnly&&<h3>项目详细介绍</h3>}
     {active.readme===null?<p role="status">根 README.md 无法安全读取或超过64KiB，请在 GitHub 核实。</p>:<>
       {active.snapshot.readme?.state==='missing'&&<p>暂无详细介绍，保存后将创建介绍。</p>}
       <label className={styles.formField}>详细介绍内容<textarea id="profile-readme" rows={12} value={active.readme} disabled={!editReadme} onChange={e=>{const value=e.target.value;setEditor(old=>old&&old.readme!==null?{...old,readme:readmeEdit(old.readme,value)}:old)}}/></label>
-      <button type="button" disabled={!editReadme||(!readmeDirty&&active.snapshot.readme?.state!=='missing')||new TextEncoder().encode(active.readme).length>65536} onClick={()=>{if(active.readme!==null)void submit({action:'save_readme',content:active.readme},new TextEncoder().encode(active.readme))}}>保存详细介绍</button>
-      <button type="button" onClick={()=>setReadmePreview(v=>!v)} aria-expanded={readmePreview}>{readmePreview?'关闭预览':'预览详细介绍'}</button>
+      <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editReadme||(!readmeDirty&&active.snapshot.readme?.state!=='missing')||new TextEncoder().encode(active.readme).length>65536} onClick={()=>{if(active.readme!==null)void submit({action:'save_readme',content:active.readme},new TextEncoder().encode(active.readme))}}><CheckIcon/>保存详细介绍</button>
+      <button type="button" disabled={preparing} onClick={()=>setReadmePreview(v=>!v)} aria-expanded={readmePreview}><SettingsActionIcon name="eye"/>{readmePreview?'关闭预览':'预览详细介绍'}</button></div>
       {readmePreview&&<div className={styles.readmePreview}><SafeMarkdown body={active.readme} article/></div>}
       {readmeDirty&&<p role="status">详细介绍有未保存的修改。</p>}
       {active.readmeConflict&&conflictActions('README.md',active.readmeConflict,'详细介绍')}
     </>}
     {recoveryFor('venture-readme')}{receiptFor('README.md')}
    </section>
-   {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload}
+   {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload} uploadAvailable={active.snapshot.canSaveFiles} localPreview={selectedPreview} discardSelection={discardSelection}
+    currentImages={{version:2,cover:visibleReceipts.find(r=>r.url&&r.path.startsWith('cover.')&&r.url===active.profile?.cover)?.url??baseline?.profile?.cover,banner:visibleReceipts.find(r=>r.url&&r.path.startsWith('banner.')&&r.url===active.profile?.banner)?.url??baseline?.profile?.banner}}
     bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.'))}/>
    {active.profile&&<>
     {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
-    <button type="button" disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}>保存项目资料</button>
+    <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}><CheckIcon/>保存项目资料</button></div>
     {profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
     {active.profileConflict&&conflictActions('venture.config.yaml',active.profileConflict,'项目资料')}
    </>}
