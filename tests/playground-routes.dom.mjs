@@ -822,7 +822,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
     assert.equal(sets,2);assert.equal(posts,before+1)
     assert.ok(view.host.querySelector('a[href="https://github.com/sample/verify"]'))
     assert.match(view.host.textContent,/项目已创建：sample\/verify/)
-    assert.match(view.host.textContent,/develop/)
+    assert.doesNotMatch(view.host.textContent,/默认分支|develop/)
     assert.doesNotMatch(view.host.textContent,/创建结果尚未确认|暂时无法确认项目是否创建成功/)
     assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
     assert.deepEqual(readWriteCheck(verifyScope),{state:'pending'})
