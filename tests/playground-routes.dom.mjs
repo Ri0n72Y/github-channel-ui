@@ -960,7 +960,7 @@ test('existing Repo Panel Playground can show controlled MyProjectsList without 
 test('registered activity creation route keeps distinct receipts, explicit confirmation, bounded rejection and no bypass',isolatedFixture(async()=>{
  const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
  const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
- const {readWriteCheck,putWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const {readWriteCheck,putWriteCheck,writeCheckKey}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const path='/repository-create?topic=labourchain&sourceOwner=sample&sourceRepo=repo'
  const source={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Controlled Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
  const actor={id:42,login:'member',type:'User'}
@@ -1079,7 +1079,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
-  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'double receipt')
+  window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository']);assert.equal(confirmations,2)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
   const success=()=>view.host.querySelector('[aria-label="创建成功"]')
@@ -1094,7 +1094,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   assert.doesNotMatch(view.host.textContent,/项目已创建/)
   assert.deepEqual(activityBranches.at(-1),['member','demo','develop'])
   assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository'])
-  await reset();mode='already';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'already associated, not inclusion')
+  await reset();mode='already';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'already associated, not inclusion')
   assertSingle();activityHomeAvailable=false
   await act(async()=>success().querySelector('a[href="/member/demo"]').click())
   await expectLoaded(view.host,/项目已创建，内容暂未加载/,'activity home failure receipt')
@@ -1102,14 +1102,14 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='重新读取'))
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
   // A successful receipt is not carried into another creation entry or actor.
-  await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'entry-bound receipt')
+  await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'entry-bound receipt')
   await act(async()=>navigateEntry('/repository-create'));await expectLoaded(view.host,/@member/,'ordinary entry after activity')
   assert.equal(success(),null);assert.equal(view.host.querySelector('#repository-name').value,'')
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
   await act(async()=>navigateEntry(path));await expectLoaded(view.host,/Controlled Activity/,'return activity entry')
   assert.equal(success(),null);await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
-  await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联赛事/,'actor-bound receipt')
+  await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'actor-bound receipt')
   currentActor=43;currentLogin='other';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await expectLoaded(view.host,/@other/,'other actor')
   assert.equal(success(),null);assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
@@ -1174,7 +1174,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     assert.deepEqual(actions,preview?['preview_create_topic']:partial?['preview_create_topic','create_topic_repository']:['preview_create_topic','create_topic_repository','join_created_repository'])
     assert.equal(confirmations,preview?0:1);assert.equal(readWriteCheck(createScope)?.state,preview?undefined:'confirmed')
     assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
-    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建并成功关联赛事/)
+    assert.doesNotMatch(view.host.textContent,/项目已创建，暂未加入活动|项目已创建并成功关联主题/)
     assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('项目已创建，暂未加入活动')??false,false)
     if(changed||anonymous){
      assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
@@ -1218,10 +1218,12 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   }
   await reset();mode='success';await open();await fill()
   // A valid GitHub join response is not complete success when its ledger cannot be persisted.
-  let associationWrites=0
+  const associationKey=writeCheckKey(joinScope)
+  let blockedReceipt=0
   try{
-   proto.setItem=function(...args){if(++associationWrites===4)throw Error('association receipt storage failed');return set.apply(this,args)}
+   proto.setItem=function(key,value){if(key===associationKey&&JSON.parse(value).state==='confirmed'){blockedReceipt++;throw Error('association receipt storage failed')}return set.call(this,key,value)}
    await submit();await expectLoaded(view.host,/暂时无法确认是否已加入活动/,'association storage failure')
+   assert.equal(blockedReceipt,1)
    assert.equal(success(),null);assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending')
    assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
    assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
@@ -1229,7 +1231,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
   currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
-  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建并成功关联赛事/)
+  assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending');assert.doesNotMatch(view.host.textContent,/项目已创建并成功关联主题/)
   assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
  }finally{window.confirm=()=>true;await view?.close();await runtime.dispose();window.sessionStorage.clear();localStorage.removeItem('labourchain:display-branch:member/demo')}
 }))
