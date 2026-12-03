@@ -26,12 +26,12 @@ export function repoPath(owner, repo, suffix = '') {
   return '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + suffix
 }
 /** @summary Fetch public GitHub resources with bounded timeouts and explicit rate-limit errors. */
-export async function github(path, { fetcher = fetch, stage = 'source' } = {}) {
+export async function github(path, { fetcher = fetch, stage = 'source', token } = {}) {
   let response
   try {
     response = await fetcher(GH + path, { redirect: 'manual', signal: AbortSignal.timeout(10000),
       headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'LabourChain-TopicPage' } })
+        'User-Agent': 'LabourChain-TopicPage', ...(token?{Authorization:'Bearer '+token}:{}) } })
   } catch { throw new TopicFetchError('GitHub 网络请求未完成', 502, stage) }
   const limited = await isGitHubRateLimited(response)
   if (!response.ok) throw Object.assign(new TopicFetchError(

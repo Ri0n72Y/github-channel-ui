@@ -1752,6 +1752,7 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   const url=new URL(address,'https://local.test')
   assert.equal(init.method||'GET','GET')
   if(url.pathname==='/api/github-session')return Response.json(actor?{authenticated:true,user:{id:actor,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false})
+  if(url.pathname==='/api/topic-projects'&&url.searchParams.get('view')==='cover')return Response.json({repositoryId:Number(url.searchParams.get('repositoryId')),full_name:url.searchParams.get('owner')+'/'+url.searchParams.get('repo'),cover_url:null})
   assert.equal(url.searchParams.get('owner'),'sample')
   assert.equal(url.searchParams.get('repo'),'repo')
   if(url.pathname==='/api/topic-page')return Response.json(snapshot)
@@ -3895,6 +3896,7 @@ async function participationJourney(state={}){
     return Response.json({...receipt,target:chosen,state:'associated',names:['existing',receipt.topic]})
    }
    const view=u.searchParams.get('view')
+   if(view==='cover')return Response.json({repositoryId:Number(u.searchParams.get('repositoryId')),full_name:u.searchParams.get('owner')+'/'+u.searchParams.get('repo'),cover_url:null})
    if(view){assert.equal(Number(u.searchParams.get('actorId')),data.actor)}
    if(view==='participation_my_project'){data.navReads++;assert.equal(u.searchParams.get('sourceHead'),snapshot.headSha);assert.equal(u.searchParams.get('expectedTopic'),snapshot.config.topic);assert.equal(u.searchParams.get('sourceId'),'50');const body={state:'my_project',actorId:data.actor,sourceId:50,sourceHead:snapshot.headSha,topic:snapshot.config.topic,match:data.match,...(data.match==='unique'?{target}: {})};return data.navPending?data.navPending.promise:Response.json(data.navResponse?data.navResponse(body):body)}
    if(view==='participation_candidates'){data.lists++;return Response.json({state:'candidates',items:targets,page:1,hasNext:false,windowExhausted:false})}
@@ -4290,5 +4292,49 @@ test('Profile and README saves are independent and an uncertain README remains l
   assert.doesNotMatch(app.host.textContent,/仓库简介写入结果未知/)
   actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await until(()=>app.host.textContent.includes('仓库简介写入结果未知')&&button('保存项目介绍'))
   assert.ok(button('保存项目介绍').disabled);assert.equal(readWriteCheck(descriptionScope).state,'pending');assert.equal(posts.length,3)
+ }finally{await app.close()}
+})
+
+
+test('Topic covers are progressive, stop on rate limit, keep list and synchronize only on manual refresh',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ const fallback='https://repository-images.githubusercontent.com/1/old.png',cover='https://cdn.example.test/cover.webp',fresh='https://cdn.example.test/new.webp'
+ const projects=[1,2,3].map(id=>({id,name:'p'+id,owner:'member',full_name:'member/p'+id,html_url:'https://github.com/member/p'+id,description:'Project '+id,stargazers_count:0,language:null,...(id===1?{cover_url:fallback}:{})}))
+ let actor=null,mode='initial'
+ const requests=[],first=deferred()
+ const api=createTopicPageApi(async(address,init={})=>{
+   const u=new URL(address,'https://local.test')
+   assert.equal(init.method??'GET','GET')
+   if(u.pathname==='/api/github-session')return Response.json(actor?{authenticated:true,user:{id:actor,login:'member',avatarUrl:null},accountInstallation:{state:'not_installed'}}:{authenticated:false})
+   if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+   assert.equal(u.pathname,'/api/topic-projects')
+   if(u.searchParams.get('view')!=='cover')return Response.json({page:1,offset:0,perPage:100,totalCount:3,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:projects})
+   const id=Number(u.searchParams.get('repositoryId'));requests.push(id)
+   if(mode==='initial'&&id===1)await first.promise
+   if(id===2&&mode!=='fresh')return Response.json({error:'limited'},{status:429})
+   return Response.json({repositoryId:id,full_name:'member/p'+id,cover_url:id===2?null:mode==='fresh'?fresh:cover})
+ })
+ let app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const image=(id)=>app.host.querySelector('img[alt="member/p'+id+' 项目封面"]')
+ const cards=()=>app.host.querySelectorAll('[role="listitem"]')
+ async function until(condition){for(let i=0;i<80&&!condition();i++)await act(async()=>{await new Promise(r=>setTimeout(r,10))});assert.ok(condition())}
+ try{
+   await until(()=>cards().length===3&&requests.length===1)
+   assert.equal(image(1).getAttribute('src'),fallback);assert.equal(image(3),null)
+   first.resolve();await until(()=>app.host.textContent.includes('项目封面读取已达到'))
+   assert.deepEqual(requests,[1,2]);assert.equal(cards().length,3);assert.equal(image(1).getAttribute('src'),cover)
+   assert.ok([...app.host.querySelectorAll('a')].some(a=>a.textContent==='请先登录 GitHub'))
+   await act(async()=>image(1).dispatchEvent(new Event('error',{bubbles:true})));assert.equal(image(1).getAttribute('src'),fallback)
+   actor=42;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+   assert.deepEqual(requests,[1,2]);assert.match(app.host.textContent,/请稍后手动刷新项目/)
+   mode='fresh';await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click())
+   await until(()=>requests.length===5&&image(3)?.getAttribute('src')===fresh)
+   assert.deepEqual(requests,[1,2,1,2,3]);assert.equal(image(1).getAttribute('src'),fresh);assert.equal(image(2),null)
+   assert.doesNotMatch(app.host.textContent,/项目封面读取已达到/)
+   await app.close();app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+   await until(()=>image(1)?.getAttribute('src')===fresh&&image(3)?.getAttribute('src')===fresh)
+   assert.equal(image(2),null);assert.deepEqual(requests,[1,2,1,2,3])
  }finally{await app.close()}
 })

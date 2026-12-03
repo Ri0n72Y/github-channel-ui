@@ -2,6 +2,7 @@ import { requireTopicTarget, github, topicError, reply, TopicFetchError } from '
 import { createTopicSourceStore, topicSourceStore } from './_topic-source.mjs'
 import { createTopicParticipationEndpoint } from './_topic-participation.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
+import { readTopicProjectCover } from './_topic-project-cover.mjs'
 
 /** @summary Keep only original image URLs hosted by GitHub itself. */
 function trustedGitHubImage(value, hosts) {
@@ -9,7 +10,7 @@ function trustedGitHubImage(value, hosts) {
   try {
     const url = new URL(value)
     return url.protocol === 'https:' && hosts.includes(url.hostname) &&
-      !url.username && !url.password ? url.href : null
+      !url.username && !url.password && !url.port ? url.href : null
   } catch { return null }
 }
 /** @summary Require exact public GitHub Search identity and canonical repository URL. */
@@ -56,6 +57,7 @@ export function createTopicProjectsEndpoint({ fetcher = fetch,
   return Object.freeze({
     async fetch(request) {
       const params=new URL(request.url).searchParams
+      if(params.get('view')==='cover')return readTopicProjectCover(request,fetcher)
       if(params.has('view')||request.method==='POST'&&/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')||''))return participation.fetch(request)
       if (request.method !== 'GET') return reply({ error: 'Method not allowed' }, 405)
       try {

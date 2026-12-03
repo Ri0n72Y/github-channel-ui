@@ -396,3 +396,33 @@ test('base to display upgrades once without changing config fields or replaying 
     assert.equal(reads,1)
   }
 })
+
+
+test('browser Cover cache coalesces public repository identity, remembers absence and preserves success after failed refresh',async()=>{
+  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+  const p=id=>({id,full_name:'member/p'+id,name:'p'+id,owner:'member',html_url:'https://github.com/member/p'+id,description:'',stargazers_count:0,language:null})
+  const old='https://cdn.example.test/old.webp',fresh='https://cdn.example.test/new.webp',calls=[]
+  const gate=refreshGate()
+  let phase='initial'
+  const api=createTopicPageApi(async(address,init)=>{
+    const u=new URL(address,'https://local.test'),id=Number(u.searchParams.get('repositoryId'));calls.push(id)
+    assert.equal(u.pathname,'/api/topic-projects');assert.equal(u.searchParams.get('view'),'cover');assert.equal(u.searchParams.get('owner'),'member');assert.equal(u.searchParams.get('repo'),'p'+id)
+    assert.equal(init.method??'GET','GET')
+    if(id===1&&phase==='initial')await gate.promise
+    if(phase==='failure')return Response.json({error:'limited'},{status:429})
+    return Response.json({repositoryId:id,full_name:'member/p'+id,cover_url:id===2?null:phase==='fresh'?fresh:old})
+  })
+  const controller=new AbortController(),a=api.getProjectCover(p(1),controller.signal),b=api.getProjectCover(p(1),signal())
+  controller.abort();await assert.rejects(a,{name:'AbortError'});gate.resolve()
+  assert.equal(await b,old);assert.equal(await api.getProjectCover(p(1),signal()),old)
+  assert.equal(await api.getProjectCover(p(2),signal()),null);assert.equal(await api.getProjectCover(p(2),signal()),null)
+  assert.deepEqual(calls,[1,2])
+  phase='failure';await assert.rejects(api.getProjectCover(p(1),signal(),true),{status:429})
+  assert.equal(await api.getProjectCover(p(1),signal()),old)
+  await assert.rejects(api.getProjectCover(p(3),signal()),{status:429})
+  phase='fresh';assert.equal(await api.getProjectCover(p(3),signal()),fresh)
+  assert.equal(await api.getProjectCover(p(1),signal(),true),fresh)
+  assert.deepEqual(calls,[1,2,1,3,3,1])
+  await assert.rejects(api.getProjectCover({...p(1),html_url:'https://github.com/other/p1'},signal()),{status:400})
+  assert.deepEqual(calls,[1,2,1,3,3,1])
+})

@@ -1119,6 +1119,12 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
   await reset();mode='bound';await open();await expectProjectReadme(view.host,/Activity project README/,'bound direct route redirects')
   assert.equal(view.host.querySelector('#repository-name'),null);assert.deepEqual(actions,[])
+  for(const [scope,record] of [[createScope,{state:'pending'}],[joinScope,{state:'pending',source:target.html_url,priorTopics:['existing']}]]){
+   await reset();mode='bound';putWriteCheck(scope,record);const before=activityBranches.length
+   await open();await expectLoaded(view.host,/你已拥有参赛项目/,'bound with original pending stays on creation')
+   assert.ok(view.host.querySelector('#repository-name'));assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+   assert.equal(activityBranches.length,before);assert.deepEqual(readWriteCheck(scope),record);assert.deepEqual(actions,[])
+  }
   for(const [bindingMode,message] of [['binding-conflict',/暂时无法核验参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
    await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
   }

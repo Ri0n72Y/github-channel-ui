@@ -1,6 +1,7 @@
 import {createProfileApi,type ProfileApi} from '../../repo-config/src/profile-service'
 import { createParticipationApi, type ParticipationApi } from './participation-service'
 import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
+import {parseGitHubRepositoryUrl} from '../../repo-issues/src/target.mjs'
 export type TopicRoute = { owner: string; repo: string }
 export type TopicSlugRoute = { topic: string }
 export type TopicReadRoute = TopicRoute | TopicSlugRoute
@@ -8,8 +9,8 @@ export type TopicRepository = {
   id: number; full_name: string; name: string; owner: string | null;
   description: string; html_url: string; stargazers_count: number;
   language: string | null;
-  /** Optional URL supplied and host-validated from GitHub Search; never synthesized. */
-  cover_url?: string; owner_avatar_url?: string
+  /** Optional actual Venture Cover or original trusted GitHub Search image. */
+  cover_url?: string; fallback_cover_url?:string; owner_avatar_url?: string
 }
 export type TopicSnapshot = {
   repository: { owner: string; name: string; full_name: string; html_url: string; id?:number }
@@ -40,6 +41,7 @@ export interface TopicPageApi extends Partial<ProfileApi> {
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean, display?:boolean): Promise<TopicSnapshot>
   invalidateSource?(route:TopicRoute):void
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
+  getProjectCover?(project:TopicRepository,signal:AbortSignal,refresh?:boolean,authenticated?:boolean):Promise<string|null>
   getSession(signal: AbortSignal): Promise<boolean>
   getSessionActor?(signal:AbortSignal):Promise<AppSession>
   getConfigCapability?(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>
@@ -116,6 +118,17 @@ function parseSnapshot(value:unknown,display=false):TopicSnapshot{
     defaultBranch:required(snapshot.defaultBranch,'defaultBranch'),
     allowedRepositories:[...snapshot.allowedRepositories as string[]]}
 }
+function trustedSearchCover(value:unknown){
+  const safe=safeTopicCoverUrl(value)
+  if(!safe)return null
+  const url=new URL(safe)
+  return url.protocol==='https:'&&!url.port&&['opengraph.githubassets.com','repository-images.githubusercontent.com'].includes(url.hostname)?safe:null
+}
+function coverTarget(project:TopicRepository){
+  const target=parseGitHubRepositoryUrl(project.html_url)
+  return target&&Number.isSafeInteger(project.id)&&project.id>0&&target.full_name.toLowerCase()===project.full_name.toLowerCase()&&target.owner.toLowerCase()===project.owner?.toLowerCase()&&target.name.toLowerCase()===project.name.toLowerCase()?target:null
+}
+export function projectCoverKey(project:TopicRepository){return coverTarget(project)?project.id+':'+project.full_name.toLowerCase():null}
 function parseProject(value:unknown):TopicRepository{
   const p=responseObject(value,'Topic 项目响应无效')
   if(!Number.isSafeInteger(p.stargazers_count)||
@@ -129,8 +142,9 @@ function parseProject(value:unknown):TopicRepository{
     description:required(p.description,'description'),
     html_url:required(p.html_url,'html_url'),
     stargazers_count:p.stargazers_count as number,language:p.language as string|null}
-  if(typeof p.cover_url==='string')return {
-    ...result,cover_url:p.cover_url,
+  const cover=trustedSearchCover(p.cover_url)
+  if(cover)return {
+    ...result,cover_url:cover,
     ...(typeof p.owner_avatar_url==='string'?{owner_avatar_url:p.owner_avatar_url}:{})}
   return typeof p.owner_avatar_url==='string'?{...result,owner_avatar_url:p.owner_avatar_url}:result
 }
@@ -168,6 +182,30 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   // The server's upstream Search TTL is shorter (120s); explicit refresh clears both.
   const pages=createTopicReadCache<TopicProjectsPage>({ttl:300000,limit:80})
   const displays=new WeakMap<TopicSnapshot,Promise<TopicSnapshot>>()
+  // Public presentation only: remember confirmed absence as null, retain successful values on refresh failure.
+  // Bounded for the Search window, not a limit on eligible projects. No persistent credentials or drafts.
+  const covers=new Map<string,string|null>(),coverPending=new Map<string,Promise<string|null>>()
+  async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false){
+    signal.throwIfAborted()
+    const target=coverTarget(project),key=projectCoverKey(project)
+    if(!target||!key)throw topicError('项目封面目标无效',400,'cover')
+    if(!refresh&&covers.has(key))return covers.get(key)!
+    let pending=coverPending.get(key)
+    if(!pending){
+      if(coverPending.size>=1000)throw topicError('项目封面读取繁忙',503,'cover')
+      pending=(async()=>{
+        const data=responseObject(await read(request,'/api/topic-projects?'+new URLSearchParams({view:'cover',owner:target.owner,repo:target.name,repositoryId:String(project.id)}),AbortSignal.timeout(60000),'topic-cover:'+(authenticated?'authenticated':'anonymous')))
+        const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
+        if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
+          throw topicError('项目封面回读无法核验',502,'cover')
+        covers.delete(key);covers.set(key,cover)
+        if(covers.size>1000)covers.delete(covers.keys().next().value!)
+        return cover
+      })().finally(()=>coverPending.delete(key))
+      coverPending.set(key,pending)
+    }
+    return observe(pending,signal)
+  }
   function invalidateSource(route:TopicRoute){const key=sourceKey(route);snapshots.invalidate(key);pages.invalidate(key)}
   async function getSnapshot(route:TopicRoute,signal:AbortSignal,refresh=false,display=false){
     if(signal.aborted)throw new DOMException('Aborted','AbortError')
@@ -327,7 +365,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       ...(typeof data.error==='string'?{error:data.error}:{}),
       ...(data.outcomeUnknown===true?{outcomeUnknown:true}:{})}
   }
-  return Object.freeze({...createProfileApi(request,(owner,repo)=>invalidateSource({owner,repo})),reportAvailable:true,participation:createParticipationApi(request),getSnapshot,getProjects,getSession,
+  return Object.freeze({...createProfileApi(request,(owner,repo)=>invalidateSource({owner,repo})),reportAvailable:true,participation:createParticipationApi(request),getSnapshot,getProjects,getProjectCover,getSession,
     getReportTarget,submitReport,saveConfig,getConfigCapability,getSessionActor,invalidateSource})
 }
 export const topicPageApi=createTopicPageApi()
