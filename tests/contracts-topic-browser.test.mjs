@@ -387,7 +387,7 @@ test('base to display upgrades once without changing config fields or replaying 
   ]){
     const wire={...home,venture:{...home.venture,...venture},activity:{...home.activity,...activity},effectiveBanner:{...home.effectiveBanner,...projection}}
     let reads=0
-    const api=createRepoHomeApi(async url=>{reads++;assert.match(url,/^\\/api\\/repo-home\\?/);return Response.json(wire)})
+    const api=createRepoHomeApi(async url=>{reads++;assert.equal(new URL(url,'https://local.test').pathname,'/api/repo-home');return Response.json(wire)})
     const value=await api.getHome('sample','repo','main',signal())
     assert.equal(value.activity.state,expectedActivity)
     assert.equal(value.effectiveBanner.source,expected)
