@@ -46,7 +46,7 @@ export default {async fetch(request){
     const branchData=await defaultRead?.then(value=>value.data,()=>null)
     const projection=await readHomeActivity({access,base,info,branchData,defaultReadmeData,read,limited})
     const effectiveBanner=homeBanner(configuration,projection)
-    const venture={state:source.state,branch:source.branch,headSha:source.headSha??projection.identity?.headSha,fileSha:source.fileSha,
+    const venture={state:source.state,branch:source.branch,headSha:source.headSha===undefined?projection.identity?.headSha:source.headSha,fileSha:source.fileSha,
       ...(source.state==='ready'?{version:source.config.version,...ventureImages(source.config),description:source.config.description,updates:source.config.updates}:{}),error:source.error,status:source.status,retryAfter:source.retryAfter,rateLimitReset:source.rateLimitReset}
     return reply({repository:{id:info.id,full_name:info.full_name,name:info.name,description:source.state==='ready'?info.description:null,html_url:info.html_url,default_branch:info.default_branch},
       branch,readme,venture,team:teamFromVenture(source),activity:projection.activity,effectiveBanner},200,access)
