@@ -1,5 +1,5 @@
 import {RefreshIcon} from '../../shared/src/Presentation'
-import { useRef, type FormEvent, type RefObject } from 'react'
+import { useRef, type FormEvent, type RefObject, type ReactNode } from 'react'
 import {Link} from 'react-router'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import TopicPageHead from './TopicPageHead'
@@ -15,6 +15,7 @@ import styles from './topic-page.module.css'
 
 export type TopicPageViewProps = {
   participation?:ParticipationApi; settingsPath?:string; navigationActor?:number|null; navigationRevision?:string; navigationAllowed?:boolean;
+  readmeEditor?:ReactNode; configFileDirty?:boolean;
   configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
   projects: TopicRepository[]; loading: boolean;
   error: TopicPageError | null; windowExhausted: boolean;
@@ -46,7 +47,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
   const editor=props.configAllowed && props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? NEW_TOPIC_DRAFT}
         authenticated={props.authenticated === true} appAllowed={props.appAllowed===true} appMessage={props.appMessage} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
-        pending={props.configPending === true} uncertain={props.configUncertain === true}
+        pending={props.configPending === true||props.configFileDirty===true} uncertain={props.configUncertain === true}
         awaitingMerge={props.configAwaitingMerge === true}
         onRecheck={props.onConfigRecheck ?? (()=>{})}
         error={props.configError ?? ''} result={props.configResult ?? null} receipt={props.configReceipt}
@@ -65,7 +66,9 @@ export default function TopicPageView(props: TopicPageViewProps) {
         {!props.configAllowed&&props.configPermissionError&&<p role="alert">{props.configPermissionError}</p>}
         {props.loading&&<p role="status">读取中…</p>}{props.error&&<div role="alert"><p>{props.error.status===429?'读取次数暂时受限，请稍后重试。':props.error.status===403?'暂时无法访问活动设置。':props.error.status===404?'活动不存在或无法访问。':'暂时无法读取活动设置。'}</p><details><summary>查看错误详情</summary><p>{props.error.message}</p></details>{props.error.stage==='config'&&props.error.status===422&&<> <a href={'https://github.com/'+props.owner+'/'+props.repo} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a></>}</div>}{props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.configState==='missing'?'尚未设置':'已配置'}</p>}
       </section>
+      {props.configFileDirty&&<p role="status">请先保存或放弃详细介绍草稿。</p>}
       {editor}
+      {props.readmeEditor}
     </section>
   }
   return <div className={styles.page}>

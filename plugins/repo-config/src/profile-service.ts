@@ -10,7 +10,7 @@ export type ProfileAction={action:'save_profile';profile:VentureProfileFields}|{
 export type ProfileResult={state:'file_committed'|'file_unchanged'|'file_unknown'|'awaiting_pr_merge'|'partial_failure';path:ProfilePath;branch?:string;headSha?:string;fileSha?:string|null;commitSha?:string;prUrl?:string;branchUrl?:string;url?:string;error?:string;outcomeUnknown?:boolean}
 export type ProfileCheck={currentMatches:boolean;commitMatches?:boolean;headSha:string}
 export interface ProfileApi{
- getProfileFiles(owner:string,repo:string,actor:number,signal:AbortSignal):Promise<ProfileSnapshot>
+ getProfileFiles(owner:string,repo:string,actor:number,signal:AbortSignal,readmeOnly?:boolean):Promise<ProfileSnapshot>
  writeProfileFile(owner:string,repo:string,actor:number,evidence:FileWriteEvidence,action:ProfileAction,signal:AbortSignal):Promise<ProfileResult>
  checkProfileFile(owner:string,repo:string,actor:number,evidence:FileWriteEvidence,commitSha:string|undefined,signal:AbortSignal):Promise<ProfileCheck>
 }
@@ -26,15 +26,16 @@ function file(raw:unknown,text:boolean):ProfileFileState{
    return {state:'ready',sha:p.sha,...(text?{text:p.text as string}:{})}
  return bad()
 }
-function parseSnapshot(raw:unknown,owner:string,repo:string,actor:number):ProfileSnapshot{
+function parseSnapshot(raw:unknown,owner:string,repo:string,actor:number,readmeOnly=false):ProfileSnapshot{
  const p=responseObject(raw)
- if(p.state!=='profile_files'||p.actorId!==actor||!stableActor(p.repositoryId)||typeof p.branch!=='string'||typeof p.canSaveProfile!=='boolean'||typeof p.canSaveFiles!=='boolean')return bad()
+ if(p.state!==(readmeOnly?'readme_file':'profile_files')||p.actorId!==actor||!stableActor(p.repositoryId)||typeof p.branch!=='string'||typeof p.canSaveProfile!=='boolean'||typeof p.canSaveFiles!=='boolean')return bad()
  const base={actorId:actor,repositoryId:p.repositoryId,branch:p.branch,canSaveProfile:p.canSaveProfile,canSaveFiles:p.canSaveFiles}
  if(p.branch!=='main'){
    if(p.reason!=='non_default_main'||p.canSaveProfile||p.canSaveFiles||p.headSha!==undefined||p.config!==undefined||p.readme!==undefined||p.images!==undefined)return bad()
    return {...base,reason:p.reason}
  }
  if(!validSha(p.headSha)||typeof p.protectedBranch!=='boolean'||p.protectedBranch&&p.canSaveFiles)return bad()
+ if(readmeOnly){if(p.canSaveProfile||p.config!==undefined||p.images!==undefined)return bad();return {...base,headSha:p.headSha,protectedBranch:p.protectedBranch,readme:file(p.readme,true)}}
  const configWire=responseObject(p.config),config=file(configWire,true),readme=file(p.readme,true),imagesWire=responseObject(p.images),images:Record<string,ProfileFileState>={}
  const state=config.state==='blocked'?'invalid_config':parseVentureDocument(config.text??null,owner,repo).state
  if(configWire.documentState!==state||p.canSaveProfile&&(state==='invalid_config'||p.protectedBranch&&state!=='ready')||Object.keys(imagesWire).length!==4)return bad()
@@ -73,10 +74,10 @@ function parseResult(raw:unknown,owner:string,repo:string,action:ProfileAction,e
 export function createProfileApi(request:RequestFn=browserRequest,invalidate?:(owner:string,repo:string)=>void):ProfileApi{
  const scope=(owner:string,repo:string,actor:number)=>'profile-files:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor
  return Object.freeze<ProfileApi>({
-  async getProfileFiles(owner,repo,actor,signal){
-   const {body,response}=await readScopedResponse(request,scope(owner,repo,actor),'/api/repo-config?'+new URLSearchParams({owner,repo,actorId:String(actor),view:'profile'}),signal)
+  async getProfileFiles(owner,repo,actor,signal,readmeOnly=false){
+   const {body,response}=await readScopedResponse(request,scope(owner,repo,actor),'/api/repo-config?'+new URLSearchParams({owner,repo,actorId:String(actor),view:readmeOnly?'readme':'profile'}),signal)
    if(repositoryAccess(response)!=='installed')return bad()
-   return parseSnapshot(body,owner,repo,actor)
+   return parseSnapshot(body,owner,repo,actor,readmeOnly)
   },
   async writeProfileFile(owner,repo,actor,e,action,signal){
    if(!stableActor(actor)||!stableActor(e.repositoryId)||e.branch!=='main'||resultPath(action)!==e.path)throw requestFailure('文件写入身份无法确认',409,{outcomeUnknown:false})

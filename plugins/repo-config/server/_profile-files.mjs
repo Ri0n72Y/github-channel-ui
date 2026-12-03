@@ -67,15 +67,17 @@ async function projectText(args,root,path,get){
   try{const value=await readProfileFile(args,root,path,get,{text:true});return {state:value.state,sha:value.sha,text:value.text}}
   catch(error){return {state:'blocked',error:error.message}}
 }
-export async function profileView(args,actor,{get,target,rules}){
+export async function profileView(args,actor,{get,target,rules,readmeOnly=false}){
   if(actor.userPermissions.admin!==true)fail('缺少项目管理权限',403,'permission_denied')
-  const base={state:'profile_files',actorId:actor.user.id,repositoryId:actor.repositoryId}
+  const base={state:readmeOnly?'readme_file':'profile_files',actorId:actor.user.id,repositoryId:actor.repositoryId}
   const repo=await target({...args,actor})
   if(repo.default_branch!=='main')return {...base,branch:repo.default_branch,reason:'non_default_main',canSaveProfile:false,canSaveFiles:false}
   const root=await readProfileRoot(args,actor,{get,target:async()=>repo})
   const effectiveRules=await rules({...args,branch:'main'})
   const protectedBranch=root.selected.protected||effectiveRules.length>0
-  const config=await projectText(args,root,VENTURE_FILE,get),readme=await projectText(args,root,'README.md',get)
+  const readme=await projectText(args,root,'README.md',get)
+  if(readmeOnly)return {...base,branch:'main',headSha:root.head,protectedBranch,canSaveProfile:false,canSaveFiles:actor.appPermissions.contents==='write'&&!protectedBranch,readme}
+  const config=await projectText(args,root,VENTURE_FILE,get)
   const doc=config.state==='blocked'?{state:'invalid_config'}:parseVentureDocument(config.text,args.owner,args.repo)
   const contents=actor.appPermissions.contents==='write',writable=contents&&!protectedBranch
   return {...base,branch:'main',headSha:root.head,protectedBranch,

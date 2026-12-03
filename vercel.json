@@ -132,7 +132,8 @@
       "feat/request-governance-phase2-20261202": false,
       "feat/oauth-multi-origin-20261202": false,
       "fix/remove-oauth-callback-env-20261203": false,
-      "fix/my-projects-card-spacing-20261203": false
+      "fix/my-projects-card-spacing-20261203": false,
+      "fix/project-settings-participation-p1-20261203": false
     }
   }
 }

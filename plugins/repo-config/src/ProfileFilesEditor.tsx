@@ -2,8 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {parseVentureDocument,prepareVentureProfilePatch,ventureImages,type VentureProfileFields} from '../../repo-home/src/venture-domain.mjs'
 import type {useVentureWrites} from '../../shared/src/useVentureWrites'
 import type {FileWriteEvidence,VentureWriteKind} from '../../shared/src/write-check'
-import type {RepoConfigApi} from './service'
-import type {ProfileAction,ProfileFileState,ProfilePath,ProfileSnapshot,ProfileResult,ProfileCheck} from './profile-service'
+import type {ProfileApi,ProfileAction,ProfileFileState,ProfilePath,ProfileSnapshot,ProfileResult,ProfileCheck} from './profile-service'
 import VentureImageFields from './VentureImageFields'
 import VentureDescriptionField from './VentureDescriptionField'
 import {SafeMarkdown} from '../../shared/src/SafeMarkdown'
@@ -47,12 +46,12 @@ function readmeEdit(previous:string,value:string){
  const fallback=seps.find(x=>x==='\r\n')??'\n'
  return next.map((line,i)=>i===next.length-1?line:line+(i<prefix?seps[i]??fallback:i>=next.length-suffix-1&&suffix?seps[lines.length-(next.length-i)]??fallback:fallback)).join('')
 }
-export default function ProfileFilesEditor({api,owner,repo,writes,interactionDirty,interactionLoading,interactionHead,onDirty,onSaved,autoOpen}:{api:RepoConfigApi;owner:string;repo:string;writes:Writes;interactionDirty:boolean;interactionLoading:boolean;interactionHead?:string;onDirty:(dirty:boolean)=>void;onSaved:()=>void;autoOpen:boolean}){
+export default function ProfileFilesEditor({api,owner,repo,writes,interactionDirty,interactionLoading,interactionHead,onDirty,onSaved,autoOpen,readmeOnly=false,enabled=true,expectedActor,expectedRepositoryId}:{api:Partial<ProfileApi>;owner:string;repo:string;writes:Writes;interactionDirty:boolean;interactionLoading:boolean;interactionHead?:string;onDirty:(dirty:boolean)=>void;onSaved:()=>void;autoOpen:boolean;readmeOnly?:boolean;enabled?:boolean;expectedActor?:number;expectedRepositoryId?:number}){
  const [readmePreview,setReadmePreview]=useState(false)
  const [open,setOpen]=useState(autoOpen),[editor,setEditor]=useState<Editor|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
  const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,{actor:number;result:ProfileResult}>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
  const read=useRef<AbortController|null>(null),check=useRef<AbortController|null>(null),prepare=useRef(false)
- const active=writes.canUseApp&&writes.actor!==null&&editor?.snapshot.actorId===writes.actor?editor:null
+ const active=enabled&&writes.canUseApp&&writes.actor!==null&&(!readmeOnly||writes.actor===expectedActor&&editor?.snapshot.repositoryId===expectedRepositoryId)&&editor?.snapshot.actorId===writes.actor?editor:null
  const live=useRef<Editor|null>(active);live.current=active
  const actorRef=useRef(writes.actor);actorRef.current=writes.actor
  const baseline=active?seed(active.snapshot,owner,repo):null
@@ -65,8 +64,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   if(!api.getProfileFiles)return
   read.current?.abort();const controller=new AbortController();read.current=controller;setLoading(true);setError('')
   try{
-   const snapshot=await api.getProfileFiles(owner,repo,actor,controller.signal)
+   const snapshot=await api.getProfileFiles(owner,repo,actor,controller.signal,readmeOnly)
    if(controller.signal.aborted||actorRef.current!==actor)return
+   if(readmeOnly&&snapshot.repositoryId!==expectedRepositoryId)throw Error('活动来源仓库身份已变化，请重新核验')
    const fresh={...seed(snapshot,owner,repo),revision:writes.revision}
    setEditor(old=>{
     const prior=previous??old
@@ -95,18 +95,18 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  }
  useEffect(()=>{
   read.current?.abort();check.current?.abort();setLoading(false);setError('');setRecovery(null);setPicked(null);setReadmePreview(false)
-  if(!open||!writes.canUseApp||writes.actor===null)return
+  if(!enabled||!open||!writes.canUseApp||writes.actor===null||readmeOnly&&writes.actor!==expectedActor)return
   void load(writes.actor,'session')
   return ()=>{read.current?.abort();check.current?.abort()}
- },[open,writes.actor,writes.revision,writes.canUseApp,api,owner,repo])
+ },[open,writes.actor,writes.revision,writes.canUseApp,api,owner,repo,enabled,readmeOnly,expectedActor,expectedRepositoryId])
  const seenInteractionHead=useRef<string|undefined>(undefined)
  useEffect(()=>{
-  if(!open||!writes.canUseApp||writes.actor===null||interactionLoading||!interactionHead||writes.pending)return
+  if(!enabled||!open||!writes.canUseApp||writes.actor===null||readmeOnly&&writes.actor!==expectedActor||interactionLoading||!interactionHead||writes.pending)return
   const previous=seenInteractionHead.current;seenInteractionHead.current=interactionHead
   if(previous&&previous!==interactionHead&&live.current?.snapshot.headSha!==interactionHead&&!read.current)void load(writes.actor,'session')
- },[open,writes.canUseApp,writes.actor,interactionHead,interactionLoading,writes.pending])
+ },[open,writes.canUseApp,writes.actor,interactionHead,interactionLoading,writes.pending,enabled,expectedActor,readmeOnly])
  const pickedCurrent=!!picked&&!!active&&sameFile(picked.base,active.snapshot,picked.slot+'.'+picked.format)&&picked.base.headSha===active.snapshot.headSha
- const blocked=!active||loading||preparing||writes.pending||!writes.ready||active.revision!==writes.revision||active.stale||interactionDirty||interactionLoading
+ const blocked=!active||loading||preparing||writes.pending||!writes.ready||active.revision!==writes.revision||active.stale||interactionDirty||interactionLoading||readmeOnly&&active.snapshot.headSha!==interactionHead
  const configLocked=['venture-init','venture-config','venture-member','venture-channel-sync'].some(kind=>lock(writes,kind as VentureWriteKind))
  const editProfile=!!active?.profile&&active.snapshot.canSaveProfile&&!active.profileConflict&&!blocked&&!configLocked
  const editReadme=active?.readme!==null&&active?.snapshot.canSaveFiles===true&&!active.readmeConflict&&!blocked&&!lock(writes,'venture-readme')
@@ -141,8 +141,8 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     if(action.action==='upload_profile_image'&&result.url&&prior.profile){
      next={...prior,profile:{...prior.profile,[action.slot]:result.url}};setEditor(next);setPicked(null)
     }
-    if(result.state==='file_committed')onSaved()
     await load(actor,'after',result,next)
+    if(result.state==='file_committed'&&writes.isCurrent(job))onSaved()
    }catch(e){
     if(writes.isCurrent(job)){
      if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear(kind,job)
@@ -178,7 +178,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  }
  async function checkOriginal(kind:VentureWriteKind){
   const record=writes.records[kind],actor=writes.actor,e=record?.fileEvidence
-  if(!e||actor===null||!writes.ready||writes.pending||!api.checkProfileFile||check.current)return
+  if(!enabled||!e||actor===null||readmeOnly&&(actor!==expectedActor||e.repositoryId!==expectedRepositoryId)||!writes.ready||writes.pending||!api.checkProfileFile||check.current)return
   const controller=new AbortController();check.current=controller;setError('');setRecovery(null)
   const commit=/\/commit\/([a-f0-9]{40})$/.exec(record.source??'')?.[1]
   try{
@@ -211,9 +211,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
 
  const fileLabel=(path:string)=>path==='README.md'?'详细介绍':path==='venture.config.yaml'?'项目资料':path.startsWith('banner.')?'横幅':'封面'
  function recoveryFor(selected:VentureWriteKind){
-    return kinds.filter(kind=>kind===selected).map(kind=>{
+    return kinds.filter(kind=>kind===selected&&(!readmeOnly||kind==='venture-readme')).map(kind=>{
    const record=writes.records[kind],e=record?.fileEvidence
-   if(!e||record.state==='confirmed'||writes.checking)return null
+   if(!e||record.state==='confirmed'||writes.checking||readmeOnly&&(writes.actor!==expectedActor||e.repositoryId!==expectedRepositoryId))return null
    const key=JSON.stringify([kind,e,record.source]),checked=recovery?.key===key?recovery.check:null
    return <div key={kind} role="status" className={styles.profileReceipt}><p>{fileLabel(e.path)}：{record.state==='pending_pr'?'修改已提交，等待合并后生效':'写入结果待核查，不能重复提交'}</p>
     <a href={record.source??github+'/blob/'+e.expectedHeadSha+'/'+e.path} target="_blank" rel="noreferrer">查看原文件或提交</a>{' '}
@@ -239,11 +239,12 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     <button type="button" disabled={blocked||!active?.snapshot.canSaveFiles||!pickedCurrent||!picked.decoded||shaFor(active!.snapshot,slot+'.'+picked.format)===undefined||lock(writes,slot==='cover'?'venture-cover':'venture-banner')} onClick={()=>void upload()}>上传并提交{slot==='cover'?'封面':'横幅'}</button><button type="button" onClick={()=>setPicked(null)}>取消选择</button></>}
     <p className={styles.fieldHint}>JPG 或静态有损 WebP，最多1MiB。上传后保存项目资料才会引用图片。</p>{recoveryFor(kind)}{receiptFor(slot)}</div>
  }
- return <section className={styles.panel+' '+styles.profileFiles} aria-label="项目资料与详细介绍">
-  <h2>项目资料与详细介绍</h2>
-  {!active&&kinds.map(kind=><div key={kind}>{recoveryFor(kind)}</div>)}
-  {!open&&<button type="button" disabled={!writes.ready||interactionDirty||interactionLoading||writes.pending} onClick={()=>setOpen(true)}>编辑项目资料与详细介绍</button>}
-  {interactionDirty&&<p role="status">请先保存或放弃当前互动设置草稿。</p>}
+ if(!enabled)return null
+ return <section className={styles.panel+' '+styles.profileFiles} aria-label={readmeOnly?'活动详细介绍':'项目资料与详细介绍'}>
+  <h2>{readmeOnly?'活动详细介绍':'项目资料与详细介绍'}</h2>
+  {(!active||active.snapshot.branch!=='main')&&kinds.flatMap(kind=>recoveryFor(kind))}
+  {!open&&<button type="button" disabled={!writes.ready||interactionDirty||interactionLoading||writes.pending} onClick={()=>setOpen(true)} >{readmeOnly?'编辑活动详细介绍':'编辑项目资料与详细介绍'}</button>}
+  {interactionDirty&&<p role="status">请先保存或放弃当前设置草稿。</p>}
   {open&&loading&&<p role="status">正在核验资料文件…</p>}
   {error&&<p role="alert">{error}</p>}
   {open&&writes.ready&&!loading&&!active&&<button type="button" onClick={()=>writes.actor!==null&&void load(writes.actor,'discard')}>重新读取资料文件</button>}
@@ -253,15 +254,16 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {active.profileConflict&&<p role="alert">项目资料草稿的原版本已变化，请核对后处理。</p>}
    {active.readmeConflict&&<p role="alert">详细介绍草稿的原版本已变化，请核对后处理。</p>}
    <button type="button" className={styles.compactAction} disabled={loading||writes.pending||preparing} onClick={()=>{if((profileDirty||readmeDirty)&&!window.confirm('重新读取将放弃未保存的资料或详细介绍草稿，继续？'))return;if(writes.actor!==null)void load(writes.actor,'discard')}}>重新读取资料文件</button>
-   {active.snapshot.protectedBranch&&<p role="status">当前分支需要审核。README 与图片暂不能在这里直接提交。{!active.snapshot.canSaveProfile&&' 当前资料也不满足维护申请条件。'}</p>}
+   {readmeOnly&&active.snapshot.headSha!==interactionHead&&<p role="status">活动来源版本已变化，请重新读取活动配置并核验管理权限。</p>}
+   {active.snapshot.protectedBranch&&<p role="status">当前分支需要审核，详细介绍{!readmeOnly&&'与图片'}暂不能在这里直接提交。{!readmeOnly&&!active.snapshot.canSaveProfile&&' 当前资料也不满足维护申请条件。'}</p>}
    {!active.snapshot.protectedBranch&&!active.snapshot.canSaveFiles&&<p role="status">当前 GitHub App 未授予 Contents 写入权限，资料文件仅供读取。</p>}
 
-   {active.profile?<>
+   {!readmeOnly&&(active.profile?<>
     <label className={styles.formField}>项目名称（必填）<input id="profile-display-name" disabled={!editProfile} value={active.profile['display-name']} onChange={e=>changeField('display-name',e.target.value)}/></label>
     <p className={styles.fieldHint}>项目名称只改变站内显示，不改变 GitHub 仓库地址。</p>
-    <VentureDescriptionField id="profile-description" value={active.profile.description??''} disabled={!editProfile} onChange={value=>changeField('description',value)}/>
-   </>:<p role="status">当前项目资料无法安全编辑。详细介绍和图片可独立维护。</p>}
-   <section aria-label="项目详细介绍"><h3>项目详细介绍</h3>
+    <VentureDescriptionField id="profile-description" value={active.profile.description??''} original={baseline?.profile?.description??''} disabled={!editProfile} onChange={value=>changeField('description',value)}/>
+   </>:<p role="status">当前项目资料无法安全编辑。详细介绍和图片可独立维护。</p>)}
+   <section aria-label={readmeOnly?'活动详细介绍内容':'项目详细介绍'}>{!readmeOnly&&<h3>项目详细介绍</h3>}
     {active.readme===null?<p role="status">根 README.md 无法安全读取或超过64KiB，请在 GitHub 核实。</p>:<>
       {active.snapshot.readme?.state==='missing'&&<p>暂无详细介绍，保存后将创建介绍。</p>}
       <label className={styles.formField}>详细介绍内容<textarea id="profile-readme" rows={12} value={active.readme} disabled={!editReadme} onChange={e=>{const value=e.target.value;setEditor(old=>old&&old.readme!==null?{...old,readme:readmeEdit(old.readme,value)}:old)}}/></label>
@@ -273,7 +275,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     </>}
     {recoveryFor('venture-readme')}{receiptFor('README.md')}
    </section>
-   <VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload}
+   {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload}
     bannerNotice={picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.'))}/>
    {active.profile&&<>
     {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
@@ -281,7 +283,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     {profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
     {active.profileConflict&&conflictActions('venture.config.yaml',active.profileConflict,'项目资料')}
    </>}
-   {recoveryFor('venture-config')}{receiptFor('venture.config.yaml')}
+   {recoveryFor('venture-config')}{receiptFor('venture.config.yaml')}</>}
   </>}
  </section>
 }

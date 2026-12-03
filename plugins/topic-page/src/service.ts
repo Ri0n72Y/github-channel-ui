@@ -1,3 +1,4 @@
+import {createProfileApi,type ProfileApi} from '../../repo-config/src/profile-service'
 import { createParticipationApi, type ParticipationApi } from './participation-service'
 import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
 export type TopicRoute = { owner: string; repo: string }
@@ -33,7 +34,7 @@ export type TopicConfigResult = {
   readonly commitSha?: string; readonly error?: string; readonly outcomeUnknown?: boolean
 }
 export type TopicConfigCapability={target:string;branch:string;headSha:string;fileSha:string|null;mode:'pr'|'commit';canSave:true}
-export interface TopicPageApi {
+export interface TopicPageApi extends Partial<ProfileApi> {
   readonly reportAvailable: boolean
   readonly participation?:ParticipationApi
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean, display?:boolean): Promise<TopicSnapshot>
@@ -326,7 +327,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       ...(typeof data.error==='string'?{error:data.error}:{}),
       ...(data.outcomeUnknown===true?{outcomeUnknown:true}:{})}
   }
-  return Object.freeze({reportAvailable:true,participation:createParticipationApi(request),getSnapshot,getProjects,getSession,
+  return Object.freeze({...createProfileApi(request,(owner,repo)=>invalidateSource({owner,repo})),reportAvailable:true,participation:createParticipationApi(request),getSnapshot,getProjects,getSession,
     getReportTarget,submitReport,saveConfig,getConfigCapability,getSessionActor,invalidateSource})
 }
 export const topicPageApi=createTopicPageApi()

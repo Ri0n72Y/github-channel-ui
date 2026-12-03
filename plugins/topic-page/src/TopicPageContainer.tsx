@@ -1,3 +1,6 @@
+import ProfileFilesEditor from '../../repo-config/src/ProfileFilesEditor'
+import {useVentureWrites,anonymousVentureActor} from '../../shared/src/useVentureWrites'
+import type {AppSession} from '../../github-access/src/access'
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stableActor, validateWriteCheck, WRITE_CHECK_ERROR, type WriteCheck, type WriteCheckScope } from '../../shared/src/write-check'
 import { uncertainWriteResult,requestState } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -112,6 +115,11 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const configReady=!!configKey&&configChecked===configKey&&!ledgerError.config
   const verifiedCapability=canUseApp&&stableActor(actorId)&&!state.loading&&capability?.scope===capabilityScope&&capability.value.canSave===true
   const canManage=configOnly&&configReady&&verifiedCapability
+  const [readmeDirty,setReadmeDirty]=useState(false)
+  const getFileActor=useCallback(async(_signal:AbortSignal):Promise<AppSession>=>({authenticated:configOnly&&authenticated,actor:configOnly&&canUseApp?actorId:null,installation:configOnly&&canUseApp?'installed':'unknown'}),[configOnly,authenticated,canUseApp,actorId,sessionRevision])
+  const readmeWrites=useVentureWrites(configOnly?getFileActor:anonymousVentureActor,owner,repo,['venture-readme'])
+  const readmeSourceId=state.snapshot?.repository.id
+  const readmeAllowed=canManage&&stableActor(actorId)&&stableActor(readmeSourceId)&&readmeWrites.actor===actorId
   const settingsPath=!configOnly&&verifiedCapability?resourcePath(owner,repo,'config/topic'):null
   useEffect(()=>{
     setReportChecked('');setLedgerError(prev=>({...prev,report:''}))
@@ -296,7 +304,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
 
   async function saveTopicConfig() {
     const snapshot = state.snapshot
-    if (!sessionCurrent.current || !snapshot || !canManage || activeCapabilityScope.current!==capabilityScope || savingConfig || configAbort.current ||
+    if (!sessionCurrent.current || !snapshot || !canManage || activeCapabilityScope.current!==capabilityScope || savingConfig || readmeWrites.pending || readmeDirty || configAbort.current ||
         configUncertain || pendingConfigBase.current !== null) return
     const text=topicFormSubmission(snapshot,draft)
     if(text===null)return
@@ -456,11 +464,13 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     moreError={state.moreError} sentinelRef={sentinelRef}
     onLoadMore={() => { void loadMore() }}
     draft={draft} onDraftChange={next => {
+      if(readmeDirty||readmeWrites.pending)return
       draftDirty.current=true
       setDraft(next)
     }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
     settingsPath={settingsPath??undefined} configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
-    configPending={savingConfig} configPermissionError={ledgerError.config||configPermissionError} configError={ledgerError.config||configError} configResult={configResult}
+    configPending={savingConfig||readmeWrites.pending} configFileDirty={readmeDirty}
+    readmeEditor={configOnly&&api.getProfileFiles&&api.writeProfileFile&&api.checkProfileFile?<ProfileFilesEditor api={api} owner={owner} repo={repo} writes={readmeWrites} readmeOnly enabled={readmeAllowed} expectedActor={actorId??undefined} expectedRepositoryId={readmeSourceId} interactionDirty={draftDirty.current} interactionLoading={savingConfig||state.loading} interactionHead={state.snapshot?.headSha} onDirty={setReadmeDirty} onSaved={()=>setRevision(n=>n+1)} autoOpen={false}/>:undefined} configPermissionError={ledgerError.config||configPermissionError} configError={ledgerError.config||configError} configResult={configResult}
     configReceipt={configReceipt} writeCheckError={ledgerError.report|| (authenticated&&!actorId?'当前会话缺少已验证的稳定 GitHub 身份，暂不能提交。':'')}
     configUncertain={configUncertain}
     configAwaitingMerge={pendingConfigBase.current !== null}
