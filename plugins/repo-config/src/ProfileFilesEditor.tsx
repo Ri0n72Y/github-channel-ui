@@ -160,8 +160,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  const prepared=prepareProfile()
  // The native modal blocks the entire document, including host navigation and theme/session controls.
  function beginUpload(slot:'cover'|'banner'){
-  const dialog=uploadDialog.current
-  if(!dialog||dialog.open||typeof dialog.showModal!=='function')throw Error('当前浏览器无法安全阻断上传期间的操作，请使用支持的浏览器。')
+  const candidate=uploadDialog.current
+  if(!candidate||candidate.open||typeof candidate.showModal!=='function')throw Error('当前浏览器无法安全阻断上传期间的操作，请使用支持的浏览器。')
+  const dialog:HTMLDialogElement=candidate
   const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
   dialog.showModal()
   dialog.querySelector<HTMLElement>('[role="status"]')?.focus()
