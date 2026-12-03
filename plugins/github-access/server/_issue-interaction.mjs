@@ -47,7 +47,7 @@ export function repoPath(owner, repo) {
 /** User-to-server writes: require an explicit same-origin JSON request and installation membership. */
 const MAX_WRITE_BYTES = 128 * 1024
 
-export async function writeRequestBody(request) {
+export async function writeRequestBody(request,{profileImageUpload=false}={}) {
   if (request.method !== 'POST') return { error: json({ error: 'Method not allowed' }, 405) }
   let config
   try { config = oauthConfig(request) } catch { return { error: json({ error: 'GitHub 登录尚未配置' }, 503) } }
@@ -60,22 +60,33 @@ export async function writeRequestBody(request) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) {
     return { error: json({ error: 'Only application/json is accepted' }, 415) }
   }
-  const length = Number(request.headers.get('content-length') || '0')
-  if (length > MAX_WRITE_BYTES) return { error: json({ error: '请求内容过长' }, 413) }
+  const limit=profileImageUpload?1572864:MAX_WRITE_BYTES
+  if(profileImageUpload&&!readSession(request)?.token)return {error:json({error:'请先登录 GitHub'},401)}
+  const declared=request.headers.get('content-length')
+  const length = Number(declared || '0')
+  if(profileImageUpload&&declared!==null&&!/^\d+$/.test(declared))return {error:json({error:'请求长度无效'},400)}
+  if (length > limit) return { error: json({ error: '请求内容过长' }, 413) }
 
   let body
   try {
-    const raw = await request.text()
-    if (Buffer.byteLength(raw, 'utf8') > MAX_WRITE_BYTES) return { error: json({ error: '请求内容过长' }, 413) }
+    let raw
+    if(profileImageUpload){
+      if(!request.body)return {error:json({error:'JSON 格式错误'},400)}
+      const reader=request.body.getReader(),chunks=[];let size=0
+      try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();return {error:json({error:'请求内容过长'},413)}}chunks.push(value)}}finally{reader.releaseLock()}
+      raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size))
+    }else raw=await request.text()
+    if (Buffer.byteLength(raw, 'utf8') > limit) return { error: json({ error: '请求内容过长' }, 413) }
     body = JSON.parse(raw)
+    if(profileImageUpload&&body?.action!=='upload_profile_image')return {error:json({error:'无效图片上传操作'},400)}
   } catch {
     return { error: json({ error: 'JSON 格式错误' }, 400) }
   }
   return { body }
 }
 
-export async function writeContext(request, { dynamicInstallation = false, allowInitializationCheck = false, bindActor = false } = {}) {
-  const parsed = await writeRequestBody(request)
+export async function writeContext(request, { dynamicInstallation = false, allowInitializationCheck = false, bindActor = false,profileImageUpload=false } = {}) {
+  const parsed = await writeRequestBody(request,{profileImageUpload})
   if (parsed.error) return parsed
   const { body } = parsed
   if (!body || typeof body !== 'object' || Array.isArray(body) ||

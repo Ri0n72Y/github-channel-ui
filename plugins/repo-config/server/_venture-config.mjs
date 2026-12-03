@@ -10,6 +10,7 @@ import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
 import { parseVentureConfig, parseVentureDocument, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
 import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
+import {profileView,writeProfileFile,readProfileRoot,readProfileFile} from './_profile-files.mjs'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
 
 const GH = 'https://api.github.com'
@@ -199,7 +200,7 @@ export async function capability(args,actor,current){
   const profileOnly=current.state==='profile_only'
   return {state:'ready',user:actor.user,branch:current.branch,branchHead:current.headSha,
     protectedBranch,canSaveConfig:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
-    canInitialize:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
+    canInitialize:actor.userPermissions.admin&&actor.appPermissions.issues==='write'&&actor.appPermissions.contents==='write'&&(!protectedBranch||actor.appPermissions.pull_requests==='write'),
     canPublish:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write',
     canCreateLabels:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write',
     canRemoveLabels:!profileOnly&&actor.userPermissions.admin&&actor.appPermissions.issues==='write',
@@ -215,13 +216,15 @@ export async function requireSourceIssue(args,number,{open=false}={}){
     deny('运营 Issue 不存在、未锁定或不可发布',409,'source_invalid')
   return found.issue
 }
-async function readLegacy(args){
+const canStart=source=>['config_missing','profile_only'].includes(source.state)
+const inheritedProfile=source=>{if(source?.state!=='profile_only')return {};const {version,kind,...fields}=source.config;return fields}
+async function readLegacy(args,current){
   const base=pathFor(args.owner,args.repo)
   const branch=await githubRequest(args.fetcher,args.token,base+'/branches/main',{},true)
   if(!branch){
     const source=await currentSource(args)
     if(source.branch==='main')deny('main 无法读取，禁止静默忽略历史配置',409)
-    return {data:{team:[]},importId:digest(['main_missing']),source:'main_missing'}
+    return {data:{team:[]},importId:digest(current?.state==='profile_only'?['main_missing',current.headSha,current.fileSha,current.config]:['main_missing']),source:'main_missing'}
   }
   const head=branch.data?.commit?.sha
   if(branch.data?.name!=='main'||!SHA.test(head||''))deny('旧 main 无法核验',409)
@@ -235,8 +238,8 @@ async function readLegacy(args){
   let data
   try{data=previewVentureImport(values[0].text,values[1].text)}catch(error){deny(error.message,422,'invalid_import')}
   // Preflight the entire merged document before creating any Issue.
-  try{serializeVentureConfig({version:2,updates:Number.MAX_SAFE_INTEGER,...data},args.owner,args.repo)}catch(error){deny(error.message,422,'invalid_import')}
-  return {data,importId:digest(values.map(x=>x.sha)),source:'main',headSha:head}
+  try{serializeVentureConfig({version:2,updates:Number.MAX_SAFE_INTEGER,...data,...inheritedProfile(current)},args.owner,args.repo)}catch(error){deny(error.message,422,'invalid_import')}
+  return {data,importId:digest(current?.state==='profile_only'?[values.map(x=>x.sha),current.headSha,current.fileSha,current.config]:values.map(x=>x.sha)),source:'main',headSha:head}
 }
 async function readWorkFile(args,branch){
   const base=pathFor(args.owner,args.repo)
@@ -245,7 +248,7 @@ async function readWorkFile(args,branch){
   const file=await githubRequest(args.fetcher,args.token,base+CONFIG_PATH+'?ref='+selected.commit.sha,{},true)
   if(!file)return {headSha:selected.commit.sha,fileSha:null,text:null}
   const text=file.data?.path===VENTURE_FILE?decodeConfigFile(file.data):null
-  if(text===null||parseVentureConfig(text,args.owner,args.repo).state!=='ready')deny('维护配置无法核验',409)
+  if(text===null||!['ready','profile_only'].includes(parseVentureDocument(text,args.owner,args.repo).state))deny('维护配置无法核验',409)
   return {headSha:selected.commit.sha,fileSha:file.data.sha,text}
 }
 async function putVenture(args,branch,current,text,{writeToken=args.token,message='chore(venture): maintain venture.config.yaml (Requested by @'+args.requestedBy+')'}={}){
@@ -273,21 +276,21 @@ async function existingPR(args,branch,work){
     result.data.length&&!safePR(result.data[0],args,branch,work))deny('已有维护 PR 无法核验',409)
   return result.data[0]||null
 }
-export async function saveVenture(args,actor,cap,current,text,{writeToken=args.token,message}={}){
-  if(!cap.canSaveConfig)deny('缺少 Venture 配置维护权限',403,'permission_denied')
+export async function saveVenture(args,actor,cap,current,text,{writeToken=args.token,message,initializing=false,profilePatch=false}={}){
+  if(!(initializing?cap.canInitialize:cap.canSaveConfig))deny('缺少 Venture 配置维护权限',403,'permission_denied')
   const freshActor=await inspectActor(args)
   if(freshActor.user.id!==actor.user.id||freshActor.repositoryId!==actor.repositoryId||freshActor.installationId!==actor.installationId)deny('操作者或安装授权已变化',403,'actor_changed')
   actor=freshActor
   const parsed=parseVentureConfig(text,args.owner,args.repo)
   if(parsed.state!=='ready')deny('Venture 配置无效：'+parsed.error,422,'invalid_config')
-  await requireSourceIssue(args,parsed.config.updates)
+  if(!profilePatch)await requireSourceIssue(args,parsed.config.updates)
   const latest=await currentSource({...args,actor})
   if(latest.branch!==current.branch||latest.headSha!==current.headSha||latest.fileSha!==current.fileSha)
     deny('Venture 配置已变化',409,'stale_preview')
   if(latest.config?.version===2&&parsed.config.version!==2)deny('不允许将已生效的 Venture v2 降级为 v1',422,'invalid_config')
   const checked=await capability(args,actor,latest)
   if(checked.protectedBranch!==cap.protectedBranch)deny('默认分支保护状态已变化',409,'stale_preview')
-  if(!checked.canSaveConfig)deny('Venture 配置维护权限已变化',403,'permission_denied')
+  if(!(initializing?checked.canInitialize:checked.canSaveConfig))deny('Venture 配置维护权限已变化',403,'permission_denied')
   if(current.configText===text)return {state:'ready',noChanges:true,branch:current.branch,headSha:current.headSha,fileSha:current.fileSha}
   const base=pathFor(args.owner,args.repo)
   args={...args,requestedBy:actor.user.login}
@@ -368,9 +371,14 @@ async function findOperation(args,actor,operation){
   return validateInitIssue({raw:found[0],issue:sourceIssue(found[0],args.owner,args.repo,found[0].number)},args,actor,operation)
 }
 async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
-  if(current.state!=='config_missing'||!cap.canInitialize)deny('Venture 已存在或缺少初始化权限',403,'permission_denied')
+  if(!canStart(current)||!cap.canInitialize)deny('Venture 已存在或缺少初始化权限',403,'permission_denied')
   if(typeof body.operation!=='string'||OP.exec(body.operation)?.[0]!==body.operation)deny('初始化标识无效')
-  const imported=await readLegacy({...args,actor})
+  if(current.state==='profile_only'){
+    const root=await readProfileRoot(args,actor,{get:githubRequest,target:targetState,branch:current.branch,expectedHead:current.headSha})
+    const file=await readProfileFile(args,root,VENTURE_FILE,githubRequest,{text:true})
+    if(file.sha!==current.fileSha||file.text!==current.configText)deny('资料来源已变化',409,'stale_preview')
+  }
+  const imported=await readLegacy({...args,actor},current)
   if(!(checkOnly&&body.reconcileOnly===true)&&body.importId!==imported.importId)deny('历史数据已变化，请重新核对迁移预览',409,'stale_preview')
   const operation=body.operation
   args={...args,branch:current.branch}
@@ -381,7 +389,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const verified=await inspectActor(args)
     const latest=await currentSource({...args,actor:verified});assertBase(body,latest)
     const fresh=await capability(args,verified,latest)
-    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||latest.state!=='config_missing'||!fresh.canInitialize)deny('核查期间授权或来源已变化',409,'stale_preview')
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!canStart(latest)||!fresh.canInitialize)deny('核查期间授权或来源已变化',409,'stale_preview')
     if(!found)return {state:'operation_not_found',operation,outcomeUnknown:true}
     const exact=validateInitIssue(await inspectIssue(args,found.number),args,actor,operation)
     if(exact.id!==found.id)deny('原运营 Issue 已变化',409,'source_invalid')
@@ -425,11 +433,11 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const locked=validateInitIssue(await inspectIssue(args,issue.number),args,actor,operation)
     if(!locked.locked)throw Error('运营 Issue 锁定尚未确认')
     const now=await currentSource({...args,actor});assertBase(body,now)
-    if(now.state!=='config_missing')throw Error('已有 Venture 配置，禁止覆盖')
-    const importedNow=await readLegacy({...args,actor})
+    if(!canStart(now)||now.state!==current.state)throw Error('已有 Venture 配置或资料变化，禁止覆盖')
+    const importedNow=await readLegacy({...args,actor},now)
     if(importedNow.importId!==imported.importId)throw Error('历史数据已变化，请重新预览')
-    const text=serializeVentureConfig({version:2,updates:issue.number,...imported.data},args.owner,args.repo)
-    return {...await saveVenture(args,actor,cap,now,text),...confirmed}
+    const text=serializeVentureConfig({version:2,updates:issue.number,...imported.data,...inheritedProfile(now)},args.owner,args.repo)
+    return {...await saveVenture(args,actor,cap,now,text,{initializing:true}),...confirmed}
   }catch(error){return {state:'partial_failure',error:error.message,...confirmed,outcomeUnknown:true}}
 }
 async function publish(args,body,actor,cap,current){
@@ -635,13 +643,17 @@ export function createVentureConfigHandler(deps={}){
         if(query.has('branch'))deny('配置只使用实际默认分支',400,'invalid_target')
         const {owner,repo}=paramsFor(request),view=query.get('view')||'summary'
         const args={owner,repo,fetcher,resolve}
-        if(!['summary','venture','import','capability'].includes(view))deny('未知配置入口')
+        if(!['summary','venture','import','capability','profile'].includes(view))deny('未知配置入口')
         let session
         try{session=sessionFn(request)}catch{}
         if(!session?.token)deny('请先登录后管理项目设置',401,'unauthenticated')
         const privateArgs={...args,token:session.token}
         const actor=await inspectActor(privateArgs)
         if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
+        if(view==='profile'){
+          if(deps.publication||query.getAll('actorId').length!==1||Number(query.get('actorId'))!==actor.user.id||[...query.keys()].some(k=>!['owner','repo','view','actorId','__lc_route'].includes(k)||query.getAll(k).length!==1))deny('资料请求身份无效',403,'actor_changed')
+          return reply(await profileView(privateArgs,actor,{get:githubRequest,target:targetState,rules:readBranchRules}),200,{repositoryAccess:'installed'})
+        }
         const access=await accessFactory({owner,repo,permissions:['contents','issues']})
         if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')
         if(view==='summary')return reply(await summary(args,access,read),200,access)
@@ -652,20 +664,29 @@ export function createVentureConfigHandler(deps={}){
           const current=await currentSource({...privateArgs,actor})
           if(current.branch!==snapshot.branch||current.headSha!==snapshot.headSha||current.fileSha!==snapshot.fileSha)deny('配置版本已变化，请刷新',409)
           cap=await capability(privateArgs,actor,current)
-          if(view==='import'&&current.state==='config_missing'&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor})
+          if(view==='import'&&canStart(current)&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor},current)
+          if(current.branch!=='main')cap.canSaveConfig=false
         }catch(error){cap={state:error.state||'error',...readFailureDetails(error),canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
         return reply({...snapshot,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)
-      const context=await contextFn(request,{dynamicInstallation:true,allowInitializationCheck:!deps.publication})
+      const query=new URL(request.url).searchParams
+      const upload=query.has('upload')
+      if(upload&&(deps.publication||query.getAll('upload').length!==1||query.get('upload')!=='profile_image'||[...query.keys()].some(k=>!['upload','__lc_route'].includes(k)||query.getAll(k).length!==1)))deny('无效图片上传入口',400,'rejected')
+      const context=await contextFn(request,{dynamicInstallation:true,allowInitializationCheck:!deps.publication,profileImageUpload:upload})
       if(context.error){const data=await context.error.clone().json();if(typeof data.state==='string'&&data.state.startsWith('account_installation_'))return context.error;return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
       let {body}=context
       const {token}=context
-      const actions=deps.publication?['publish_update','edit_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize']
-      if(!actions.includes(body.action))deny('未知 Venture 操作')
+      const actions=deps.publication?['publish_update','edit_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize','save_profile','save_readme','upload_profile_image']
+      if(!actions.includes(body.action)||upload!==(body.action==='upload_profile_image'))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve,personalActor:context.personalActor,readOnlyCheck:body.action==='check_initialize'&&!deps.publication}
       const actor=await inspectActor(args);scope(body,actor)
       if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
+      if(['save_profile','save_readme','upload_profile_image'].includes(body.action)){
+        const result=await writeProfileFile(args,actor,body,{get:githubRequest,target:targetState,rules:readBranchRules,inspect:inspectActor,invalidate:invalidateSource,
+          saveProtected:async(current,text)=>saveVenture(args,actor,{canSaveConfig:true,protectedBranch:true},current,text,{profilePatch:true})})
+        return configResult(args,result)
+      }
       const current=await currentSource({...args,actor})
       if(body.reconcileOnly!==undefined){
         // A read-only check may start from the original actor/branch/operation record.
@@ -683,6 +704,7 @@ export function createVentureConfigHandler(deps={}){
       if(body.action==='publish_update')return reply(await publish(args,body,actor,cap,current))
       if(body.action==='edit_update')return reply(await editUpdate(args,body,actor,cap,current))
       if(body.action==='sync_labels')return reply(await syncChannel(args,body,actor,cap,current))
+      if(current.branch!=='main')deny('当前默认分支不是 main，暂不能保存设置',409,'invalid_target')
       if(current.state!=='ready'||typeof body.content!=='string'||Buffer.byteLength(body.content,'utf8')>VENTURE_LIMIT)deny('当前 Venture 不可编辑',422,'invalid_config')
       return configResult(args,await saveVenture(args,actor,cap,current,body.content))
     }catch(error){return failure(error)}

@@ -47,10 +47,10 @@ function actorEntries(options = {}) {
         contents: 'write', issues: 'write', pull_requests: 'write',
       },
     }),
-    [BASE + '/branches/develop']: () => respond(200, {
-      name: 'develop', protected: options.protected !== false, commit: { sha: HEAD },
+    [BASE + '/branches/'+(options.defaultBranch??'develop')]: () => respond(200, {
+      name: options.defaultBranch??'develop', protected: options.protected !== false, commit: { sha: HEAD },
     }),
-    [BASE + '/rules/branches/develop']: () => respond(200, options.mainRules || []),
+    [BASE + '/rules/branches/'+(options.defaultBranch??'develop')]: () => respond(200, options.mainRules || []),
   }
 }
 
@@ -75,7 +75,7 @@ function mockFetcher(options = {}) {
     const method = (init.method || 'GET').toUpperCase()
     const authorization = init.headers?.Authorization
     calls.push({ path, method, authorization, body: init.body || null })
-    if (path === BASE + '/branches/develop' && method === 'GET') {
+    if (path === BASE + '/branches/'+(options.defaultBranch??'develop') && method === 'GET') {
       if(options.missingDefaultBranch)return respond(404,{message:'Branch not found'})
       if (options.failMainAfterLabelCreate && createdLabelsCount > 0) {
         return respond(429, { message: 'rate limited' }, { 'retry-after': '60' })
@@ -94,7 +94,7 @@ function mockFetcher(options = {}) {
     if(path==='/users/fixture-operator/installation'){assert.equal(method,'GET');http.assertApp(authorization);return respond(options.personalStatus??200,{id:71,account:{id:7,login:'fixture-operator',type:'User'},suspended_at:null})}
     if (path === '/user' || path.startsWith('/user/installations/') ||
         path === '/app/installations/17' ||
-        path === BASE + '/rules/branches/develop') {
+        path === BASE + '/rules/branches/'+(options.defaultBranch??'develop')) {
       const value = actorEntries(options)[path]
       if (path==='/user' || path.startsWith('/user/installations/')) {
         assert.equal(authorization,'Bearer user-oauth-token')
@@ -103,7 +103,7 @@ function mockFetcher(options = {}) {
       if(path==='/app/installations/17')http.assertApp(authorization)
       if (value) return value()
     }
-    if (path === BASE) return respond(200, { id:10, private: false, full_name: OWNER + '/' + REPO, default_branch:'develop', owner:{login:OWNER,type:'User'} })
+    if (path === BASE) return respond(200, { id:10, private: false, full_name: OWNER + '/' + REPO, default_branch:options.defaultBranch??'develop', owner:{login:OWNER,type:'User'} })
     if (path === BASE+'/installation') {
       http.assertApp(authorization)
       return respond(options.revoked?404:200,{id:17,account:{login:OWNER},suspended_at:null})
@@ -118,8 +118,8 @@ function mockFetcher(options = {}) {
       return branches.has(name) && !options.newBranchRulesUnavailable ?
         respond(200, []) : respond(404, {})
     }
-    if (path === BASE + '/branches/develop') {
-      return respond(200, { name: 'develop', protected: options.protected !== false,
+    if (path === BASE + '/branches/'+(options.defaultBranch??'develop')) {
+      return respond(200, { name: options.defaultBranch??'develop', protected: options.protected !== false,
         commit: { sha: mainHead } })
     }
     if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
@@ -151,8 +151,8 @@ function mockFetcher(options = {}) {
     if (path === BASE + '/contents/venture.config.yaml' && method === 'PUT') {
       const body = JSON.parse(init.body)
       const next = Buffer.from(body.content, 'base64').toString('utf8')
-      if(mainContent===null&&body.branch==='develop')assert.equal(body.sha,undefined)
-      if (body.branch === 'develop') {
+      if(mainContent===null&&body.branch===(options.defaultBranch??'develop'))assert.equal(body.sha,undefined)
+      if (body.branch === (options.defaultBranch??'develop')) {
         mainContent = next; mainFileSha = NEW_FILE_SHA; mainHead = COMMIT_SHA
       } else {
         const entry = branches.get(body.branch)
@@ -239,6 +239,7 @@ const writes = calls => calls.filter(call=>call.method!=='GET' && !call.path.end
 
 const savePayload={owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,
  content:NEXT_CONFIG,expectedHeadSha:HEAD,expectedFileSha:FILE_SHA}
+const mainSavePayload={...savePayload,branch:'main'}
 const submit=(mock,payload,options)=>createRepoConfigHandler({fetcher:mock.fetcher})
  .fetch(http.post('/api/repo-config',payload,options))
 function checkWrites(mock,expected){
@@ -249,15 +250,15 @@ function checkWrites(mock,expected){
 }
 
 test('Config saves exactly the reviewed bytes to unprotected actual default branch and verifies the committed version', async () => {
-  const mock=mockFetcher({protected:false}),invalidations=[]
+  const mock=mockFetcher({defaultBranch:'main',protected:false}),invalidations=[]
   const handler=createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)})
   const response=await handler.fetch(http.post('/api/repo-config',{
-    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:NEXT_CONFIG,
+    owner:OWNER,repo:REPO,action:'save_config',branch:'main',actorId:7,confirmed:true,content:NEXT_CONFIG,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
   }))
   assert.equal(response.status,200)
   assert.deepEqual(await response.json(),{state:'sync_pending',commitSha:COMMIT_SHA,
-    fileSha:NEW_FILE_SHA,branch:'develop',headSha:COMMIT_SHA,requestedBy:'fixture-operator'})
+    fileSha:NEW_FILE_SHA,branch:'main',headSha:COMMIT_SHA,requestedBy:'fixture-operator'})
   assert.equal(mock.getMainContent(),NEXT_CONFIG)
   assert.equal(mock.getMainHead(),COMMIT_SHA)
   assert.deepEqual(invalidations,[[OWNER,REPO]])
@@ -265,21 +266,21 @@ test('Config saves exactly the reviewed bytes to unprotected actual default bran
   assert.equal(put.method,'PUT')
   assert.equal(put.path,BASE+'/contents/venture.config.yaml')
   const body=JSON.parse(put.body)
-  assert.equal(body.branch,'develop')
+  assert.equal(body.branch,'main')
   assert.equal(body.sha,FILE_SHA)
   assert.equal(Buffer.from(body.content,'base64').toString('utf8'),NEXT_CONFIG)
   assert.match(body.message,/@fixture-operator/)
   const after=mock.calls.slice(mock.calls.indexOf(put)+1)
-  assert.ok(after.some(call=>call.method==='GET'&&call.path===BASE+'/branches/develop'))
+  assert.ok(after.some(call=>call.method==='GET'&&call.path===BASE+'/branches/main'))
   assert.ok(after.some(call=>call.method==='GET'&&call.path===put.path))
 })
 
 test('Config protected actual default branch receives only a reviewed PR with the exact maintenance branch and content', async () => {
   const next=NEXT_CONFIG.replace('version: 1','version: 2')+'banner: https://cdn.example.test/render?width=1200#banner\ncover: http://cdn.example.test/portrait?id=42\n'
-  const mock=mockFetcher(),invalidations=[]
+  const mock=mockFetcher({defaultBranch:'main'}),invalidations=[]
   const handler=createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)})
   const response=await handler.fetch(http.post('/api/repo-config',{
-    owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:next,
+    owner:OWNER,repo:REPO,action:'save_config',branch:'main',actorId:7,confirmed:true,content:next,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
   }))
   const data=await response.json()
@@ -301,7 +302,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
   assert.deepEqual([pr.method,pr.path],['POST',BASE+'/pulls'])
   const opened=JSON.parse(pr.body)
   assert.equal(opened.head,data.branch)
-  assert.equal(opened.base,'develop')
+  assert.equal(opened.base,'main')
   assert.equal(opened.draft,false)
   assert.match(opened.body,/@fixture-operator/)
   assert.equal(mock.getMainContent(),CONFIG)
@@ -366,18 +367,18 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
   [{},{expectedHeadSha:'0'.repeat(40)},{},409,'stale_preview'],
   [{},{expectedFileSha:'0'.repeat(40)},{},409,'stale_preview'],
  ]){
-  const mock=mockFetcher(options)
-  const response=await submit(mock,{...savePayload,...changes},requestOptions)
+  const mock=mockFetcher({...options,defaultBranch:'main'})
+  const response=await submit(mock,{...mainSavePayload,...changes},requestOptions)
   assert.equal(response.status,status,JSON.stringify([options,changes]))
   if(state)assert.equal((await response.json()).state,state)
   assert.deepEqual(writes(mock.calls),[])
   assert.equal(mock.getMainContent(),CONFIG)
   assert.equal(mock.getMainHead(),HEAD)
  }
- const v2=mockFetcher({content:CONFIG.replace('version: 1','version: 2')})
- const downgrade=await submit(v2,savePayload)
+ const v2=mockFetcher({defaultBranch:'main',content:CONFIG.replace('version: 1','version: 2')})
+ const downgrade=await submit(v2,mainSavePayload)
  assert.equal(downgrade.status,422);assert.equal((await downgrade.json()).state,'invalid_config');assert.deepEqual(writes(v2.calls),[])
- const mock=mockFetcher()
+ const mock=mockFetcher({defaultBranch:'main'})
  const response=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest(
   'https://example.test/api/repo-config?owner=octocat&repo=demo&branch=feature'))
  assert.equal(response.status,400)
@@ -386,9 +387,9 @@ test('Config refuses unauthorized targets or stale reviewed content before any m
 })
 
 test('protected Config refuses a missing maintenance Ruleset after creating a ref, without PUT', async () => {
-  const mock = mockFetcher({ newBranchRulesUnavailable: true })
+  const mock = mockFetcher({defaultBranch:'main', newBranchRulesUnavailable: true })
   const payload = {
-    owner: OWNER, repo: REPO, action: 'save_config', branch: 'develop',actorId:7,confirmed:true,
+    owner: OWNER, repo: REPO, action: 'save_config', branch: 'main',actorId:7,confirmed:true,
     content: NEXT_CONFIG, expectedHeadSha: HEAD, expectedFileSha: FILE_SHA,
   }
   const handler = createRepoConfigHandler({
@@ -470,10 +471,10 @@ test('Label sync verification failure after a deletion batch preserves every con
 
 test('a committed Config that cannot be read back retains its evidence and cannot be reported as verified',async()=>{
  for(const protectedBranch of [false,true]){
-  const mock=mockFetcher({protected:protectedBranch,
+  const mock=mockFetcher({defaultBranch:'main',protected:protectedBranch,
    ...(protectedBranch?{failBranchVerification:true}:{failDirectVerification:true})})
   const invalidations=[]
-  const response=await createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)}).fetch(http.post('/api/repo-config',savePayload)),data=await response.json()
+  const response=await createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)}).fetch(http.post('/api/repo-config',mainSavePayload)),data=await response.json()
   assert.equal(response.status,200)
   assert.equal(data.state,'partial_failure')
   assert.deepEqual(invalidations,[[OWNER,REPO]])
@@ -498,9 +499,9 @@ test('a committed Config that cannot be read back retains its evidence and canno
 })
 
 test('Venture forbids legacy status writes and arbitrary sync branches at the real endpoint',async()=>{
- for(const changes of [{action:'save_config',content:'namespaces:\n  status: [done]\n'},{branch:'main'},{actorId:8},{confirmed:false},{action:'sync_status'}]){
-  const mock=mockFetcher({protected:false})
-  const res=await submit(mock,{...savePayload,...changes})
+ for(const changes of [{action:'save_config',content:'namespaces:\n  status: [done]\n'},{branch:'develop'},{actorId:8},{confirmed:false},{action:'sync_status'}]){
+  const mock=mockFetcher({defaultBranch:'main',protected:false})
+  const res=await submit(mock,{...mainSavePayload,...changes})
   assert.ok(res.status>=400,await res.clone().text())
   assert.deepEqual(writes(mock.calls),[])
  }
@@ -680,3 +681,5 @@ test('personal installation gate rejects all Venture mutations and management ca
   const response=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=capability',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}));assert.equal((await response.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/fixture-operator/installation'])
  }
 })
+
+test('user-visible configuration save refuses non-main default without mutation',async()=>{const mock=mockFetcher({protected:false});const r=await submit(mock,savePayload);assert.equal(r.status,409);assert.equal((await r.json()).state,'invalid_target');assert.deepEqual(writes(mock.calls),[])})

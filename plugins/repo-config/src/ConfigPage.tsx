@@ -69,6 +69,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const cap=context&&snapshot?.repositoryAccess==='installed'?snapshot.capability:undefined
   const blocked=loading||writes.pending||!writes.ready||!context||!cap
   const init=writes.records['venture-init']
+  const canStart=snapshot?.state==='config_missing'||snapshot?.state==='profile_only'
   const anyLock=kinds.some(k=>locked(writes.records[k]))
   const effective=parseVentureConfig(snapshot?.configText??null,owner,repo)
   let prepared:ReturnType<typeof prepareSettingsDraft>|null=null,validationError=''
@@ -97,7 +98,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     setError('');setRevision(n=>n+1)
   }
   async function previewImport(){
-    if(blocked||cap?.canInitialize!==true||importLoading||snapshot?.state!=='config_missing')return
+    if(blocked||cap?.canInitialize!==true||importLoading||!canStart)return
     const abort=new AbortController();importAbort.current?.abort();importAbort.current=abort;setImportLoading(true);setChecked(null);setError('')
     try{
       const next=await api.get(owner,repo,abort.signal,'import',writes.actor??undefined)
@@ -108,7 +109,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     finally{if(!abort.signal.aborted)setImportLoading(false)}
   }
   const originalBranch=init?.defaultBranch
-  const canCheck=!blocked&&snapshot?.state==='config_missing'&&cap?.canInitialize===true&&init?.state==='pending'&&!!init.operation&&!init.issueNumber&&originalBranch===context?.branch&&!!imported?.importPreview&&!locked(writes.records['venture-config'])&&!locked(writes.records['venture-channel-sync'])
+  const canCheck=!blocked&&canStart&&cap?.canInitialize===true&&init?.state==='pending'&&!!init.operation&&!init.issueNumber&&originalBranch===context?.branch&&!!imported?.importPreview&&!locked(writes.records['venture-config'])&&!locked(writes.records['venture-channel-sync'])
   const canRelease=canCheck&&checked?.operation===init?.operation&&checked?.actor===writes.actor&&checked?.branch===context?.branch&&checked?.head===context?.expectedHeadSha
   async function checkOriginal(){
     if(!canCheck||!init?.operation||!context||!imported?.importPreview)return
@@ -154,7 +155,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     if(kind==='venture-config'&&!canSave||kind==='venture-channel-sync'&&!(createOnlyChannel?canCreateOnly(createOnlyChannel):canSync))return
     let operation:string|undefined,issueNumber:number|undefined
     if(kind==='venture-init'){
-      if(!imported?.importPreview||cap?.canInitialize!==true||snapshot.state!=='config_missing'||locked(writes.records['venture-config'])||locked(writes.records['venture-channel-sync']))return
+      if(!imported?.importPreview||cap?.canInitialize!==true||!canStart||locked(writes.records['venture-config'])||locked(writes.records['venture-channel-sync']))return
       if(resume){
         if(init?.state!=='pending'||!init.operation||originalBranch!==context.branch)return
         operation=init.operation;issueNumber=init.issueNumber??(issue.trim()?Number(issue):undefined)
@@ -215,7 +216,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {snapshot&&['source_invalid','source_unlocked'].includes(snapshot.state)&&<div role="alert"><p>{snapshot.state==='source_invalid'?'动态发布位置无法确认。':'动态发布位置尚未满足发布条件。'}请 <a href={github} target="_blank" rel="noreferrer">在 GitHub 检查设置与运营记录</a>，修复后重新读取。</p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}
     {snapshot?.state==='label_conflict'&&<div role="alert"><p>频道设置存在冲突。 <a href={github+'/labels'} target="_blank" rel="noreferrer">在 GitHub 核查频道</a></p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}
     {snapshot?.state==='invalid_config'&&<div className={styles.warningPanel}><p role="alert">项目设置格式有误。请由有权限的维护者在 GitHub 按分支保护规则修复后重新读取。{snapshot.headSha&&/^[a-f\d]{40}$/i.test(snapshot.headSha)&&<a href={github+'/blob/'+snapshot.headSha+'/venture.config.yaml'} target="_blank" rel="noreferrer">查看实际默认分支的配置文件</a>}</p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}
-    {snapshot?.state==='config_missing'&&<>
+    {canStart&&<>
       <p>开通后可以管理团队、发布项目动态和设置讨论频道。</p>
       {init?.state==='pending'&&<p role="status">{init.issueNumber?'项目动态发布位置已建立，开通尚未完成。':'创建结果尚未确认，请核查原操作。'}</p>}
       {!imported&&cap?.canInitialize===true&&(!anyLock||init?.state==='pending')&&<button disabled={blocked||importLoading} onClick={()=>void previewImport()}>{importLoading?'正在读取…':init?.state==='pending'?'读取开通核查资料':'开通项目互动'}</button>}
