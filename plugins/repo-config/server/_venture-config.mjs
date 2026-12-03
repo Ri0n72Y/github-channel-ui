@@ -1,3 +1,4 @@
+import {topicSourceStore} from '../../topic-page/server/_topic-source.mjs'
 import { randomBytes, createHash } from 'node:crypto'
 import { readSession, oauthCredentials, seal, unseal } from '../../github-access/server/_oauth.mjs'
 import { resolveInstalledRepository, isGitHubRateLimited, rateLimitHeaders, ProbeError, requirePersonalInstallation, assertSamePersonalActor } from '../../github-access/server/_installation-probe.mjs'
@@ -576,6 +577,11 @@ export function createVentureConfigHandler(deps={}){
     if(access.repositoryAccess==='unconfirmed'&&path===pathFor(access.owner,access.repo))return {data:access.repository,link:''}
     return githubRequest(fetcher,access.token,path,{headers},missing)
   })
+  const invalidateSource=deps.invalidateTopicSource??topicSourceStore.invalidate
+  const configResult=(args,result)=>{
+    if(result.state==='sync_pending'||result.state==='partial_failure'&&result.outcomeUnknown===true)invalidateSource(args.owner,args.repo)
+    return reply(result)
+  }
   return {async fetch(request){
     try{
       if(request.method==='GET'){
@@ -624,11 +630,14 @@ export function createVentureConfigHandler(deps={}){
       }
       assertBase(body,current)
       const cap=await capability(args,actor,current)
-      if(['initialize','resume_initialize','check_initialize'].includes(body.action))return reply(await initialize(args,body,actor,cap,current,body.action==='resume_initialize',body.action==='check_initialize'))
+      if(['initialize','resume_initialize','check_initialize'].includes(body.action)){
+        const result=await initialize(args,body,actor,cap,current,body.action==='resume_initialize',body.action==='check_initialize')
+        return body.action==='check_initialize'?reply(result):configResult(args,result)
+      }
       if(body.action==='publish_update')return reply(await publish(args,body,actor,cap,current))
       if(body.action==='sync_labels')return reply(await syncChannel(args,body,actor,cap,current))
       if(current.state!=='ready'||typeof body.content!=='string'||Buffer.byteLength(body.content,'utf8')>VENTURE_LIMIT)deny('当前 Venture 不可编辑',422,'invalid_config')
-      return reply(await saveVenture(args,actor,cap,current,body.content))
+      return configResult(args,await saveVenture(args,actor,cap,current,body.content))
     }catch(error){return failure(error)}
   }}
 }
