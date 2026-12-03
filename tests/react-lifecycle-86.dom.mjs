@@ -3375,7 +3375,8 @@ test('registered Venture edit uses original author and version, media input and 
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const url='https://github.com/sample/repo/issues/12',t0='2026-11-30T00:00:00Z',t1='2026-11-30T00:00:01Z',t2='2026-11-30T00:00:02Z'
  const image='![photo](https://cdn.example.test/p.png)',video='@[video](https://cdn.example.test/v.mp4)'
- const item=(id,authorId,body,updatedAt=t0)=>({id,body,author:'operator',...(authorId===undefined?{}:{authorId}),createdAt:t0,updatedAt,url:url+'#issuecomment-'+id})
+ const avatar='https://avatars.githubusercontent.com/u/123?v=4'
+ const item=(id,authorId,body,updatedAt=t0)=>({id,body,author:'operator',...(authorId===undefined?{}:{authorId}),authorAvatarUrl:id===77?avatar:'https://evil.test/avatar.png',createdAt:t0,updatedAt,url:url+'#issuecomment-'+id})
  let actor=123,mode='stale',rows=[item(77,123,'Original\n\n'+image),item(78,999,'Other actor with same login'),item(79,123,'Independent comment'),item(80,undefined,'Unverified author')],posts=[],feedReads=0,late
  const request=async(address,init={})=>{
   const u=new URL(address,'https://local.test')
@@ -3404,12 +3405,21 @@ test('registered Venture edit uses original author and version, media input and 
  const click=(root,label)=>act(async()=>buttonWith(root,label).click())
  try{
   await flush()
-  assert.ok(card(77)&&card(79));assert.ok(buttonWith(card(77),'编辑动态'));assert.ok(buttonWith(card(79),'编辑动态'))
-  assert.ok(![...card(78).querySelectorAll('button')].some(b=>b.textContent==='编辑动态'))
-  assert.ok(![...card(80).querySelectorAll('button')].some(b=>b.textContent==='编辑动态'))
-  const reads=feedReads;await click(card(77),'编辑动态');assert.equal(feedReads,reads)
+  const menu=id=>card(id).querySelector('button[aria-label="动态操作"]')
+  const openEdit=async id=>{await act(async()=>menu(id).click());await click(card(id),'编辑动态')}
+  assert.ok(card(77)&&card(79));assert.ok(menu(77));assert.ok(menu(79));assert.equal(menu(78),null);assert.equal(menu(80),null)
+  const img=card(77).querySelector('img[src="'+avatar+'"]');assert.ok(img);assert.equal(img.getAttribute('referrerpolicy'),'no-referrer')
+  assert.equal(card(78).querySelector('img'),null)
+  await act(async()=>img.dispatchEvent(new Event('error')));assert.equal(card(77).querySelector('img[src="'+avatar+'"]'),null)
+  assert.equal(app.host.querySelector('#venture-update-content').placeholder,'分享项目进展…')
+  const reads=feedReads
+  await act(async()=>menu(77).click());assert.equal(menu(77).getAttribute('aria-expanded'),'true')
+  assert.equal(document.activeElement,buttonWith(card(77),'编辑动态'))
+  await act(async()=>document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
+  assert.equal(menu(77).getAttribute('aria-expanded'),'false');assert.equal(document.activeElement,menu(77))
+  await openEdit(77);assert.equal(feedReads,reads)
   const area=()=>editor().querySelector('textarea'),save=()=>editor().querySelector('button[type="submit"]')
-  assert.equal(area().value,rows[0].body)
+  assert.equal(area().value,rows[0].body);assert.equal(document.activeElement,area())
   await act(async()=>input(area(),rows[0].body+'\n'+video));assert.equal(save().disabled,true);await submit();assert.equal(posts.length,0)
   await act(async()=>input(area(),rows[0].body))
   assert.equal(editor().querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]').target,'_blank')
@@ -3427,11 +3437,11 @@ test('registered Venture edit uses original author and version, media input and 
   await submit();assert.equal(posts.length,2)
   assert.ok(app.host.querySelector('#venture-update-content'),'publish lock is independent')
   await app.close();app=await open();await flush()
-  assert.ok(buttonWith(card(77),'已核查，解除该条编辑锁'));assert.ok(buttonWith(card(79),'编辑动态'));assert.equal(posts.length,2)
+  assert.ok(buttonWith(card(77),'已核查，解除该条编辑锁'));assert.ok(menu(79));assert.equal(posts.length,2)
   await click(card(77),'已核查，解除该条编辑锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,2)
-  await click(card(77),'编辑动态');await act(async()=>input(area(),'Confirmed edit\n\n'+image));mode='success';await submit();await flush()
+  await openEdit(77);await act(async()=>input(area(),'Confirmed edit\n\n'+image));mode='success';await submit();await flush()
   assert.equal(posts.length,3);assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'});assert.equal(editor(),null);assert.match(app.host.textContent,/动态已编辑/)
-  await click(card(79),'编辑动态')
+  await openEdit(79)
   const independent=app.host.querySelector('form[aria-label="编辑动态 79"]')
   await act(async()=>input(independent.querySelector('textarea'),'actor one secret'));mode='late'
   await act(async()=>independent.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(posts.length,4)

@@ -107,6 +107,8 @@ function CreationEntry({api,fixture=false}:Props){
   const targetLabel=user?user.login+'/'+name:''
   const confirmedHere=unsavedReceipt&&user?.id===unsavedReceipt.owner.id&&user.login.toLowerCase()===unsavedReceipt.owner.login.toLowerCase()?unsavedReceipt:null
   const complete=completed&&completed.entry===activityPath&&user?.id===completed.receipt.owner.id&&user.login.toLowerCase()===completed.receipt.owner.login.toLowerCase()&&session.current.current===user?completed:null
+  const completeTitle=useRef<HTMLElement>(null)
+  useEffect(()=>{if(complete)completeTitle.current?.focus()},[complete?.receipt.id,complete?.entry])
   const locked=Boolean(matching||confirmedHere||activityResult||complete)
   const activityReady=!!activityRoute&&!!source&&source.config?.topic===activityRoute.topic
   const verifiedActivityPath=activityReady&&activityRoute?resourcePath(activityRoute.owner,activityRoute.repo,'topic'):null
@@ -288,8 +290,8 @@ function CreationEntry({api,fixture=false}:Props){
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
         {complete&&<section role="status" aria-label="创建成功" className={styles.notice+' '+styles.confirmed}>
-          <strong>{complete.associated?'项目已创建并成功关联主题':'项目已创建'}</strong><p>{complete.receipt.full_name}</p>
-          <div className={styles.row}><Link to={complete.receipt.path} state={{creationHandoff:true,creationReceiptShown:true}}>打开项目</Link><a href={complete.receipt.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
+          <strong ref={completeTitle} tabIndex={-1}><CheckIcon/> {complete.associated?'项目已创建并成功关联主题':'项目已创建'}</strong><p>{complete.receipt.full_name}</p>
+          <div className={styles.row+' '+styles.successActions}><Link className={styles.primary} to={complete.receipt.path} state={{creationHandoff:true,creationReceiptShown:true}}>打开项目</Link><a href={complete.receipt.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
         </section>}
         {!complete&&activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('')}}>创建其他项目</button></div>}</section>}
         {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}

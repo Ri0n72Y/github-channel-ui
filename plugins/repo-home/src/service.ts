@@ -1,3 +1,4 @@
+import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import {parseProjectReadEvidence,type ProjectReadEvidence} from './project-read-evidence'
 import type { Member } from './domain.mjs'
@@ -23,7 +24,7 @@ export type RepoFeedIssue = { readonly id: number; readonly number: number; read
   readonly title: string; readonly body: string | null; readonly html_url: string;
   readonly updated_at: string; readonly user?: { readonly login: string } | null;
   readonly pull_request?: unknown }
-export type VentureUpdate={id:number;body:string;createdAt:string;updatedAt:string;author:string|null;authorId?:number;url:string}
+export type VentureUpdate={id:number;body:string;createdAt:string;updatedAt:string;author:string|null;authorId?:number;authorAvatarUrl?:string;url:string}
 export type RepoFeedPage = ReadEvidence & { readonly page: number; readonly items: readonly VentureUpdate[];
   readonly hasMore: boolean;state:string;branch?:string;headSha?:string;fileSha?:string|null;issue?:{number:number;locked:boolean;state:string};url?:string }
 export type MemberCapability = { readonly user: { readonly login: string; readonly id: number };
@@ -161,7 +162,7 @@ function parseFeed(value:unknown,owner:string,repo:string):RepoFeedPage{
       (c.author!==null&&typeof c.author!=='string')||(c.authorId!==undefined&&(!Number.isSafeInteger(c.authorId)||Number(c.authorId)<=0||c.author===null))||!safeSource(c.url,new RegExp('^'+number+'#issuecomment-'+c.id+'$')))
       throw repoHomeError('运营评论响应无效',502)
     ids.add(c.id)
-    return {id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,...(typeof c.authorId==='number'?{authorId:c.authorId}:{}),url:c.url}
+    return {id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,...(typeof c.authorId==='number'?{authorId:c.authorId}:{}),...(typeof c.authorId==='number'&&safeGitHubAvatarUrl(c.authorAvatarUrl)?{authorAvatarUrl:safeGitHubAvatarUrl(c.authorAvatarUrl)!}:{}),url:c.url}
   }).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||b.id-a.id)
   return {state:data.state as string,page:1,hasMore:false,items,
     ...(typeof data.branch==='string'?{branch:data.branch}:{}),...(typeof data.headSha==='string'?{headSha:data.headSha}:{}),

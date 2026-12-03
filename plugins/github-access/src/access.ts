@@ -1,3 +1,4 @@
+import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 
 import { browserRequest, readResponse, readScopedResponse, requestState, requestStatus, responseObject, record, type RequestFailure, type RequestFn } from '../../shared/src/browser-http'
@@ -108,7 +109,7 @@ export async function readSessionStatus(signal:AbortSignal,request:RequestFn=bro
 
 
 export type AccountInstallationState='installed'|'not_installed'|'suspended'|'unknown'
-export type AppSession={authenticated:boolean;actor:number|null;installation:AccountInstallationState;actionUrl?:string;retryAfter?:string;reason?:string}
+export type AppSession={authenticated:boolean;actor:number|null;installation:AccountInstallationState;avatarUrl?:string;actionUrl?:string;retryAfter?:string;reason?:string}
 export function parseAppSession(value:unknown):AppSession{
   const body=responseObject(value)
   if(body.authenticated===false)return {authenticated:false,actor:null,installation:'unknown'}
@@ -121,7 +122,8 @@ export function parseAppSession(value:unknown):AppSession{
   const actionUrl=installation==='not_installed'&&action&&/^https:\/\/github\.com\/apps\/[a-z\d-]{1,100}\/installations\/new$/i.test(action)?action:undefined
   const retryAfter=typeof account?.retryAfter==='string'&&/^\d{1,12}$/.test(account.retryAfter)?account.retryAfter:undefined
   const reason=typeof account?.reason==='string'&&['identity_unverified','verification_failed','rate_limited','action_unavailable'].includes(account.reason)?account.reason:undefined
-  return {authenticated:true,actor,installation,...(actionUrl?{actionUrl}:{}),...(retryAfter?{retryAfter}:{}),...(reason?{reason}:{})}
+  const avatarUrl=actor!==null?safeGitHubAvatarUrl(user?.avatarUrl):null
+  return {authenticated:true,actor,installation,...(avatarUrl?{avatarUrl}:{}),...(actionUrl?{actionUrl}:{}),...(retryAfter?{retryAfter}:{}),...(reason?{reason}:{})}
 }
 export async function readAppSession(signal:AbortSignal,request:RequestFn=browserRequest):Promise<AppSession>{
   return parseAppSession(await readSessionPayload(signal,request))

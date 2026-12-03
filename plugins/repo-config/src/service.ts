@@ -1,3 +1,4 @@
+import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
 import {topicPageApi} from '../../topic-page/src/service'
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import {readSessionPayload,readAppSession,type AppSession} from '../../github-access/src/access'
@@ -66,7 +67,7 @@ export type ConfigActionResult = {
   issueNumber?:number
   issueUrl?:string
   outcomeUnknown?:boolean
-  comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;authorId?:number;url:string}
+  comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;authorId?:number;authorAvatarUrl?:string;url:string}
 }
 
 import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestState,
@@ -351,7 +352,7 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
       if(data.state!==(action==='edit_update'?'edited':'published')||Object.keys(data).some(k=>!['state','comment','outcomeUnknown'].includes(k))||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
         !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||Date.parse(c.updatedAt)<Date.parse(c.createdAt)||(c.author!==null&&typeof c.author!=='string')||(c.authorId!==undefined&&(!stableActor(c.authorId)||c.author===null))||action==='edit_update'&&!stableActor(c.authorId)||
         !sameRepo(c.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+c.id+'$')))throw Error('运营评论来源无效')
-      result={state:action==='edit_update'?'edited':'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,...(stableActor(c.authorId)?{authorId:c.authorId}:{}),url:c.url}}
+      result={state:action==='edit_update'?'edited':'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,...(stableActor(c.authorId)?{authorId:c.authorId}:{}),...(stableActor(c.authorId)&&safeGitHubAvatarUrl(c.authorAvatarUrl)?{authorAvatarUrl:safeGitHubAvatarUrl(c.authorAvatarUrl)!}:{}),url:c.url}}
     }
   }else result=parseAction(data,action==='sync_labels'?'sync_labels':'save_config')
   if(data.outcomeUnknown!==undefined){

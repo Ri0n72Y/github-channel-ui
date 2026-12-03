@@ -81,5 +81,5 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
   }
   function finish(job:Job){if(flight.current===job){flight.current=null;setPending(false)}}
   const canUseApp=app.authenticated&&app.installation==='installed'&&actor!==null&&!checking
-  return {actor,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
+  return {actor,actorAvatarUrl:!checking&&actor!==null&&app.actor===actor?app.avatarUrl:undefined,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
 }
