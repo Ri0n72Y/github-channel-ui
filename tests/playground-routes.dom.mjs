@@ -1179,9 +1179,15 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    assert.equal(view.host.querySelector('input[type=checkbox]'),null)
    assert.equal(readWriteCheck(createScope),null);assert.equal(readWriteCheck(joinScope),null)
   }
+  await reset();mode='success';await open();await fill()
+  const originalSameEvent={...joinScope,targetId:78,targetRepo:'other-project'}
+  const pendingSameEvent={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
+  putWriteCheck(originalSameEvent,pendingSameEvent)
+  await submit();await expectLoaded(view.host,/上次参与结果尚未确认/,'same activity recovery gate')
+  assert.deepEqual(actions,[]);assert.deepEqual(readWriteCheck(originalSameEvent),pendingSameEvent);assert.equal(readWriteCheck(createScope),null)
   for(const variant of ['preview-actor-changed','preview-unauthenticated','preview-installation-required','partial-actor-changed','partial-installation-required','join-actor-changed','join-installation-required']){
    await reset();mode=variant;await open();await fill()
-   const independent={...joinScope,targetId:78,targetRepo:'other-project'}
+   const independent={...joinScope,repo:'other-event',sourceId:51,targetId:78,targetRepo:'other-project'}
    const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
    putWriteCheck(independent,original)
    const before=sessionReads
@@ -1208,7 +1214,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   const proto=Object.getPrototypeOf(window.sessionStorage),set=proto.setItem
   for(const variant of ['success','partial','partial-actor-changed','partial-installation-required']){
    await reset();mode=variant;await open();await fill()
-   const independent={...joinScope,targetId:78,targetRepo:'other-project'}
+   const independent={...joinScope,repo:'other-event',sourceId:51,targetId:78,targetRepo:'other-project'}
    const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
    putWriteCheck(independent,original)
    const before=sessionReads
