@@ -670,15 +670,17 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
   const unlock=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('解除锁定并重新读取'))
   const originalConfirm=window.confirm
   try{
-   const draft='99'
+   const draft='new-channel'
+   const staged=()=>app.host.querySelector('[aria-label="移除频道 '+draft+'"]')
+   async function stage(){await act(async()=>input([...app.host.querySelectorAll('label')].find(l=>l.textContent.startsWith('新频道名称')).querySelector('input'),draft));await act(async()=>buttonWith(app.host,'添加频道').click())}
    // The selected operation must really be enabled before the uncertain write.
-   if(action==='save_config'){await act(async()=>buttonWith(app.host,'更换动态发布位置').click());await act(async()=>input(app.host.querySelector('#venture-updates'),draft))}
+   if(action==='save_config')await stage()
    else await act(async()=>checkbox().click())
    const submit=action==='save_config'?save:sync
    assert.ok(submit()&&!submit().disabled)
    await act(async()=>submit().click())
    const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
-   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:99,team:[],namespaces:{channel:['todo']}})
+   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:12,team:[],namespaces:{channel:['todo',draft]}})
    const expected=action==='save_config'
     ? {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:posts[0].body.content,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha}
     : {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha,previewId:snapshot.snapshotId,confirmRemovals:true}
@@ -697,7 +699,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await flush()
    assert.ok(reads.length>=2)
-   if(action==='save_config'){if(!app.host.querySelector('#venture-updates'))await act(async()=>buttonWith(app.host,'更换动态发布位置').click());assert.equal(app.host.querySelector('#venture-updates').value,draft)}
+   if(action==='save_config')assert.ok(staged()?.disabled)
    assert.ok(!save()||save().disabled)
    assert.ok(!sync()||sync().disabled)
    await act(async()=>{save()?.click();sync()?.click()})
@@ -709,9 +711,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    window.confirm=()=>true
    await act(async()=>unlock().click())
    await flush()
-   if(action==='save_config'&&!app.host.querySelector('#venture-updates'))await act(async()=>buttonWith(app.host,'更换动态发布位置').click())
-   if(action==='save_config'&&app.host.querySelector('#venture-updates').value!==draft)
-     await act(async()=>input(app.host.querySelector('#venture-updates'),draft))
+   if(action==='save_config'&&!staged())await stage()
    if(action==='sync_labels'&&!checkbox().checked)await act(async()=>checkbox().click())
    assert.ok(!submit().disabled)
    await act(async()=>submit().click())
