@@ -137,7 +137,7 @@ test('browser API revalidates configured cover and ignores standalone legacy URL
     .getSnapshot(route,signal()),{status:502,stage:'config'})
 })
 
-test('Topic Config verifies capability and actual write outcome and invalidates only the committed source caches',async()=>{
+test('Topic Config verifies capability and actual write outcome and invalidates only the affected source caches for committed or uncertain writes',async()=>{
  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const ready={state:'ready',target:'sample/repo',branch:'main',headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',fileSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',mode:'commit',canSave:true}
  let capability=ready,capabilityStatus=200,capabilityReads=0
@@ -221,11 +221,13 @@ test('Topic Config verifies capability and actual write outcome and invalidates 
   const before=calls.length
   await assert.rejects(save(),expected)
   assert.deepEqual(calls.slice(before),['write'])
+  if(expected.outcomeUnknown)await assert.rejects(api.getProjects(route,1,signal(),0,sample.headSha),{status:409,stage:'snapshot'})
+  else assert.equal((await read(route)).items[0].id,1)
  }
- // Pending/failed/uncertain writes must not evict either cached source.
+ // Unknown outcomes evict only their own source; pending PR and definitive rejection do not.
  assert.equal((await read(route)).items[0].id,1)
  assert.equal((await read(other)).items[0].id,1001)
- assert.deepEqual(calls,['snapshot:repo','projects:repo','snapshot:other','projects:other',...Array(4).fill('write')])
+ assert.deepEqual(calls,['snapshot:repo','projects:repo','snapshot:other','projects:other',...Array(4).fill('write'),'snapshot:repo','projects:repo'])
  reply=()=>Response.json({state:'committed',branch:'main',effective:true,commitSha:'c'.repeat(40)})
  generation=1
  assert.equal((await save()).state,'committed')
