@@ -14,7 +14,7 @@ function ImageField({field,label,help,value,owner,repo,disabled,onChange}:{field
   <p>{help}</p>
   <input id={id} type="url" disabled={disabled} value={value} maxLength={2048} placeholder="https://example.com/image" onChange={event=>{setPreview('');setFailed('');onChange(field,event.target.value)}}/>
   {value&&!url&&<p role="alert">{label}需要有效的 HTTP 或 HTTPS 图片链接。</p>}
-  <div className={styles.imageActions}><button type="button" disabled={!url||disabled} onClick={()=>{setFailed('');setPreview(url!)}}>预览{label}</button><button type="button" disabled={!value||disabled} onClick={()=>{setPreview('');setFailed('');onChange(field,'')}}>清除{label}</button></div>
+  <div className={styles.imageActions}><button type="button" aria-label={'预览'+label} disabled={!url||disabled} onClick={()=>{setFailed('');setPreview(url!)}}>预览</button><button type="button" aria-label={'清除'+label} disabled={!value||disabled} onClick={()=>{setPreview('');setFailed('');onChange(field,'')}}>清除</button></div>
   {url&&preview===url&&(failed===url?<p role="status">图片加载失败，仍可保存链接。</p>:<img className={styles.imagePreview} src={url} alt={label+'预览'} referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
  </div>
 }

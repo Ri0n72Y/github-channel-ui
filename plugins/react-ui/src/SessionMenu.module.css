@@ -58,6 +58,7 @@
   border:1px solid var(--lc-stroke-strong);border-radius:9px;background:var(--lc-surface-input);color:var(--lc-text);font:inherit;font-size:13px;cursor:pointer;box-sizing:border-box}
 .installationStatus span{grid-area:1/1}
 .installationRetry{visibility:hidden}
+@media(hover:none){.installationStatus:not([aria-disabled="true"]){grid-template-rows:auto auto;padding-block:4px}.installationStatus:not([aria-disabled="true"]) .installationLabel{grid-area:1/1}.installationStatus:not([aria-disabled="true"]) .installationRetry{grid-area:2/1;visibility:visible;font-size:11px}}
 .installationStatus[aria-disabled="true"]{cursor:wait}
 .installationStatus:not([aria-disabled="true"]):focus-visible .installationLabel{visibility:hidden}
 .installationStatus:not([aria-disabled="true"]):focus-visible .installationRetry{visibility:visible}

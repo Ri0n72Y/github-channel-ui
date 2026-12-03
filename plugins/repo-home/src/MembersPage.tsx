@@ -51,16 +51,16 @@ export default function MembersPage({ api, issueApi=repoIssuesApi,narrowRead=fal
       </div>
       {readInstalled&&<MemberManagementLink base={base} state={memberWrite.state} />}
     </header>
-    {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>: (readOnly||(values.home==='unknown'&&data))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setRevision(n=>n+1)} retryDisabled={loading}/>}
+    {accessReason?<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>: (readOnly||(values.home==='unknown'&&data))&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setRevision(n=>n+1)} retryDisabled={loading} compact={!loading&&!error&&!!data&&['ready','empty'].includes(data.team.state)}/> }
     
     {readInstalled&&session==='error'&&<p role="status">登录状态暂无法确认。 <button type="button" onClick={()=>setRevision(n=>n+1)}>重新核验</button></p>}
-    {readInstalled&&memberWrite.state==='denied'&&<p className={styles.memberPermission}>当前账号没有成员登记权限。</p>}
+
     {readInstalled&&memberWrite.state==='error'&&<div className={styles.memberPermission} role="status">
       登记权限暂无法验证：{memberWrite.error}
       <button type="button" onClick={memberWrite.retry}>重试检查</button>
     </div>}
     {(loading || error || (data && data.team.state !== 'ready')) && <div className={styles.memberReadStatus}>
-      {loading && <p role="status">正在读取成员文件…</p>}
+      {loading && <p role="status">正在加载成员…</p>}
       {error && <p role="alert">{error} <button type="button" onClick={() => setRevision(n => n + 1)}>重试</button></p>}
       {data && <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={() => setRevision(n => n + 1)} />}
     </div>}

@@ -17,13 +17,14 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
   const coverShape=showCover?(imageShape?.url===cover?imageShape.kind:'landscape'):'none'
   const descriptionRef=useRef<HTMLDivElement>(null)
   const descriptionId=useId()
-  const [overflow,setOverflow]=useState(true)
+  const [overflow,setOverflow]=useState(false)
   useEffect(()=>{
     setExpanded(false)
   },[description])
   useLayoutEffect(()=>{
     const node=descriptionRef.current
-    if(!node||expanded)return
+    if(!node){setOverflow(false);return}
+    if(expanded)return
     const measure=()=>setOverflow(node.scrollHeight>node.clientHeight+1)
     measure()
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure)
@@ -47,7 +48,7 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
 
     <div className={styles.headCopy}>
       <div className={styles.headHeading}><div>
-        <span className={styles.eyebrow}>活动 / {snapshot.config?.topic || '尚未初始化'}</span>
+        <span className={styles.eyebrow}>活动</span>
         <h1>{title}</h1>
       </div>{settingsPath&&<RepositoryLink to={settingsPath} className={styles.headSettings} aria-label="活动设置" title="活动设置"><SettingsIcon/></RepositoryLink>}</div>
       {description && <div ref={descriptionRef} id={descriptionId} role="region" aria-label="活动简介" className={styles.description} data-collapsed={!expanded}>
@@ -55,11 +56,11 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
       </div>}
       <div className={styles.headActions}>
         {participation}
-        {(overflow||expanded) && <button type="button" className={styles.readmeToggle}
+        {description&&(overflow||expanded) && <button type="button" className={styles.readmeToggle}
           aria-expanded={expanded} aria-controls={descriptionId} onClick={() => setExpanded(open => !open)}>
           {expanded ? '收起活动简介' : '展开完整活动简介'}
         </button>}
-        <a href={snapshot.repository.html_url} target="_blank" rel="noopener noreferrer">查看官方仓库</a>
+        <a href={snapshot.repository.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a>
       </div>
       {(email || datetime) && <footer className={styles.headMeta}>
         {email && <span>邮箱：{email}</span>}

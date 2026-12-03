@@ -159,7 +159,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       }else{if(anyLock)return;operation=crypto.randomUUID()}
     }
     if(!window.confirm(kind==='venture-init'?(resume?'确认继续原开通操作？':'确认开通项目互动？'):
-      kind==='venture-config'?'确认保存：'+changedGroups.join('、')+'？保存可能调整设置文件格式及移除注释。':
+      kind==='venture-config'?'确认保存：'+changedGroups.join('、')+'？保存会整理配置格式，原注释可能移除。':
       createOnlyChannel?'确认启用 '+createOnlyChannel.slice(8)+' 频道？不会移除关联。':
       '确认应用频道变更？'+(plan?.requiresConfirmation?'将从 '+plan.impact.issues+' 条讨论中移除 '+plan.impact.removals+' 项频道关联，讨论内容及其他频道不会删除。':'')))return
     setChecked(null)
@@ -190,7 +190,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       }
     }finally{writes.finish(job)}
   }
-  return <main className={styles.page+' '+styles.venturePage}>
+  return <section className={styles.page+' '+styles.venturePage} aria-label="项目互动设置">
     <nav className={styles.breadcrumb} aria-label="面包屑"><RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">项目互动</span></nav>
     <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目互动设置</h1>{helpHref&&<a href={helpHref}>配置操作手册</a>}</header>
     <section className={styles.panel} aria-labelledby="venture-current-heading"><div className={styles.panelHead}><h2 id="venture-current-heading">项目互动状态</h2><button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><RefreshIcon/></button></div>
@@ -227,7 +227,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         <label className={styles.formField}>新频道名称<input value={channelName} onChange={e=>setChannelName(e.target.value)} disabled={formDisabled}/></label><button disabled={formDisabled||! /^[a-z0-9][a-z0-9._-]{0,91}$/.test(channelName.trim().toLowerCase())||(channels??[]).includes(channelName.trim().toLowerCase())} onClick={stageChannel}>添加频道</button>
       </>}
       {!plan?<p role="status">暂时无法确认频道变更，请重新读取。</p>:plan.hasChanges&&<div className={styles.planGroup}>
-        <p>{changed?'请先保存设置，实际生效后再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
+        <p>{changed?'保存并生效后，再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
         {plan.createLabels.map(label=>cap?.canCreateLabels===true&&<button key={label.name} disabled={!canCreateOnly(label.name)} onClick={()=>void execute('venture-channel-sync',false,label.name)}>启用频道 {label.name.slice(8)}</button>)}
         {plan.requiresConfirmation&&cap?.canRemoveLabels===true&&<><details className={styles.secondaryDetails}><summary>查看受影响的讨论</summary><p>将从 {plan.impact.issues} 条讨论中移除 {plan.impact.removals} 项频道关联，讨论内容及其他频道不会删除。</p><ul>{plan.removeIssueLabels.map(x=><li key={x.number}><a href={github+'/issues/'+x.number} target="_blank" rel="noreferrer">讨论 #{x.number}</a>：{x.labels.map(label=>label.replace(/^channel:/,'')).join('、')}</li>)}</ul></details><label className={styles.confirm}><input type="checkbox" checked={confirmed} disabled={blocked||anyLock||changed||!channelReadbackReady} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述频道关联</label></>}
         {(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&<button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}>应用频道变更</button>}
@@ -238,5 +238,5 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       {writes.pending?<p role="status">正在处理…</p>:changed&&<p role="status">有未保存的修改</p>}
       <div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}>保存设置</button>{changed&&<button type="button" disabled={writes.pending||loading} onClick={()=>reload(true)}>放弃修改</button>}</div>
     </section>}
-  </main>
+  </section>
 }
