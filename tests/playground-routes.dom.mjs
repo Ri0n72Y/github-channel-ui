@@ -5,6 +5,9 @@ import React, { act } from 'react'
 import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { configSnapshot } from './helpers/config-wire-fixture.mjs'
+import {githubHttpFixture} from './helpers/github-http.mjs'
+import {topicReadFixture,json} from './helpers/topic-read-fixture.mjs'
+import {createTopicProjectsEndpoint} from '../api/_topic-projects.mjs'
 import { MemoryRouter, matchRoutes, useNavigate } from 'react-router'
 import { PLAYGROUND_PLUGINS } from '../apps/playground/src/playground-paths.mjs'
 
@@ -869,7 +872,7 @@ test('existing Repo Panel Playground can show controlled MyProjectsList without 
  }finally{await view?.close();await runtime.dispose();window.history.replaceState(null,'',prior)}
 }))
 
-test('registered activity creation route keeps distinct receipts, explicit confirmation and only-create fallback',isolatedFixture(async()=>{
+test('registered activity creation route keeps distinct receipts, explicit confirmation, bounded rejection and no bypass',isolatedFixture(async()=>{
  const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
  const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
  const {readWriteCheck,putWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
@@ -880,6 +883,28 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  const target={id:77,owner:'member',repo:'demo',full_name:'member/demo',html_url:'https://github.com/member/demo'}
  const createScope={actor:42,owner:'member',repo:'demo',kind:'repository-create'}
  const joinScope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'demo'}
+ const http=githubHttpFixture('https://labour.test','user-token',{manual:true})
+ async function actualPreviewFailure(intent){
+  const limited=mode==='preview-rate'
+  const upstream=topicReadFixture({config:'topic: invalid_topic\n',projects:null,intercept:(u,init)=>{
+    if(u.pathname==='/user')return json(actor)
+    if(u.pathname==='/users/member/installation'){
+      http.assertApp(init.headers.Authorization)
+      return limited?json({},429,{'Retry-After':'15'}):json({id:17,account:actor,suspended_at:null,permissions:{administration:'write'}})
+    }
+    if(u.pathname==='/repos/sample/repo')return json({id:50,private:false,full_name:'sample/repo',default_branch:'main'})
+  }})
+  http.activate()
+  try{
+    const req=http.post('/api/topic-projects',intent),headers=new Headers(req.headers)
+    headers.set('referer','https://labour.test'+path)
+    const response=await createTopicProjectsEndpoint({fetcher:upstream.fetcher}).fetch(new Request(req,{headers}))
+    assert.equal(response.status,limited?429:422)
+    assert.equal(upstream.calls.length,limited?2:6)
+    assert.ok(upstream.calls.every(call=>call.method==='GET'))
+    return response
+  }finally{http.restore()}
+ }
  let currentActor=42,currentLogin='member',installation='installed',sessionReads=0,mode='success',actions=[],confirmations=0,releaseJoin
  const api=createRepositoryCreateApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
@@ -902,6 +927,8 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   if(p.action==='preview_create_topic'){
    assert.equal(p.confirmed,undefined)
    if(mode==='grant')return Response.json({state:'administration_required',error:'当前暂不支持为项目添加主题',outcomeUnknown:false},{status:403})
+   if(mode==='invalid-config'||mode==='preview-rate')return actualPreviewFailure(p)
+   if(mode==='non-json-rate')return new Response('upstream unavailable',{status:429,headers:{'Retry-After':'16'}})
    return Response.json({state:'create_ready',sourceId:50,sourceHead:source.headSha,topic:'labourchain',targetName:'member/demo',proof:'creation-proof'})
   }
   if(p.action==='create_topic_repository'){
@@ -909,11 +936,14 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    assert.equal(readWriteCheck(joinScope),null)
    if(mode==='bad201')return Response.json({state:'created',repository:{...repository,id:0},association:{state:'not_ready'}},{status:201})
    if(mode==='conflict')return Response.json({state:'name_conflict',error:'name conflict',outcomeUnknown:false},{status:422})
-   return Response.json({state:'created',repository,association:mode==='partial'?{state:'not_ready'}:{state:'ready',sourceId:50,topic:'labourchain',names:['existing'],proof:'join-proof'}},{status:201})
+    if(mode==='create-rate')return Response.json({state:'account_installation_unknown',error:'GitHub 核验已限流',outcomeUnknown:false},{status:429,headers:{'Retry-After':'18'}})
+    if(mode==='create-unknown-rate')return new Response('untrusted',{status:429})
+   return Response.json({state:'created',repository,association:mode==='partial'?{state:'not_ready',reason:{state:'rate_limited',error:'Raw CDN 已限流',outcomeUnknown:false,status:429,retryAfter:'19'}}:{state:'ready',sourceId:50,topic:'labourchain',names:['existing'],proof:'join-proof'}},{status:201})
   }
   assert.equal(p.action,'join_created_repository');assert.equal(p.proof,'join-proof');assert.equal(p.targetId,77)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'pending')
   if(mode==='unknown')return Response.json({state:'unknown',error:'lost',outcomeUnknown:false},{status:502})
+  if(mode==='join-rate')return Response.json({state:'account_installation_unknown',error:'GitHub 安装核验已限流',outcomeUnknown:false},{status:429,headers:{'Retry-After':'20'}})
   // An external tab changes authentication without dispatching a local event.
   if(mode==='join-actor-changed'){
    currentActor=43;currentLogin='other'
@@ -935,6 +965,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  const fill=async()=>act(async()=>{
   const field=view.host.querySelector('#repository-name')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'demo');field.dispatchEvent(new Event('input',{bubbles:true}))
+  const description=view.host.querySelector('#repository-description');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(description,'retained draft');description.dispatchEvent(new Event('input',{bubbles:true}))
  })
  const submit=()=>act(async()=>view.host.querySelector('button[type=submit]').click())
  async function reset(){await view?.close();view=null;window.sessionStorage.clear();actions=[];confirmations=0;currentActor=42;currentLogin='member';installation='installed';sessionReads=0}
@@ -959,24 +990,35 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   }
   await reset();mode='grant';await open();await fill();await submit();await expectLoaded(view.host,/当前暂不支持/,'grant denial')
   assert.deepEqual(actions,['preview_create_topic']);assert.equal(confirmations,0);assert.equal(readWriteCheck(createScope),null)
-  await act(async()=>view.host.querySelector('input[type=checkbox]').click());await submit()
-  await expectLoaded(view.host,/仅创建项目成功/,'only-create')
-  assert.deepEqual(actions,['preview_create_topic','ordinary']);assert.equal(confirmations,1);assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope),null)
+  assert.equal(view.host.querySelector('input[type=checkbox]'),null)
+  assert.match(view.host.querySelector('button[type=submit]').textContent,/创建并参与活动/)
+  assert.doesNotMatch(view.host.textContent,/仅创建项目|默认不设置作品使用许可|请复制尚未提交/)
+  assert.equal(readWriteCheck(joinScope),null)
+  for(const [variant,expected,expectedActions,creationState,joinState] of [
+    ['invalid-config',/活动配置无效/,['preview_create_topic'],undefined,undefined],
+    ['preview-rate',/15 秒/,['preview_create_topic'],undefined,undefined],
+    ['non-json-rate',/16 秒/,['preview_create_topic'],undefined,undefined],
+    ['create-rate',/18 秒/,['preview_create_topic','create_topic_repository'],undefined,undefined],
+    ['create-unknown-rate',/创建结果尚未确认/,['preview_create_topic','create_topic_repository'],'pending',undefined],
+    ['partial',/19 秒/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
+    ['join-rate',/20 秒/,['preview_create_topic','create_topic_repository','join_created_repository'],'confirmed',undefined]
+  ]){
+    await reset();mode=variant;await open();await fill();const before=sessionReads
+    await submit();await expectLoaded(view.host,expected,'activity creation failure')
+    assert.equal(sessionReads,before);assert.deepEqual(actions,expectedActions)
+    assert.equal(view.host.querySelector('#repository-name').value,'demo')
+    assert.equal(view.host.querySelector('#repository-description').value,'retained draft')
+    assert.equal(readWriteCheck(createScope)?.state,creationState);assert.equal(readWriteCheck(joinScope)?.state,joinState)
+    if(creationState==='confirmed')assert.ok(view.host.querySelector('a[href="/member/demo"]'))
+  }
   for(const variant of ['source-failed','source-changed']){
    await reset();mode=variant;await open();await fill()
    await expectLoaded(view.host,variant==='source-failed'?/受控来源读取失败/:/活动信息已变化/,'unverified source')
    assert.doesNotMatch(view.host.textContent,/Controlled Activity/)
    assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
    await submit();assert.deepEqual(actions,[]);assert.equal(confirmations,0)
-   await act(async()=>view.host.querySelector('input[type=checkbox]').click())
-   assert.equal(view.host.querySelector('button[type=submit]').disabled,false)
-   window.confirm=message=>{confirmations++;assert.match(message,/仅创建公开仓库（不关联活动主题）/);return true}
-   await submit();await expectLoaded(view.host,/仅创建项目成功/,'explicit only-create with unverified source')
-   assert.deepEqual(actions,['ordinary']);assert.equal(confirmations,1)
-   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope),null)
-   assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]'),null)
-   assert.ok(view.host.querySelector('a[href="/"]'))
-   window.confirm=()=>{confirmations++;return true}
+   assert.equal(view.host.querySelector('input[type=checkbox]'),null)
+   assert.equal(readWriteCheck(createScope),null);assert.equal(readWriteCheck(joinScope),null)
   }
   for(const variant of ['join-actor-changed','join-installation-required']){
    await reset();mode=variant;await open();await fill()
