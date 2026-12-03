@@ -10,7 +10,7 @@ import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
-import { useLocation,useParams } from 'react-router'
+import { Link as TopicLink,useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
 import {summarizeReadme} from './domain.mjs'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
@@ -165,7 +165,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
               <h1>{data.repository.name}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
-            {activityPath&&<div className={styles.titleActions}><Link className={styles.primaryLink} to={activityPath}>查看活动</Link></div>}
+            {activityPath&&<div className={styles.titleActions}><TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink></div>}
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
@@ -191,7 +191,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
-              {activityPath&&<Link className={styles.primaryLink} to={activityPath}>查看活动</Link>}
+              {activityPath&&<TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
