@@ -11,7 +11,7 @@ import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
-import { Link as TopicLink,useLocation,useParams } from 'react-router'
+import { Link as RouterLink,useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
 import {summarizeReadme} from './domain.mjs'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
@@ -54,9 +54,9 @@ export default function RepoHomePage(props:{ api: RepoHomeApi; theme?: RepoHomeT
   const {owner='',repo=''}=useParams<'owner'|'repo'>()
   const {state}=useLocation()
   const receipt=useCreationReceipt(owner,repo,props.creationApi,props.creationFixture)
-  return <RepoHomeContent key={owner+'/'+repo} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true}/>
+  return <RepoHomeContent key={owner+'/'+repo} {...props} creationReceipt={receipt} showCreationReceipt={state?.creationHandoff===true} creationReceiptShown={state?.creationReceiptShown===true}/>
 }
-function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
+function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creationReceipt,showCreationReceipt=false,creationReceiptShown=false,configApi=repoConfigApi,creationFixture=false }: { api: RepoHomeApi; theme?: RepoHomeTheme; coverUrl?: string; issueApi?:ParticipationApi;creationReceipt:WriteCheck|null;showCreationReceipt?:boolean;creationReceiptShown?:boolean;configApi?:RepoConfigApi;creationFixture?:boolean }) {
   const { owner = '', repo = '' } = useParams<'owner' | 'repo'>()
   useEffect(()=>retainSessionSnapshot(),[owner,repo])
   // A local viewing preference. GitHub repository-wide configuration is managed separately.
@@ -81,6 +81,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const readUncertain=Object.values(values).includes('unknown')
   const participation=useRepositoryParticipation(issueApi,owner,repo,scope,Boolean(data)&&readInstalled)
   const admin=Boolean(data)&&readInstalled&&participation.admin
+  // Enter the independently gated management view only with verified repository administration.
+  // The link never grants file-write capability and remains useful for a restricted branch or source.
+  const profileMode=!!configApi.getProfileFiles&&!!configApi.writeProfileFile&&!!configApi.checkProfileFile
+  const profileEntry=admin&&profileMode?resourcePath(owner,repo,'config/venture'):null
   const memberWrite=useMemberWriteAccess(api,owner,repo,data?.venture?.branch??'',generation,projectReady&&admin,participation.actor??undefined)
   useEffect(()=>subscribeSessionChanged(()=>setGeneration(n=>n+1)),[])
   const [readmeOpen,setReadmeOpen]=useState(false)
@@ -128,8 +132,11 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
   const cover=data?safeRepoTitleCover(data.effectiveBanner?.state==='configured'?data.effectiveBanner.url:projectReady?data.venture?.banner??coverUrl:undefined,owner,repo):null
   const activityPath=data?.activity?.state==='available'?resourcePath(owner,repo,'topic'):null
-  const intro=data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description
-  const initializePath=admin&&data?.venture?.state==='config_missing'?resourcePath(owner,repo,'config/venture'):null
+  const displayName=data?.profile?.displayName??data?.venture?.displayName??data?.repository.name??repo
+  const projectMark=<span className={styles.projectMark} aria-hidden="true">{Array.from(displayName)[0]?.toUpperCase()??'?'}</span>
+  const intro=data?.profile?.description??data?.venture?.description??(data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description)
+  const readyIntro=data?.profile?.description??data?.venture?.description??data?.repository.description
+  const initializePath=admin&&['config_missing','profile_only'].includes(data?.venture?.state??'')?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
   const retryButton=<button type="button" onClick={retryHome}>重新读取</button>
   function readFailure(detail:{error?:string;status?:number;retryAfter?:string}){
@@ -154,7 +161,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }
   return <section className={[styles.page,styles.homePage].join(' ')} data-lc-theme={theme}>
     <div className={styles.homeLayout}>
-      {showCreationReceipt&&creationReceipt&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
+      {showCreationReceipt&&creationReceipt&&(!creationReceiptShown||!data&&!homeLoading)&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
@@ -162,11 +169,14 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
-            <div className={styles.titleIdentity}><div className={styles.identityCopy}>
-              <h1>{data.repository.name}</h1>
+            <div className={styles.titleIdentity}>{projectMark}<div className={styles.identityCopy}>
+              <h1>{displayName}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
-            {activityPath&&<div className={styles.titleActions}><TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink></div>}
+            {(activityPath||profileEntry)&&<div className={styles.titleActions}>
+              {activityPath&&<RouterLink className={styles.primaryLink} to={activityPath}>查看活动</RouterLink>}
+              {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}>编辑项目信息</RouterLink>}
+            </div>}
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
@@ -186,13 +196,14 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
-            <div className={styles.titleIdentity}>
-              <div className={styles.identityCopy}><h1>{data.repository.name}</h1>{(data.venture?.description||data.repository.description)&&<p className={styles.titleIntro}>{data.venture?.description||data.repository.description}</p>}</div>
+            <div className={styles.titleIdentity}>{projectMark}
+              <div className={styles.identityCopy}><h1>{displayName}</h1>{readyIntro&&<p className={styles.titleIntro}>{readyIntro}</p>}</div>
             </div>
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
-              {activityPath&&<TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink>}
+              {activityPath&&<RouterLink className={styles.secondaryLink} to={activityPath}>查看活动</RouterLink>}
+              {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}>编辑项目信息</RouterLink>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
@@ -205,10 +216,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             </div>
           </section>
         </div>
-        <div className={styles.readingBody}>{readme()}</div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
+          admin={projectReady&&admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
+        {data&&projectReady&&<div className={styles.readingBody}>{readme()}</div>}
     </div>
   </section>
 }

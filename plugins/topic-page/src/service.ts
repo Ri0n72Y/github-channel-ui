@@ -14,7 +14,7 @@ export type TopicSnapshot = {
   repository: { owner: string; name: string; full_name: string; html_url: string; id?:number }
   readme: string; coverUrl: string | null;
   effectiveBanner?: {state:'configured';source:'topic'|'venture';url:string}|{state:'missing'|'unavailable'};
-  config: { topic: string; whitelist: boolean; cover?: string } | null;
+  config: { topic: string; whitelist: boolean; cover?: string; fullDescription?: boolean } | null;
   configState: 'ready' | 'missing'; configText: string | null;
   configSha: string | null; headSha: string; defaultBranch: string;
   allowedRepositories: readonly string[]
@@ -95,7 +95,7 @@ function parseSnapshot(value:unknown,display=false):TopicSnapshot{
     config=snapshot.config===null?null:responseObject(snapshot.config)
   if(!['ready','missing'].includes(String(snapshot.configState))||
     (config===null)!==(snapshot.configState==='missing')||
-    config && typeof config.whitelist!=='boolean'||
+    config && (typeof config.whitelist!=='boolean'||config.fullDescription!==undefined&&typeof config.fullDescription!=='boolean')||
     !Array.isArray(snapshot.allowedRepositories)||
     snapshot.allowedRepositories.some(p=>typeof p!=='string')||
     snapshot.coverUrl!==null&&typeof snapshot.coverUrl!=='string')
@@ -107,7 +107,7 @@ function parseSnapshot(value:unknown,display=false):TopicSnapshot{
   return {...(effectiveBanner?{effectiveBanner}:{}),repository:{owner:required(repo.owner,'owner'),name:required(repo.name,'name'),
     full_name:required(repo.full_name,'full_name'),html_url:required(repo.html_url,'html_url'),...(typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0?{id:repo.id}:{})},
     readme:required(snapshot.readme,'readme'),coverUrl:cover,
-    config:config?{topic:required(config.topic,'topic'),whitelist:config.whitelist as boolean,...(cover?{cover}:{})}:null,
+    config:config?{topic:required(config.topic,'topic'),whitelist:config.whitelist as boolean,...(cover?{cover}:{}),...(typeof config.fullDescription==='boolean'?{fullDescription:config.fullDescription}:{})}:null,
     configState:snapshot.configState as TopicSnapshot['configState'],
     configText:snapshot.configText===null?null:required(snapshot.configText,'configText'),
     configSha:snapshot.configSha===null?null:required(snapshot.configSha,'configSha'),

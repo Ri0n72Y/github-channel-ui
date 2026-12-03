@@ -5,7 +5,7 @@ import {readFailureDetails} from '../../github-access/server/_repository-access.
 
 const SHA=/^[a-f0-9]{40}$/i
 const regular=(entry,limit)=>entry?.type==='blob'&&['100644','100755'].includes(entry.mode)&&typeof entry.sha==='string'&&SHA.test(entry.sha)&&Number.isSafeInteger(entry.size)&&entry.size>=0&&entry.size<=limit
-function checkedBlob(data,entry,path){
+export function checkedBlob(data,entry,path){
   if(data?.type!=='file'||data.path!==path||data.encoding!=='base64'||data.target||data.submodule_git_url||
     data.sha!==entry.sha||data.size!==entry.size||typeof data.content!=='string')return null
   const raw=data.content.replace(/\s/g,'')
@@ -50,9 +50,9 @@ export async function readHomeActivity({access,base,info,branchData,defaultReadm
 export function homeBanner(source,projection,ventureData){
   const {identity,activity,cover,ventureEntry}=projection
   if(!identity||!source||source.headSha!==identity.headSha||source.branch!==identity.branch)return {state:'unavailable'}
-  if(source.state==='ready'){
+  if(source.state==='ready'||source.state==='profile_only'){
     const banner=ventureImages(source.config).banner
-    if(banner)return {state:'configured',source:'venture',url:banner,configurationState:'ready',...identity}
+    if(banner)return {state:'configured',source:'venture',url:banner,configurationState:source.state,...identity}
     if(!regular(ventureEntry,VENTURE_LIMIT)||ventureEntry.sha!==source.fileSha||
       checkedBlob(ventureData,ventureEntry,VENTURE_FILE)!==source.configText)return {state:'unavailable'}
   }else if(source.state!=='config_missing'||ventureEntry)return {state:'unavailable'}

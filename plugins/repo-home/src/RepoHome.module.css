@@ -357,10 +357,10 @@
 }
 .homePage .titleCard > [role] {margin:12px}
 .coverLayer {
-  position:relative;height:88px;overflow:hidden;
+  position:relative;aspect-ratio:1.75/1;overflow:hidden;
   border-radius:14px 14px 0 0;
 }
-.coverLayer img {display:block;width:100%;height:100%;object-fit:cover}
+.coverLayer img {display:block;width:100%;height:100%;object-fit:cover;object-position:center}
 .coverLayer::after {content:"";position:absolute;inset:0;
   background:linear-gradient(to bottom,transparent 20%,var(--lc-surface));pointer-events:none}
 .homePage .titleContent {
@@ -368,7 +368,7 @@
   align-items:start;min-width:0;
 }
 .titleIdentity {display:flex;gap:12px;align-items:flex-start;min-width:0}
-.projectMark {display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:14px;
+.projectMark {display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:50%;overflow:hidden;
   border:1px solid var(--lc-stroke-strong);background:var(--lc-accent-soft);
   color:var(--lc-accent-ink);font-size:26px;font-weight:750}
 .identityCopy {flex:1;min-width:0}
@@ -406,13 +406,13 @@
 }
 .titleCard[data-title-layout='medium'] .titleIdentity {grid-column:1/-1}
 .titleCard[data-title-layout='medium'] .projectMark {width:60px;height:60px;font-size:30px}
-.titleCard[data-title-layout='medium'] .coverLayer {height:104px}
+.titleCard[data-title-layout='medium'] .coverLayer {aspect-ratio:6/1}
 .titleCard[data-title-layout='wide'] .titleContent {
   grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(160px,.65fr);
   padding:18px 24px;gap:24px;
 }
 .titleCard[data-title-layout='wide'] .projectMark {width:72px;height:72px;font-size:34px}
-.titleCard[data-title-layout='wide'] .coverLayer {height:124px}
+.titleCard[data-title-layout='wide'] .coverLayer {aspect-ratio:6/1}
 .homePage .titleCard[data-title-layout='wide'] .titleActions {grid-template-columns:repeat(2,minmax(0,1fr))}
 .homePage .titleCard[data-title-layout='wide'] .teamPanel[data-team-state='ready'] {
   grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:8px 24px;
@@ -544,8 +544,9 @@
 .homePage .timelineActions .iconAction{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none}
 .homePage .ventureComposer{display:grid;gap:8px;padding:14px;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);background:var(--lc-surface);min-width:0}
 .homePage .ventureComposer textarea{box-sizing:border-box;width:100%;min-height:100px;max-width:100%;padding:10px;resize:vertical;border:1px solid var(--lc-stroke-strong);border-radius:8px;background:var(--lc-surface-input);color:var(--lc-text);font:inherit;overflow-wrap:anywhere}
-.homePage .ventureComposer button{justify-self:end;min-height:44px;background:var(--lc-primary);color:var(--lc-on-primary)}
-.homePage .ventureEvent{display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;align-items:start;min-width:0}
+.homePage .ventureComposer button{justify-self:start;min-height:44px}
+.homePage .ventureComposer button[type='submit']{justify-self:end;background:var(--lc-primary);color:var(--lc-on-primary)}
+.homePage .ventureEvent{display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;align-items:start;min-width:0;padding:14px 0;border-bottom:1px solid var(--lc-stroke)}
 .homePage .timelineAvatar{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--lc-accent-soft);color:var(--lc-accent-ink);font-weight:700}
 .homePage .timelineBody{min-width:0;overflow-wrap:anywhere}
 .homePage .timelineBody pre{max-width:100%;overflow:auto}
@@ -580,3 +581,30 @@
 .initializeCard svg{flex:none;color:var(--lc-link)}
 
 .homePage .timelineBody>.feedSource{display:inline-flex;align-items:center;gap:4px;min-height:44px}
+
+/* Prefer the requested Title proportions without clipping project or team content. */
+.homePage .titleCard{aspect-ratio:2/3;min-height:min-content}
+.homePage .titleCard[data-title-layout='medium'],.homePage .titleCard[data-title-layout='wide']{aspect-ratio:3/1}
+
+/* Title identity shares the existing cover, without clipping team/focus surfaces. */
+.homePage .titleCard{--mark-size:52px}
+.homePage .titleCard[data-title-layout='medium']{--mark-size:60px}
+.homePage .titleCard[data-title-layout='wide']{--mark-size:72px}
+.homePage .titleIdentity{align-items:flex-start}
+.homePage .titleIdentity .projectMark{box-sizing:border-box;width:var(--mark-size);height:var(--mark-size);border:3px solid var(--lc-surface)}
+.homePage .coverLayer + .titleContent .projectMark{position:relative;margin-top:calc(var(--mark-size) / -2 - 14px)}
+.homePage .titleIdentity h1{overflow-wrap:anywhere}
+.homePage .titleCard:is([data-title-layout='small'],[data-title-layout='narrow']) .titleIdentity{flex-direction:column;gap:6px}
+.homePage .titleActions a{display:inline-flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;border:1px solid var(--lc-stroke-strong);border-radius:8px}
+.homePage .titleActions .primaryLink{background:var(--lc-primary);color:var(--lc-on-primary);border-color:transparent}
+.homePage .titleActions .secondaryLink{color:var(--lc-link);background:var(--lc-surface)}
+.homePage .composerHeading{display:flex;align-items:center;gap:10px;font-weight:650}
+.homePage .ventureComposer{margin-bottom:16px}
+.homePage .timelineAvatar{overflow:hidden;flex:none}
+.homePage .timelineAvatar img{width:100%;height:100%;object-fit:cover}
+.homePage .timelineHeading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.homePage .timelineHeading .cardMeta{flex:1;min-width:0}
+.homePage .editMenu{position:relative;flex:none}
+.homePage .editMenu .iconAction{display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border-color:transparent;background:transparent}
+.homePage .editMenuPanel:not([hidden]){position:absolute;inset-inline-end:0;top:100%;z-index:4;background:var(--lc-surface);border:1px solid var(--lc-stroke);border-radius:8px;padding:4px;box-shadow:var(--lc-shadow);min-width:112px}
+.homePage .editMenuPanel button{width:100%;white-space:nowrap}

@@ -38,13 +38,16 @@ export function parseTopicYaml(source, kind = 'config') {
   for (const raw of source.replace(/\r\n/g, '\n').split('\n')) {
     if (!raw.trim() || /^\s*#/.test(raw)) continue
     // Topic v1 uses flat scalars only; no implicit object mapping or YAML tags.
-    const match = /^([a-z]+):\s+(.+?)\s*$/i.exec(raw)
+    const match = /^([a-z]+(?:-[a-z]+)*):\s+(.+?)\s*$/i.exec(raw)
     if (!match) throw Error('Unsupported Topic YAML mapping')
     const key = match[1].toLowerCase()
-    if (!['topic', 'whitelist', 'repository', 'cover'].includes(key) ||
+    if (!['topic', 'whitelist', 'repository', 'cover', 'full-description'].includes(key) ||
         Object.hasOwn(fields, key)) throw Error('Unexpected Topic YAML field')
     if (key === 'whitelist') {
       if (!['true', 'false'].includes(match[2])) throw Error('Invalid whitelist boolean')
+      fields[key] = match[2] === 'true'
+    } else if (key === 'full-description') {
+      if (!['true', 'false'].includes(match[2])) throw Error('Invalid full-description boolean')
       fields[key] = match[2] === 'true'
     } else if (key === 'cover') {
       const raw = match[2]
@@ -64,12 +67,13 @@ export function parseTopicYaml(source, kind = 'config') {
     if (!validTopicRepository(owner, repo)) throw Error('Invalid project repository')
     return { repository: owner.toLowerCase() + '/' + repo.toLowerCase() }
   }
-  if (Object.keys(fields).some(k => !['topic', 'whitelist', 'cover'].includes(k)) ||
+  if (Object.keys(fields).some(k => !['topic', 'whitelist', 'cover', 'full-description'].includes(k)) ||
       !validTopicSlug(fields.topic)) {
     throw Error('topics.config.yaml requires a valid topic')
   }
   return { topic: fields.topic.toLowerCase(), whitelist: fields.whitelist !== false,
-    ...(fields.cover ? { cover: fields.cover } : {}) }
+    ...(fields.cover ? { cover: fields.cover } : {}),
+    ...(typeof fields['full-description'] === 'boolean' ? { fullDescription: fields['full-description'] } : {}) }
 }
 /** @summary Extract README description only after the first H1, preserving plain-text newlines. */
 export function readmeFields(readme) {

@@ -2,6 +2,9 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent,
 import type { CommentItemView, IssueDetailViewActions, IssueDetailViewModel, IssueTab,
   LabourField, LabourItemView, PermissionView, FormNotice } from './view-model'
 import { SafeMarkdown } from '../../shared/src/SafeMarkdown'
+import {FloorMediaInput} from '../../shared/src/FloorMediaInput'
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
+import {buildCommentReply} from './quote-reply.mjs'
 import styles from './IssueDetailView.module.css'
 import {ProblemNotice,readProblem} from '../../shared/src/RequestProblem'
 import { ExternalIcon, ReplyIcon, LocalTime, ArrowDownIcon } from '../../shared/src/Presentation'
@@ -34,7 +37,7 @@ function FormFeedback({ notice, kind }: { notice: FormNotice | null; kind: 'comm
 
 /** @summary Complete read-only discussion content uses the shared safe Markdown subset. */
 function DiscussionMarkdown({ body, empty }: { body: string; empty: string }) {
-  return body.trim() ? <div className={styles.markdownBody}><SafeMarkdown body={body} article /></div>
+  return body.trim() ? <div className={styles.markdownBody}><SafeMarkdown body={body} article mediaContext="issue-floor"/></div>
     : <p className={styles.empty}>{empty}</p>
 }
 
@@ -67,6 +70,7 @@ function DiscussionView({ model, actions, onReplyFocus }: Props & { onReplyFocus
 function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRef: RefObject<HTMLTextAreaElement | null>; hidden: boolean }) {
   const form = model.form
   const tooLong = form.commentLength > 20000
+  const mediaError=mediaProblem(buildCommentReply(form.draft,form.quote),'issue-floor')
   const preview = Array.from((form.quote?.excerpt || '').replace(/\s+/g, ' '))
   if(!form.permission.allowed)return <div hidden={hidden}>
     {form.draft&&<section aria-label="保留的评论草稿"><p>当前不可提交，已保留评论草稿。</p><pre>{form.draft}</pre></section>}
@@ -96,12 +100,14 @@ function CommentComposer({ model, actions, inputRef, hidden }: Props & { inputRe
           onChange={event => actions.onCommentChange(event.target.value)} />
       </label>
       <div className={styles.sendActions}>
-        <button type="submit" disabled={!form.permission.allowed || form.pending || form.unknownKinds.includes('comment') || !form.draft.trim() || tooLong}>
+        <button type="submit" disabled={!form.permission.allowed || form.pending || form.unknownKinds.includes('comment') || !form.draft.trim() || tooLong||!!mediaError}>
           {form.pending && form.pendingKind === 'comment' ? '提交中…' : '发表评论'}
         </button>
         {form.quote && <span className={styles.meta}>{form.commentLength} / 20000 字符（含引用）</span>}
       </div>
     </div>
+    <FloorMediaInput key={model.routeKey+':'+form.permission.state} body={form.draft} onChange={actions.onCommentChange} context="issue-floor" imageHelp disabled={form.pending||form.permission.state!=='authorized'||form.unknownKinds.includes('comment')}/>
+    {!tooLong&&mediaError&&<p role="alert" className={styles.error}>{mediaError}</p>}
     {tooLong && <p className={styles.error} role="alert">提交内容（含引用）超过 20000 字符，请缩短后重试。</p>}
   </form>
 }

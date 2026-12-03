@@ -27,6 +27,9 @@ export function CheckIcon() {
 export function PlusIcon() {
   return <svg className={styles.icon} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
 }
+export function MoreIcon(){
+  return <svg className={styles.icon} width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+}
 export function SettingsIcon() {
   return <svg className={styles.icon} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M10 2h4l.65 3.05 1.3.75 2.96-.96 2 3.46-2.31 2.09v1.5l2.31 2.09-2 3.46-2.96-.96-1.3.75L14 20.28h-4l-.65-3.05-1.3-.75-2.96.96-2-3.46 2.31-2.09v-1.5L3.09 8.3l2-3.46 2.96.96 1.3-.75L10 2Z" transform="translate(0 .86)"/><circle cx="12" cy="12" r="3"/></svg>
 }

@@ -9,7 +9,7 @@ const configText='version: 1\nupdates: 12\nteam: []\nnamespaces:\n  channel: [id
 const file=text=>({type:'file',path:'venture.config.yaml',encoding:'base64',content:Buffer.from(text).toString('base64'),size:Buffer.byteLength(text),sha})
 const url='https://github.com/sample/repo/issues/12',api='https://api.github.com'+base
 const issue={id:99,number:12,repository_url:api,html_url:url,state:'open',locked:true,labels:[],comments:2,updated_at:'2026-11-30T00:00:00Z'}
-const comment=(id,created,updated=created)=>({id,body:'update '+id,user:{login:'sample'},created_at:created,updated_at:updated,
+const comment=(id,created,updated=created)=>({id,body:'update '+id,user:{login:'sample',id:42,avatar_url:id===2?'https://avatars.githubusercontent.com/u/42?v=4':'https://invalid.test/avatar.png'},created_at:created,updated_at:updated,
  issue_url:api+'/issues/12',html_url:url+'#issuecomment-'+id})
 function fixture({config=file(configText),current=issue,pages=[[comment(1,'2026-11-01T00:00:00Z','2026-11-29T00:00:00Z')],[comment(2,'2026-11-02T00:00:00Z')]],nextLast=false}={}){
  const calls=[]
@@ -48,7 +48,7 @@ test('Venture source uses actual default branch HEAD, fixed file allowlist and n
 test('Venture reads only locked source comments, complete pages and created-time ordering',async()=>{
  const f=fixture(),s=await readVentureSource(f.access,owner,repo,f)
  const result=await readVentureUpdates(f.access,owner,repo,s,f)
- assert.equal(result.state,'ready');assert.deepEqual(result.items.map(x=>x.id),[2,1])
+ assert.equal(result.state,'ready');assert.deepEqual(result.items.map(x=>x.id),[2,1]);assert.equal(result.items[0].authorAvatarUrl,'https://avatars.githubusercontent.com/u/42?v=4');assert.equal(result.items[1].authorAvatarUrl,undefined)
  assert.deepEqual(f.calls.slice(3),[base+'/issues/12',base+'/issues/12/comments?per_page=100&page=1',base+'/issues/12/comments?per_page=100&page=2',base+'/issues/12'])
 })
 test('Venture does not present unlocked, missing, PR, cross-repo or partial source as an official timeline',async()=>{
@@ -76,6 +76,7 @@ test('Venture closed source keeps history; duplicate or mismatched comments fail
 test('project readiness reads only effective configuration and locked source metadata',async()=>{
  for(const [options,state,count] of [
    [{config:null},'config_missing',3],
+   [{config:file('version: 2\nkind: profile\ndisplay-name: Profile\n')},'profile_only',3],
    [{config:file('bad')},'invalid_config',3],
    [{current:null},'source_invalid',4],
    [{current:{...issue,locked:false}},'source_unlocked',4],
@@ -93,7 +94,7 @@ test('project readiness reads only effective configuration and locked source met
  }
 })
 test('ordinary issue list does not fetch discussions before readiness and excludes operations source',async()=>{
- for(const options of [{config:null},{current:{...issue,locked:false}},{}]){
+ for(const options of [{config:null},{config:file('version: 2\nkind: profile\ndisplay-name: Profile\n')},{current:{...issue,locked:false}},{}]){
    const f=fixture(options);let reads=0
    const handler=createIssuesHandler({readAccess:async()=>f.access,projectRead:f.read,githubGet:async()=>{
      reads++

@@ -33,11 +33,11 @@ test('#31 read-only metadata endpoint logs failed whitelist file without leaking
   assert.ok(m.calls.every(call => !call.auth), 'public GitHub fetch must not expose OAuth')
   assert.equal(m.calls.some(call => call.path.includes('/issues')), false)
   const cover='https://cdn.example.test/render?width=1200#banner'
-  const withCover=fixture({config:'topic: labourchain\nwhitelist: true\ncover: '+cover+'\n'})
+  const withCover=fixture({config:'topic: labourchain\nwhitelist: true\ncover: '+cover+'\nfull-description: false\n'})
   const configured=await createTopicPageEndpoint({fetcher:withCover.fetcher,logger:withCover.logger}).fetch(new Request(url('topic-page')))
   assert.equal(configured.status,200)
   const result=await configured.json()
-  assert.equal(result.coverUrl,cover);assert.equal(result.config.cover,cover)
+  assert.equal(result.coverUrl,cover);assert.equal(result.config.cover,cover);assert.equal(result.config.fullDescription,false)
   assert.deepEqual(withCover.calls.map(c=>[c.host,c.path]),m.calls.map(c=>[c.host,c.path]))
 })
 

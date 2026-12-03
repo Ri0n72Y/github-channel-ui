@@ -6,6 +6,8 @@ import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
+import {FloorMediaInput} from '../../shared/src/FloorMediaInput'
 import { repoIssuesApi, trustedCreatedIssueUrl, type Repo, type RepoIssuesApi,type ChannelCreateContext } from '../../repo-issues/src/api'
 import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useLocation, useNavigate } from 'react-router'
@@ -178,7 +180,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     const name = channel?channel.slice(8):submittedTitle.trim()
     const body = description
     if (!projectReady || !projectInstalled || !verified || status !== 'ready' || authorizationReady.current!==permissionScope || currentPermissionScope.current!==permissionScope || verifiedScope!==permissionScope || pending ||
-        created || unknown || activeIssue || (channel&&!channelContext) || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 ||
+        created || unknown || activeIssue || (channel&&!channelContext) || ledger?.state==='pending' || !ledgerScope.current || channel===null || (channel&&!body.trim()) || !name || name.length > 256 || description.length > 20000 || mediaProblem(body,'issue-floor') ||
         !window.confirm('确认以你的 GitHub 身份在 ' + verified.full_name + ' 公开发起这条讨论'+(channel?'并关联 '+channel:'')+'？')) return
     const controller = gate.begin()
     if (!controller) return
@@ -302,8 +304,10 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
           <textarea id="create-issue-body" rows={8} maxLength={20000} required={Boolean(channel)} value={description}
             onChange={event => updateDraft(title,event.target.value)} />
         </label>
+        <FloorMediaInput body={description} onChange={next=>updateDraft(title,next)} context="issue-floor" imageHelp={!!channel} disabled={pending}/>
+        {mediaProblem(description,'issue-floor')&&<p role="alert">{mediaProblem(description,'issue-floor')}</p>}
         <div className={styles.actions}>
-          <button type="submit" disabled={pending || (channel?!description.trim():!title.trim())}>
+          <button type="submit" disabled={pending || !!mediaProblem(description,'issue-floor') || (channel?!description.trim():!title.trim())}>
             {pending ? '正在发布…' : '确认发布'}
           </button>
           <Link to={base}>返回项目</Link>

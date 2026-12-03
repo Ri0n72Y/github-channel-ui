@@ -46,8 +46,10 @@ function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'
       }
       if(path==='/user/installations/17/repositories'){
         assert.equal(auth,'Bearer user-token')
+        const page=Number(u.searchParams.get('page'))
+        if(state.listed&&typeof items==='function')return json(items(page))
         const repositories=state.listed?(items??[state.target]):[]
-        return json({total_count:repositories.length,repositories})
+        return json({total_count:repositories.length,repositories:repositories.slice((page-1)*100,page*100)})
       }
       if(path==='/repos/member/project')return json(state.target)
       if(path==='/repos/member/project/installation'){
@@ -94,6 +96,46 @@ test('participation candidates are bounded personal public admin repositories; p
  assert.equal((await s.handler.fetch(getRequest('participation_candidates',{page:6}))).status,400)
  assert.deepEqual(s.state.puts,[])
 })
+
+test('my project uses complete authorized topics, never Search or per-repository reads',async()=>{
+ const candidate=(id,topics)=>({...project,id,name:'project-'+id,full_name:'member/project-'+id,html_url:'https://github.com/member/project-'+id,topics})
+ const first=candidate(77,['existing','labourchain']),other=candidate(78,['different'])
+ const filler=Array.from({length:100},(_,i)=>candidate(1000+i,[]))
+ for(const [items,match,pages] of [
+  [[first,other],'unique',1],[[other],'none',1],[[first,{...other,topics:['labourchain']}],'multiple',1],
+  [[first,{...other,topics:undefined}],'unconfirmed',1],[[first,{...other,topics:['bad topic']}],'unconfirmed',1],
+  [[first,{...other,topics:['a','a']}],'unconfirmed',1],[[first,{...other,html_url:'https://evil.test/member/project-78'}],'unconfirmed',1],
+  [[first,{...other,private:true,topics:undefined}],'unique',1],
+  [[...filler,first],'unique',2],[[...filler,{...first,id:1000}],'unconfirmed',2],
+  [[...Array.from({length:499},(_,i)=>candidate(3000+i,[])),first],'unique',5],
+  [[...filler,...Array.from({length:401},(_,i)=>candidate(2000+i,[]))],'unconfirmed',1],
+  [page=>({total_count:page===1?101:102,repositories:page===1?filler:[first,other]}),'unconfirmed',2],
+  [[first,{...other,full_name:first.full_name,name:first.name,html_url:first.html_url}],'unconfirmed',1]
+ ]){
+  const s=setup({items,grant:'read'})
+  const meta=await s.handler.fetch(new Request('https://labour.test'+root+'?owner=sample&repo=repo'))
+  assert.equal(meta.status,200)
+  const store=createTopicSourceStore({fetcher:s.fixture.fetcher})
+  const snapshot=await store.snapshot('sample','repo')
+  const handler=createTopicParticipationEndpoint({fetcher:s.fixture.fetcher,store})
+  s.calls.length=0
+  const fields={sourceId:50,sourceHead:snapshot.headSha,expectedTopic:'labourchain'}
+  const result=await handler.fetch(getRequest('participation_my_project',fields))
+  assert.equal(result.status,200,await result.clone().text())
+  const body=await result.json();assert.equal(body.match,match)
+  assert.equal(body.actorId,42);assert.equal(body.sourceId,50);assert.equal(body.sourceHead,snapshot.headSha);assert.equal(body.topic,'labourchain')
+  assert.deepEqual(body.target,match==='unique'?{id:77,owner:'member',repo:'project-77',full_name:'member/project-77',html_url:'https://github.com/member/project-77'}:undefined)
+  assert.equal(s.calls.filter(c=>c.path==='/user/installations/17/repositories').length,pages)
+  assert.ok(s.calls.every(c=>c.method==='GET'&&!c.path.startsWith('/repos/')&&!c.path.startsWith('/search/')))
+  assert.deepEqual(s.state.puts,[])
+  const before=s.calls.length
+  assert.equal((await handler.fetch(getRequest('participation_my_project',fields,false))).status,401)
+  assert.equal(s.calls.length,before)
+  assert.equal((await handler.fetch(getRequest('participation_my_project',{...fields,expectedTopic:'wrong'}))).status,409)
+  assert.equal(s.calls.filter(c=>c.path==='/user/installations/17/repositories').length,pages)
+ }
+})
+
 test('missing actual administration grant and stale actor fail before listing or writing',async()=>{
  for(const variant of [{grant:'read'},{personalStatus:404}]){
   const s=setup(variant)

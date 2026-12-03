@@ -182,18 +182,20 @@ test('Repo A -> B: StrictMode remount hides old cards and preserves per-repo bra
  } finally {await app.close()}
 })
 test('RepoHome unopened compact card defers full README and keeps exact admin initialization gate without another read',async()=>{
- let reads=0,feedReads=0,actor=null,admin=false,verifies=0,state='config_missing'
+ let reads=0,feedReads=0,actor=null,admin=false,verifies=0,state='config_missing',profileReads=0,interactionReads=0
  const content='# Project\n\nIntro paragraph. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n## Participation\n\n[Safe source](https://example.com/path) [Unsafe](javascript:bad) [Relative](./guide.md)\n\n![Unsafe image](data:image/png;base64,AA)\n\nLAST README CONTENT'
  const api={getHome:async(o,r,b)=>{reads++;return {repositoryAccess:'installed',repository:{name:r,full_name:o+'/'+r,description:'Intro paragraph.',html_url:'https://github.com/'+o+'/'+r},branch:b||'main',venture:{state,branch:'main'},team:{state:'empty',members:[]},readme:{state:'ready',path:'README.md',content}}},
   getFeed:async()=>{feedReads++;throw Error('unopened project must not read feed')},getCapability:async()=>{throw Error('not authorized')}}
- const app=await mount('/sample/repo','/:owner/:repo',Home,{api,issueApi:{getSession:async()=>!!actor,getAppSession:async()=>appSession(!!actor,actor),verify:async(o,r)=>{verifies++;const value=verifiedRepo(o,r);return {...value,user:{...value.user,id:actor},repository:{...value.repository,permissions:{...value.repository.permissions,admin}}}}}})
+ const configApi={getAppSession:async()=>appSession(!!actor,actor),get:async()=>{interactionReads++;throw Error('unexpected interaction capability')},getProfileFiles:async()=>{profileReads++;throw Error('profile is read only after navigation')},writeProfileFile:async()=>{throw Error('unexpected write')},checkProfileFile:async()=>{throw Error('unexpected check')}}
+ const app=await mount('/sample/repo','/:owner/:repo',Home,{api,configApi,issueApi:{getSession:async()=>!!actor,getAppSession:async()=>appSession(!!actor,actor),verify:async(o,r)=>{verifies++;const value=verifiedRepo(o,r);return {...value,user:{...value.user,id:actor},repository:{...value.repository,permissions:{...value.repository.permissions,admin}}}}}})
  try{
   const init=()=>app.host.querySelector('a[href="/sample/repo/config/venture"]')
+  const edit=()=>app.host.querySelector('a[href="/sample/repo/config/venture?profile=1"]')
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
   assert.match(app.host.textContent,/Intro paragraph/)
   assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
   assert.equal(app.host.querySelector('img'),null)
-  assert.equal(init(),null);assert.equal(verifies,0)
+  assert.equal(init(),null);assert.equal(edit(),null);assert.equal(verifies,0)
   const before=reads
   const details=[...app.host.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='阅读完整项目介绍')
   await act(async()=>{details.open=true;details.dispatchEvent(new Event('toggle'))});await flush()
@@ -203,16 +205,21 @@ test('RepoHome unopened compact card defers full README and keeps exact admin in
   assert.equal(app.host.querySelector('a[href^="javascript:"],a[href*="guide.md"],img[src^="data:"]'),null)
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"],a[href="/sample/repo/channels"],#team-heading'),null)
   assert.ok(reads>0)
-  actor=1;await change();assert.equal(init(),null);assert.equal(verifies,1)
-  admin=true;await change();assert.ok(init());assert.equal(init().querySelector('h2').textContent,'开通项目互动');assert.equal(init().querySelector('button,a'),null)
+  actor=1;await change();assert.equal(init(),null);assert.equal(edit(),null);assert.equal(verifies,1)
+  admin=true;await change();assert.ok(init());assert.equal(init().querySelector('h2').textContent,'开通项目互动');assert.equal(init().querySelector('button,a'),null);assert.equal(edit()?.textContent,'编辑项目信息')
   assert.ok(app.host.querySelector('a[href="/sample/repo/config"][aria-label="项目设置"][title="项目设置"] svg[aria-hidden="true"]'))
   assert.equal(app.host.querySelector('a[href="/sample/repo/config"]').textContent,'')
   assert.doesNotMatch(app.host.textContent,/LAST README CONTENT/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/channels"],#team-heading'),null)
-  state='invalid_config';await change();assert.equal(init(),null);assert.match(app.host.textContent,/项目互动设置需要修复/)
-  state='error';await change();assert.equal(init(),null)
-  state='config_missing';actor=null;await change();assert.equal(init(),null)
-  assert.equal(feedReads,0)
+  state='profile_only';await change();assert.ok(init());assert.ok(edit())
+  for(const stateValue of ['source_unlocked','source_invalid','invalid_config','error']){
+   state=stateValue;await change();assert.equal(init(),null);assert.ok(edit(),state)
+  }
+  assert.equal(feedReads,0);assert.equal(interactionReads,0);assert.equal(profileReads,0)
+  state='ready';await change();assert.ok(edit());assert.ok(feedReads>0);assert.equal(interactionReads,0);assert.equal(profileReads,0)
+  actor=2;admin=false;await change();assert.equal(edit(),null)
+  state='config_missing';actor=null;await change();assert.equal(init(),null);assert.equal(edit(),null)
+  assert.equal(profileReads,0)
  }finally{await app.close()}
 })
 
@@ -315,7 +322,7 @@ async function configJourney({read,write,helpHref,accessHeaders=installedHeaders
   if(response.ok)for(const [key,value] of Object.entries(accessHeaders))if(!response.headers.has(key))response.headers.set(key,value)
   return response
  })
- const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api,owner:'sample',repo:'repo',helpHref})
+ const app=await mount('/sample/repo/config/venture','/:owner/:repo/config/venture',Config,{api:{...api,getProfileFiles:undefined,writeProfileFile:undefined,checkProfileFile:undefined},owner:'sample',repo:'repo',helpHref})
  return {app,requests,posts:()=>requests.filter(x=>x.method==='POST'),
   verify:()=>{for(const request of requests){
    assert.equal(request.path,'/api/repo-config')
@@ -437,6 +444,10 @@ test('Config combined form save retains all fields; definitive rejection and mai
  const confirm=window.confirm
  try{
   assert.equal(save().disabled,true)
+  const displayName=()=>app.host.querySelector('#venture-display-name')
+  assert.equal(displayName().value,'repo')
+  await act(async()=>input(displayName(),''));assert.equal(save().disabled,true)
+  await act(async()=>input(displayName(),'新的项目名称'))
   await act(async()=>input(description(),'新的项目简介'))
   await act(async()=>input(field('cover'),cover))
   await act(async()=>buttonWith(app.host,'编辑成员 Alice').click())
@@ -473,12 +484,12 @@ test('Config combined form save retains all fields; definitive rejection and mai
    const request=j.posts().at(-1).body
    if(body)assert.deepEqual(request,body);else body=request
    assert.deepEqual(parseVentureConfig(request.content,'sample','repo').config,{
-    version:2,updates:99,description:'新的项目简介',banner,cover,
+    version:2,updates:99,'display-name':'新的项目名称',description:'新的项目简介',banner,cover,
     team:[{id:'stable',name:'Alice updated',role:'Lead',bio:'Original bio',githubUsername:'alice',avatarUrl:'https://example.test/avatar',links:[{label:'Portfolio',url:'https://example.test/new'}]}],
     namespaces:{channel:['review']}
    })
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-   assert.equal(description().value,'新的项目简介');assert.equal(field('cover').value,cover)
+   assert.equal(displayName().value,'新的项目名称');assert.equal(description().value,'新的项目简介');assert.equal(field('cover').value,cover)
    assert.doesNotMatch(app.host.textContent,/写入结果未知/)
   }
   assert.equal(j.posts().length,2)
@@ -666,15 +677,17 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
   const unlock=()=>[...app.host.querySelectorAll('button')].find(x=>x.textContent.includes('解除锁定并重新读取'))
   const originalConfirm=window.confirm
   try{
-   const draft='local change'
+   const draft='new-channel'
+   const staged=()=>app.host.querySelector('[aria-label="移除频道 '+draft+'"]')
+   async function stage(){await act(async()=>input([...app.host.querySelectorAll('label')].find(l=>l.textContent.startsWith('新频道名称')).querySelector('input'),draft));await act(async()=>buttonWith(app.host,'添加频道').click())}
    // The selected operation must really be enabled before the uncertain write.
-   if(action==='save_config')await act(async()=>input(app.host.querySelector('#venture-description'),draft))
+   if(action==='save_config')await stage()
    else await act(async()=>checkbox().click())
    const submit=action==='save_config'?save:sync
    assert.ok(submit()&&!submit().disabled)
    await act(async()=>submit().click())
    const {parseVentureConfig}=await server.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
-   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},description:draft})
+   if(action==='save_config')assert.deepEqual(parseVentureConfig(posts[0].body.content,'sample','repo').config,{version:1,updates:12,team:[],namespaces:{channel:['todo',draft]}})
    const expected=action==='save_config'
     ? {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:posts[0].body.content,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha}
     : {action,owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,expectedHeadSha:snapshot.headSha,expectedFileSha:snapshot.fileSha,previewId:snapshot.snapshotId,confirmRemovals:true}
@@ -693,7 +706,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await flush()
    assert.ok(reads.length>=2)
-   if(action==='save_config')assert.equal(app.host.querySelector('#venture-description').value,draft)
+   if(action==='save_config')assert.ok(staged()?.disabled)
    assert.ok(!save()||save().disabled)
    assert.ok(!sync()||sync().disabled)
    await act(async()=>{save()?.click();sync()?.click()})
@@ -705,8 +718,7 @@ test('Config uncertain Save or Label Sync locks both HTTP writes until an explic
    window.confirm=()=>true
    await act(async()=>unlock().click())
    await flush()
-   if(action==='save_config'&&app.host.querySelector('#venture-description').value!==draft)
-     await act(async()=>input(app.host.querySelector('#venture-description'),draft))
+   if(action==='save_config'&&!staged())await stage()
    if(action==='sync_labels'&&!checkbox().checked)await act(async()=>checkbox().click())
    assert.ok(!submit().disabled)
    await act(async()=>submit().click())
@@ -1625,7 +1637,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   configText:'# 活动配置\n\ntopic: labourchain\n  # 登记项目说明\nwhitelist: false\n# 横幅说明\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
   defaultBranch:'main',allowedRepositories:[]}
  const image='https://cdn.example.test/render?width=1200#banner'
- const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\n'
+ const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\nfull-description: false\n'
  let nextRead=()=>Promise.resolve(baseline),writes=0,current=baseline
  const refreshes=[]
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
@@ -1679,6 +1691,8 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   const toggle=app.host.querySelector('[role="switch"]')
   await act(async()=>toggle.click());assert.equal(toggle.checked,true);assert.equal(save().disabled,false)
   await act(async()=>toggle.click());assert.equal(toggle.checked,false);assert.equal(save().disabled,true)
+  const full=app.host.querySelector('#topic-config-full-description');assert.equal(full.checked,true)
+  await act(async()=>full.click());assert.equal(full.checked,false);assert.equal(save().disabled,false)
   await act(async()=>input(field(),''));assert.equal(save().disabled,true)
   await act(async()=>input(field(),'edited-topic'))
   await act(async()=>toggle.click());await act(async()=>input(cover,image))
@@ -1694,7 +1708,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   same.resolve(baseline)
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image);assert.equal(app.host.querySelector('#topic-config-full-description').checked,false)
   assert.ok(save().disabled)
   await act(async()=>save().click())
   assert.equal(writes,1)
@@ -1707,14 +1721,14 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   await act(async()=>app.host.querySelector('button[aria-label="重新读取活动配置"]').click())
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image);assert.equal(app.host.querySelector('#topic-config-full-description').checked,false)
   assert.ok(save().disabled)
   nextRead=()=>Promise.resolve({...baseline,headSha:'c'.repeat(40),configSha:'d'.repeat(40),
    configText:'topic: remote-topic\nwhitelist: false\n',config:{topic:'remote-topic',whitelist:false}})
   await act(async()=>recheck().click())
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image);assert.equal(app.host.querySelector('#topic-config-full-description').checked,false)
   assert.equal(save().disabled,false)
   assert.equal(writes,1)
  }finally{await app.close()}
@@ -2153,6 +2167,82 @@ test('shared Markdown renders supported syntax and rejects executable markup and
  }finally{await app.close()}
 })
 
+test('floor players are user-activated, suppress historical mixed media and keep ordinary Markdown unchanged',async()=>{
+ const {SafeMarkdown}=await server.ssrLoadModule('/plugins/shared/src/SafeMarkdown.tsx')
+ const image='![poster](https://cdn.example.test/p.png)',direct='@[video](https://cdn.example.test/a.mp4)',unknown='@[video](https://example.test/watch)',yt='@[video](https://youtu.be/dQw4w9WgXcQ)'
+ const body='start\n\n'+image+'\n\n> '+unknown+'\n\n- '+direct+'\n\n'+yt+'\n\nend'
+ const app=await mount('/','/',SafeMarkdown,{body,mediaContext:'issue-floor'})
+ try{
+  assert.equal(app.host.querySelector('video,iframe,img'),null)
+  assert.match(app.host.textContent,/start[\s\S]*end/)
+  assert.equal(app.host.querySelectorAll('[aria-label="楼层视频"]').length,1)
+  await act(async()=>buttonWith(app.host,'播放视频（外部来源）').click())
+  const v=app.host.querySelector('video')
+  assert.equal(v.getAttribute('src'),'https://cdn.example.test/a.mp4');assert.ok(v.controls);assert.equal(v.autoplay,false);assert.equal(v.getAttribute('preload'),'none')
+  assert.equal(app.host.querySelector('img,iframe'),null)
+  await act(async()=>v.dispatchEvent(new Event('error')))
+  assert.equal(app.host.querySelector('video,img'),null);assert.match(app.host.textContent,/视频加载失败/)
+  assert.ok(app.host.querySelector('a[href="https://cdn.example.test/a.mp4"]'))
+ }finally{await app.close()}
+ for(const [props,images,players] of [
+   [{body:image+'\n'+image,mediaContext:'issue-floor'},2,0],
+   [{body:image+'\n'+image,mediaContext:'venture-update'},1,0],
+   [{body:unknown+'\n'+image,mediaContext:'issue-floor'},0,1],
+   [{body:'@[video](http://example.test/a.mp4)\n'+image,mediaContext:'issue-floor'},1,0],
+   [{body:yt+'\n'+image,mediaContext:'issue-floor',compact:true},0,0],
+   [{body:yt+'\n'+image},1,0],
+   [{body:'\x60'+image+'\x60\n\n\x60\x60\x60\n'+yt+'\n\x60\x60\x60',mediaContext:'issue-floor'},0,0],
+ ]){
+  const view=await mount('/','/',SafeMarkdown,props)
+  try{assert.equal(view.host.querySelectorAll('img').length,images);assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,players);assert.equal(view.host.querySelector('video,iframe'),null)}finally{await view.close()}
+ }
+ for(const body of ['a \x60open\r\r'+image+'\r\rclose\x60\r\r'+direct,'a \x60open\n===\n'+image+'\nclose\x60\n\n'+direct,'# a \x60open\n'+image+'\nclose\x60\n\n'+direct,'- a \x60open\n'+image+'\nclose\x60\n\n'+direct,'> a \x60open\n'+image+'\nclose\x60\n\n'+direct]){
+  const view=await mount('/','/',SafeMarkdown,{body,mediaContext:'issue-floor'})
+  try{
+   assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,1)
+   assert.equal(view.host.querySelector('img,video,iframe'),null)
+   assert.match(view.host.textContent,/其他媒体已省略/)
+  }finally{await view.close()}
+ }
+ const embed=await mount('/','/',SafeMarkdown,{body:yt,mediaContext:'venture-update'})
+ try{
+  await act(async()=>buttonWith(embed.host,'播放视频（外部来源）').click())
+  const frame=embed.host.querySelector('iframe')
+  assert.equal(frame.getAttribute('src'),'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=0&playsinline=1')
+  assert.equal(frame.getAttribute('sandbox'),'allow-scripts allow-same-origin')
+  assert.equal(frame.getAttribute('referrerpolicy'),'strict-origin-when-cross-origin')
+  await act(async()=>buttonWith(embed.host,'关闭播放器').click());assert.equal(embed.host.querySelector('iframe'),null)
+ }finally{await embed.close()}
+ const {FloorMediaInput}=await server.ssrLoadModule('/plugins/shared/src/FloorMediaInput.tsx')
+ const {useState}=React
+ function Editor({initialBody='draft\n'+image}){const [draft,setDraft]=useState(initialBody);return h('form',null,h('textarea',{value:draft,readOnly:true}),h(FloorMediaInput,{body:draft,onChange:setDraft,context:'venture-update',imageHelp:true}))}
+ const editor=await mount('/','/',Editor,{})
+ const confirm=window.confirm
+ try{
+  const link=editor.host.querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]');assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'))
+  const initial=editor.host.querySelector('textarea').value
+  assert.match(editor.host.textContent,/上传完成后复制图片直链/)
+  const upload='https://mini-tools.uk/upload/?lang=en'
+  await act(async()=>input(editor.host.querySelector('input'),upload));await act(async()=>buttonWith(editor.host,'添加图片链接').click())
+  assert.match(editor.host.textContent,/不要使用图床上传页面/);assert.equal(editor.host.querySelector('textarea').value,initial)
+  assert.equal(editor.host.querySelector('input').value,upload)
+  await act(async()=>input(editor.host.querySelector('input'),'https://cdn.example.test/a.mp4'))
+  window.confirm=()=>false;await act(async()=>buttonWith(editor.host,'添加视频链接').click());assert.equal(editor.host.querySelector('textarea').value,initial)
+  window.confirm=()=>true;await act(async()=>buttonWith(editor.host,'添加视频链接').click());assert.equal(editor.host.querySelector('textarea').value,'draft\n@[video](https://cdn.example.test/a.mp4)')
+  await act(async()=>input(editor.host.querySelector('input'),'https://cdn.example.test/p.png'));await act(async()=>buttonWith(editor.host,'添加图片链接').click())
+  assert.match(editor.host.textContent,/图片与视频不能同时提交/);assert.equal(editor.host.querySelector('textarea').value,'draft\n@[video](https://cdn.example.test/a.mp4)')
+ }finally{window.confirm=confirm;await editor.close()}
+ const blockedDraft='draft\n'+image+'\n\n\x60\x60\x60js\ncode'
+ const blocked=await mount('/','/',Editor,{initialBody:blockedDraft})
+ try{
+  await act(async()=>input(blocked.host.querySelector('input'),'https://cdn.example.test/a.mp4'))
+  window.confirm=()=>true;await act(async()=>buttonWith(blocked.host,'添加视频链接').click())
+  assert.match(blocked.host.textContent,/新增媒体未形成有效标记/)
+  assert.equal(blocked.host.querySelector('textarea').value,blockedDraft)
+  assert.equal(blocked.host.querySelector('input').value,'https://cdn.example.test/a.mp4')
+ }finally{window.confirm=confirm;await blocked.close()}
+})
+
 test('anonymous discussion is readable; confirmed reply length and empty body are enforced by the mounted page',async()=>{
  const long=replyComment(101,'长'.repeat(1500))
  for(const authorized of [false,true]){
@@ -2171,6 +2261,11 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
     await act(async()=>input(replyArea(app),'x'.repeat(20000)))
     await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
     assert.ok(replySend(app).disabled)
+    for(const invalid of ['a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','# a \x60open\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)']){
+     await act(async()=>input(replyArea(app),invalid));assert.equal(replySend(app).disabled,true)
+     await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+     assert.deepEqual(svc.writes,[]);assert.equal(replyArea(app).value,invalid)
+    }
     await act(async()=>input(replyArea(app),'short'))
     assert.equal(replySend(app).disabled,false)
    }
@@ -3282,6 +3377,89 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(posts.length,1)
  }finally{await app.close()}
 })
+test('registered Venture edit uses original author and version, media input and comment-specific unknown lock',async()=>{
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const url='https://github.com/sample/repo/issues/12',t0='2026-11-30T00:00:00Z',t1='2026-11-30T00:00:01Z',t2='2026-11-30T00:00:02Z'
+ const image='![photo](https://cdn.example.test/p.png)',video='@[video](https://cdn.example.test/v.mp4)'
+ const avatar='https://avatars.githubusercontent.com/u/123?v=4'
+ const item=(id,authorId,body,updatedAt=t0)=>({id,body,author:'operator',...(authorId===undefined?{}:{authorId}),authorAvatarUrl:id===77?avatar:'https://evil.test/avatar.png',createdAt:t0,updatedAt,url:url+'#issuecomment-'+id})
+ let actor=123,mode='stale',rows=[item(77,123,'Original\n\n'+image),item(78,999,'Other actor with same login'),item(79,123,'Independent comment'),item(80,undefined,'Unverified author')],posts=[],feedReads=0,late
+ const request=async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
+  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  assert.equal(u.pathname,'/api/repo-feed')
+  if(init.method!=='POST'){feedReads++;return Response.json({state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url},{headers:installedHeaders})}
+  const payload=JSON.parse(init.body);posts.push(payload);assert.equal(payload.action,'edit_update');assert.equal(payload.actorId,actor);assert.equal(payload.confirmed,true)
+  if(mode==='stale')return Response.json({state:'stale_preview',error:'version changed',outcomeUnknown:false},{status:409})
+  if(mode==='unknown')throw Error('controlled lost edit response')
+  if(mode==='late')return new Promise(resolve=>{late=resolve})
+  const updated=item(payload.commentId,actor,payload.content,t2)
+  rows=rows.map(x=>x.id===updated.id?updated:x)
+  return Response.json({state:'edited',comment:updated})
+ }
+ const api=createRepoConfigApi(request),feedApi=createRepoHomeApi(request)
+ const homeApi={...fixtureProjectApi,getFeed:feedApi.getFeed,getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update-edit',issue:12,commentId:77}
+ const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
+ let app=await open()
+ const originalConfirm=window.confirm
+ const card=id=>[...app.host.querySelectorAll('article')].find(node=>node.querySelector('a[href="'+url+'#issuecomment-'+id+'"]'))
+ const editor=()=>app.host.querySelector('form[aria-label="编辑动态 77"]')
+ const submit=()=>act(async()=>editor().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+ const click=(root,label)=>act(async()=>buttonWith(root,label).click())
+ try{
+  await flush()
+  const menu=id=>card(id).querySelector('button[aria-label="动态操作"]')
+  const openEdit=async id=>{await act(async()=>menu(id).click());await click(card(id),'编辑动态')}
+  assert.ok(card(77)&&card(79));assert.ok(menu(77));assert.ok(menu(79));assert.equal(menu(78),null);assert.equal(menu(80),null)
+  const img=card(77).querySelector('img[src="'+avatar+'"]');assert.ok(img);assert.equal(img.getAttribute('referrerpolicy'),'no-referrer')
+  assert.equal(card(78).querySelector('img'),null)
+  await act(async()=>img.dispatchEvent(new Event('error')));assert.equal(card(77).querySelector('img[src="'+avatar+'"]'),null)
+  assert.equal(app.host.querySelector('#venture-update-content').placeholder,'分享项目进展…')
+  const reads=feedReads
+  await act(async()=>menu(77).click());assert.equal(menu(77).getAttribute('aria-expanded'),'true')
+  assert.equal(document.activeElement,buttonWith(card(77),'编辑动态'))
+  await act(async()=>document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
+  assert.equal(menu(77).getAttribute('aria-expanded'),'false');assert.equal(document.activeElement,menu(77))
+  await openEdit(77);assert.equal(feedReads,reads)
+  const area=()=>editor().querySelector('textarea'),save=()=>editor().querySelector('button[type="submit"]')
+  assert.equal(area().value,rows[0].body);assert.equal(document.activeElement,area())
+  await act(async()=>input(area(),rows[0].body+'\n'+video));assert.equal(save().disabled,true);await submit();assert.equal(posts.length,0)
+  await act(async()=>input(area(),rows[0].body))
+  assert.equal(editor().querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]').target,'_blank')
+  await act(async()=>input(editor().querySelector('input'),'https://cdn.example.test/v.mp4'))
+  window.confirm=()=>false;await click(editor(),'添加视频链接');assert.equal(area().value,rows[0].body)
+  window.confirm=()=>true;await click(editor(),'添加视频链接')
+  const edited=area().value;assert.match(edited,/Original/);assert.ok(edited.includes(video));assert.ok(!edited.includes(image))
+  await submit();await flush();assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
+  rows=rows.map(x=>x.id===77?item(77,123,'External version',t1):x)
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  assert.equal(area().value,edited);assert.equal(save().disabled,true)
+  await click(editor(),'采用当前版本');assert.equal(area().value,edited);assert.equal(save().disabled,false)
+  mode='unknown';await submit();await flush();assert.equal(posts.length,2);assert.equal(posts[1].expectedUpdatedAt,t1)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',source:url+'#issuecomment-77'});assert.equal(save().disabled,true)
+  await submit();assert.equal(posts.length,2)
+  assert.ok(app.host.querySelector('#venture-update-content'),'publish lock is independent')
+  await app.close();app=await open();await flush()
+  assert.ok(buttonWith(card(77),'已核查，解除该条编辑锁'));assert.ok(menu(79));assert.equal(posts.length,2)
+  await click(card(77),'已核查，解除该条编辑锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,2)
+  await openEdit(77);await act(async()=>input(area(),'Confirmed edit\n\n'+image));mode='success';await submit();await flush()
+  assert.equal(posts.length,3);assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'});assert.equal(editor(),null);assert.match(app.host.textContent,/动态已编辑/)
+  await openEdit(79)
+  const independent=app.host.querySelector('form[aria-label="编辑动态 79"]')
+  await act(async()=>input(independent.querySelector('textarea'),'actor one secret'));mode='late'
+  await act(async()=>independent.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(posts.length,4)
+  actor=999;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  await act(async()=>late(Response.json({state:'edited',comment:item(79,123,'actor one secret',t2)})));await flush()
+  assert.equal(app.host.querySelector('form[aria-label="编辑动态 79"]'),null);assert.doesNotMatch(app.host.textContent,/actor one secret/)
+  assert.deepEqual(readWriteCheck({...scope,commentId:79}),{state:'pending',source:url+'#issuecomment-79'});assert.equal(posts.length,4)
+ }finally{window.confirm=originalConfirm;await app.close()}
+})
+
 test('registered home keeps confirmed publication source through failed persistence, feed reload and creation receipt revalidation',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
@@ -3691,7 +3869,7 @@ async function participationJourney(state={}){
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const target={id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}
  const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
- const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false,admin:false,adminReads:0},state)
+ const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false,admin:false,adminReads:0,navigation:false,navReads:0,match:'none'},state)
  const other={id:78,owner:'member',repo:'other',full_name:'member/other',html_url:'https://github.com/member/other'}
  const targets=data.other?[target,other]:[target]
  if(data.topic)snapshot.config.topic=data.topic
@@ -3718,6 +3896,7 @@ async function participationJourney(state={}){
    }
    const view=u.searchParams.get('view')
    if(view){assert.equal(Number(u.searchParams.get('actorId')),data.actor)}
+   if(view==='participation_my_project'){data.navReads++;assert.equal(u.searchParams.get('sourceHead'),snapshot.headSha);assert.equal(u.searchParams.get('expectedTopic'),snapshot.config.topic);assert.equal(u.searchParams.get('sourceId'),'50');const body={state:'my_project',actorId:data.actor,sourceId:50,sourceHead:snapshot.headSha,topic:snapshot.config.topic,match:data.match,...(data.match==='unique'?{target}: {})};return data.navPending?data.navPending.promise:Response.json(data.navResponse?data.navResponse(body):body)}
    if(view==='participation_candidates'){data.lists++;return Response.json({state:'candidates',items:targets,page:1,hasNext:false,windowExhausted:false})}
    if(view==='participation_preview'){data.previews++;const chosen=targets.find(p=>p.id===Number(u.searchParams.get('targetId')));return Response.json({...receipt,target:chosen,state:'ready',names:['existing'],sourceHead:snapshot.headSha,proof:'join-proof'})}
    if(view==='participation_check'){data.checks++;if(data.checkFailure)return Response.json({state:data.checkFailure,error:'原操作无法核验',outcomeUnknown:false},{status:data.checkFailure==='source_changed'?409:403});return Response.json({...receipt,state:'already_associated',names:['existing',receipt.topic]})}
@@ -3726,13 +3905,41 @@ async function participationJourney(state={}){
   }
   throw Error('Unexpected '+address)
  }))
- const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ // The existing mutation tests explicitly inject the legacy port; the production
+ // navigation test below uses the unmodified real service including myProject.
+ const activeApi=data.navigation?api:{...api,participation:{...api.participation,myProject:undefined}}
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api:activeApi})
  const scope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',fixture:false,sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'project'}
  const click=async label=>{const b=buttonWith(app.host,label);assert.ok(b,label);await act(async()=>b.click());await flush()}
  const select=async(index=0)=>{const radio=app.host.querySelectorAll('input[name="participation-project"]')[index];assert.ok(radio);await act(async()=>radio.click());await click('下一步')}
  const session=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
  return {app,data,scope,readWriteCheck,putWriteCheck,click,select,session,dialog:()=>app.host.querySelector('[role="dialog"]')}
 }
+
+
+test('Topic my project navigates only with a current unique binding and preserves original recovery',async()=>{
+ const j=await participationJourney({navigation:true,actor:null})
+ try{
+  const link=()=>Array.from(j.app.host.querySelectorAll('a')).find(a=>a.textContent==='我的项目')
+  const old=()=>buttonWith(j.app.host,'添加已有项目')
+  assert.equal(j.data.navReads,0);assert.equal(link(),undefined);assert.equal(old(),undefined)
+  j.data.actor=42;j.data.match='unique';await j.session()
+  assert.equal(link()?.getAttribute('href'),'/member/project');assert.equal(old(),undefined);assert.equal(j.data.lists,0)
+  for(const match of ['none','multiple','unconfirmed']){
+   j.data.match=match;await j.session();assert.equal(link(),undefined)
+  }
+  j.data.match='unique';j.data.navResponse=body=>({...body,sourceId:51});await j.session();assert.equal(link(),undefined)
+  j.data.navResponse=null;j.data.navPending=deferred();await j.session()
+  const pending=j.data.navPending;j.data.navPending=null;j.data.actor=null;await j.session()
+  pending.resolve(Response.json({state:'my_project',actorId:42,sourceId:50,sourceHead:'b'.repeat(40),topic:'labourchain',match:'unique',target:{id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}}))
+  await flush();assert.equal(link(),undefined)
+  j.putWriteCheck(j.scope,{state:'pending',source:'https://github.com/member/project',priorTopics:['existing']})
+  j.data.actor=43;j.data.installation='not_installed';await j.session();assert.equal(buttonWith(j.app.host,'核查上次参与'),undefined)
+  j.data.actor=42;await j.session();assert.ok(buttonWith(j.app.host,'核查上次参与'));assert.equal(link(),undefined)
+  await j.click('核查上次参与');await j.click('核查原参与结果')
+  assert.equal(j.data.checks,1);assert.equal(j.data.posts,0);assert.equal(j.data.lists,0);assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+ }finally{await j.app.close();window.sessionStorage.clear()}
+})
 
 test('Topic participation is explicit, cancel is read-only and association is not search inclusion',async()=>{
  const j=await participationJourney({actor:null})
@@ -3961,4 +4168,61 @@ test('MyProjectsList optional host path policy only restricts valid Public links
   assert.equal(links[0].target,'_blank')
   assert.equal(links[0].rel,'noopener noreferrer')
  }finally{await j.app.close()}
+})
+
+test('Profile and README saves are independent and an uncertain README remains locked to its actor',async()=>{
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
+ const posts=[]
+ const api=createRepoConfigApi(async(address,init={})=>{
+  const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
+  if(url.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
+  assert.equal(url.pathname,'/api/repo-config')
+  if(init.method!=='POST'){
+   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
+   return Response.json({state:'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:true,canSaveConfig:false}},{headers:installedHeaders})
+  }
+  const body=JSON.parse(init.body);posts.push(body)
+  if(body.action==='save_profile'){
+   profileText='version: 2\nkind: profile\ndisplay-name: Edited\n';head='c'.repeat(40);profileSha='d'.repeat(40)
+   return Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:head,commitSha:head,fileSha:profileSha})
+  }
+  assert.equal(body.action,'save_readme')
+  head='9'.repeat(40)
+  return Response.json({state:'file_unknown',path:'README.md',branch:'main',outcomeUnknown:true,error:'response lost'})
+ })
+ const app=await mount('/sample/repo/config/venture?profile=1','/:owner/:repo/config/venture',Config,{api})
+ const field=id=>app.host.querySelector('#'+id),button=label=>buttonWith(app.host,label)
+ async function until(condition){for(let i=0;i<80&&!condition();i++)await act(async()=>{await new Promise(r=>setTimeout(r,10))});assert.ok(condition())}
+ async function click(label){const el=button(label);assert.ok(el&&!el.disabled,label);await act(async()=>el.click())}
+ try{
+  await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  await act(async()=>{input(field('profile-display-name'),'Edited');input(field('profile-readme'),'# Draft\n')})
+  await click('保存项目资料')
+  await until(()=>posts.length===1&&button('保存 README')&&!button('保存 README').disabled)
+  assert.equal(posts[0].action,'save_profile');assert.equal(posts[0].profile['display-name'],'Edited');assert.equal(posts[0].expectedFileSha,'b'.repeat(40))
+  assert.equal(readme,'# Original\n');assert.equal(field('profile-readme').value,'# Draft\n')
+  // The verified own profile commit advanced the untouched README's baseline.
+  // An external HEAD with the same README SHA must not do so without explicit adoption.
+  head='f'.repeat(40);await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>button('核对并采用README新版本'))
+  assert.equal(field('profile-readme').value,'# Draft\n');assert.ok(button('保存 README').disabled);assert.equal(posts.length,1)
+  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/blob/'+'c'.repeat(40)+'/README.md"]'))
+  await click('核对并采用README新版本');await until(()=>!button('保存 README').disabled)
+  // Keep a different draft while an uncertain write advances HEAD again.
+  await act(async()=>input(field('profile-display-name'),'Unsubmitted name'))
+  await click('保存 README');await until(()=>posts.length===2&&app.host.textContent.includes('写入结果待核查')&&button('核对并采用项目资料新版本'))
+  assert.equal(posts[1].content,'# Draft\n');assert.equal(posts[1].expectedHeadSha,'f'.repeat(40))
+  assert.ok(button('保存 README').disabled);assert.ok(button('保存项目资料').disabled)
+  assert.equal(field('profile-display-name').value,'Unsubmitted name');assert.equal(posts.length,2)
+  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-readme',fixture:false}
+  assert.equal(readWriteCheck(scope).state,'pending')
+  actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  assert.doesNotMatch(app.host.textContent,/写入结果待核查/)
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>app.host.textContent.includes('写入结果待核查')&&button('保存 README'))
+  assert.ok(button('保存 README').disabled);assert.equal(posts.length,2);assert.equal(readWriteCheck(scope).state,'pending')
+ }finally{await app.close()}
 })

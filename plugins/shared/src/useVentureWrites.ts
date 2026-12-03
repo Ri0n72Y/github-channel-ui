@@ -43,11 +43,18 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
     })
     return ()=>{abort.abort();identity.current=null;available.current=false;installed.current=false;flight.current?.controller.abort();flight.current=null}
   },[getActor,owner,repo,fixture,revision])
-  function begin(kind:VentureWriteKind,initial:WriteCheck={state:'pending'},resume=false):Job|null{
-    if(!stableActor(identity.current)||!available.current||!installed.current||flight.current||!kinds.includes(kind))return null
+  function begin(kind:VentureWriteKind,initial:WriteCheck={state:'pending'},resume=false,expectedActor?:number):Job|null{
+    if(!stableActor(identity.current)||expectedActor!==undefined&&identity.current!==expectedActor||!available.current||!installed.current||flight.current||!kinds.includes(kind))return null
     const scope:WriteCheckScope={actor:identity.current,owner,repo,kind,fixture}
     try{
       const current=readWriteCheck(scope)
+      if(['venture-init','venture-config','venture-member'].includes(kind)){
+        for(const related of ['venture-init','venture-config','venture-member'] as const){
+          if(related===kind)continue
+          const other=readWriteCheck({...scope,kind:related})
+          if(other&&other.state!=='confirmed')throw Error('同一项目配置仍有待核查的提交，请先处理原操作')
+        }
+      }
       if(resume){
         if(current?.state!=='pending'||kind!=='venture-init'||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch||current.issueNumber!==initial.issueNumber)throw Error('原初始化核查记录不可用')
       }else if(current&&current.state!=='confirmed')throw Error('上次提交仍需在 GitHub 核查')
@@ -81,5 +88,5 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
   }
   function finish(job:Job){if(flight.current===job){flight.current=null;setPending(false)}}
   const canUseApp=app.authenticated&&app.installation==='installed'&&actor!==null&&!checking
-  return {actor,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
+  return {actor,actorAvatarUrl:!checking&&actor!==null&&app.actor===actor?app.avatarUrl:undefined,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
 }

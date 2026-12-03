@@ -53,3 +53,8 @@
 @container(max-width:350px){.actions{width:100%;margin:0}.actions button{flex:1 1 auto}.notice .row button:not(.icon){flex:1 1 auto}}
 @media(max-width:600px){.page{width:calc(100% - 24px);padding-top:10px}.panelShell{padding:12px}.heading{margin-bottom:12px}}
 
+
+.page .successActions a{justify-content:center;padding:8px 14px;border:1px solid var(--lc-stroke-strong);border-radius:8px;text-decoration:none}
+.page .successActions a.primary{border-color:transparent;color:var(--lc-on-primary)}
+.page .successActions a:focus-visible,.notice strong:focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
+@container(max-width:350px){.successActions a{flex:1 1 100%}}

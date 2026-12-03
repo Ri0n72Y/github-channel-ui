@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import styles from './SafeMarkdown.module.css'
+import {selectedMedia,type MediaContext,type VideoSource} from './floor-media.mjs'
 const safeLink = (value: string) => {
   if (/[\u0000-\u0020\u007f-\u009f\\]/u.test(value)) return null
   try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password ? u.href : null }
@@ -45,8 +46,22 @@ function VideoBlock({ url }: { url: string }) {
   return <aside className={styles.video}><strong>视频</strong> <span>{new URL(href).hostname}</span>
     <a href={href} target="_blank" rel="noopener noreferrer">打开视频</a></aside>
 }
+function FloorVideo({source}:{source:VideoSource}){
+  const [active,setActive]=useState(false),[failed,setFailed]=useState(false)
+  return <section className={styles.floorVideo} aria-label="楼层视频">
+    <div className={styles.video}>
+      <strong>视频</strong><span>{new URL(source.href).hostname}</span>
+      {source.kind==='link'?<span>此链接暂不支持站内播放。</span>:<button type="button" onClick={()=>{setFailed(false);setActive(v=>!v)}}>{active?'关闭播放器':'播放视频（外部来源）'}</button>}
+      <a href={source.href} target="_blank" rel="noopener noreferrer">打开视频</a>
+    </div>
+    {active&&!failed&&source.kind==='direct'&&<video src={source.src} controls playsInline preload="none" onError={()=>{setFailed(true);setActive(false)}}/>}
+    {active&&source.kind==='embed'&&<iframe src={source.src} title={'来自 '+new URL(source.href).hostname+' 的视频播放器'} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin" allow="fullscreen; encrypted-media; picture-in-picture" allowFullScreen/>}
+    {failed&&<p role="status">视频加载失败，可打开原视频或手动重试。</p>}
+  </section>
+}
 /** @summary Preserve inline media order without executing embedded HTML or unsafe links. */
-function Paragraph({ source, compact=false, interactive=true }: { source: string;compact?:boolean;interactive?:boolean }) {
+function Paragraph({ source, compact=false, interactive=true, textOnly=false }: { source: string;compact?:boolean;interactive?:boolean;textOnly?:boolean }) {
+  if(textOnly)return <div className={styles.paragraph}><Inline source={source} interactive={interactive}/></div>
   const pattern = /(!\[([^\]]*)\]\(([^)\s]+)\)|@\[video\]\(([^)\s]+)\))/g
   const pieces: ReactNode[] = []
   let from = 0, match: RegExpExecArray | null
@@ -61,10 +76,12 @@ function Paragraph({ source, compact=false, interactive=true }: { source: string
   return <div className={styles.paragraph}>{pieces}</div>
 }
 /** @summary Render a deliberately small safe Markdown subset for the original Issue body. */
-export function SafeMarkdown({ body, preview = false, article = false, compact=false, interactive=true, preserveHardBreaks=false }: {
-  body: string; preview?: boolean; article?: boolean; compact?:boolean; interactive?:boolean; preserveHardBreaks?:boolean
+export function SafeMarkdown({ body, preview = false, article = false, compact=false, interactive=true, preserveHardBreaks=false, mediaContext }: {
+  body: string; preview?: boolean; article?: boolean; compact?:boolean; interactive?:boolean; preserveHardBreaks?:boolean; mediaContext?:MediaContext
 }) {
-  const lines = body.replace(/\r\n?/g, '\n').split('\n')
+  const floor=mediaContext?selectedMedia(body,mediaContext):null
+  const text=floor?.text??body
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
   const blocks: ReactNode[] = []
   const paragraph=(parts:string[])=>parts.map((part,index)=>{
     const hard=preserveHardBreaks&&(/ {2,}$/.test(part)||part.endsWith('\\'))
@@ -94,7 +111,7 @@ export function SafeMarkdown({ body, preview = false, article = false, compact=f
     if (/^>\s?/.test(s)) {
       const quote: string[] = []
       while (i < lines.length && /^>\s?/.test(lines[i].trim())) quote.push(lines[i++].trimStart().replace(/^>\s?/, ''))
-      blocks.push(<blockquote key={blocks.length}><Paragraph source={paragraph(quote)} compact={compact} interactive={interactive}/></blockquote>)
+      blocks.push(<blockquote key={blocks.length}><Paragraph source={paragraph(quote)} compact={compact} interactive={interactive} textOnly={!!floor}/></blockquote>)
       continue
     }
     const list = /^([-*+]|\d+\.)\s+(.+)$/.exec(s)
@@ -105,15 +122,15 @@ export function SafeMarkdown({ body, preview = false, article = false, compact=f
         if (!item || /^\d/.test(item[1]) !== ordered) break
         entries.push(item[2]); i++
       }
-      const nodes = entries.map((value, index) => <li key={index}><Paragraph source={value} compact={compact} interactive={interactive}/></li>)
+      const nodes = entries.map((value, index) => <li key={index}><Paragraph source={value} compact={compact} interactive={interactive} textOnly={!!floor}/></li>)
       blocks.push(ordered ? <ol key={blocks.length}>{nodes}</ol> : <ul key={blocks.length}>{nodes}</ul>)
       continue
     }
     const para = [lines[i]]; i++
     while (i < lines.length && lines[i].trim() &&
       !/^(?:#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|\x60{3,}|~{3,})/.test(lines[i].trim())) para.push(lines[i++])
-    blocks.push(<Paragraph key={blocks.length} source={paragraph(para)} compact={compact} interactive={interactive}/>)
+    blocks.push(<Paragraph key={blocks.length} source={paragraph(para)} compact={compact} interactive={interactive} textOnly={!!floor}/>)
   }
   const className = [styles.markdown, preview && styles.preview, article && styles.article].filter(Boolean).join(' ')
-  return <div className={className}>{blocks}</div>
+  return <div className={className}>{blocks}{floor?.tooLong&&<p role="status">正文过长，媒体未加载。</p>}{floor?.omitted&&<p className={styles.invalid}>本楼层的其他媒体已省略。</p>}{floor?.selected.map(n=>compact||preview?<p key={n.start}>{interactive&&n.href?<a href={n.href} target="_blank" rel="noopener noreferrer">{n.kind==='video'?'打开视频':'查看图片来源'}</a>:n.kind==='video'?'视频':'图片'}</p>:n.kind==='video'&&n.source?<FloorVideo key={n.start+':'+n.href} source={n.source}/>:n.kind==='image'&&n.href?<ImageBlock key={n.start+':'+n.href} url={n.href} alt={n.alt??''}/>:null)}</div>
 }

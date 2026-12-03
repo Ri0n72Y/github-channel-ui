@@ -1,3 +1,4 @@
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
 import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
 import {repoFetch} from './_repository-access.mjs'
 import { json, github, githubError, repoPath, validNumber, writeContext } from './_issue-interaction.mjs'
@@ -12,6 +13,8 @@ export default {
       !body.body.trim() || body.body.length > 20000) {
       return json({ error: 'Issue 编号或评论正文无效（正文最多 20000 字）' }, 400)
     }
+    const mediaError=mediaProblem(body.body.trim(),'issue-floor')
+    if(mediaError)return json({error:mediaError,state:'rejected',outcomeUnknown:false},400)
     try{
       const project=await requireProjectReady({},body.owner,body.repo,{read:(_access,path,missing=false)=>repoFetch(fetch,token,path,{},missing)})
       if(project.config.updates===body.number)return json({error:'运营讨论只能通过项目动态发布'},403)

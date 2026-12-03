@@ -20,6 +20,7 @@ function ImageField({field,label,help,value,owner,repo,disabled,onChange}:{field
 }
 export default function VentureImageFields({images,owner,repo,disabled,onChange}:{images:Images;owner:string;repo:string;disabled:boolean;onChange:(field:Field,value:string)=>void}){
  return <div className={styles.imageFields}>
-  {fields.map(field=><ImageField key={field.key} field={field.key} label={field.label} help={field.help} value={images[field.key]??''} owner={owner} repo={repo} disabled={disabled} onChange={onChange}/>)}
+  {fields.filter(field=>field.key==='cover').map(field=><ImageField key={field.key} field={field.key} label={field.label} help={field.help} value={images[field.key]??''} owner={owner} repo={repo} disabled={disabled} onChange={onChange}/>)}
+  <details><summary>进阶配置</summary>{fields.filter(field=>field.key==='banner').map(field=><ImageField key={field.key} field={field.key} label={field.label} help={field.help} value={images[field.key]??''} owner={owner} repo={repo} disabled={disabled} onChange={onChange}/>)}</details>
  </div>
 }

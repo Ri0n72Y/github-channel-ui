@@ -2,7 +2,7 @@ import {paramsFor,publicAccessFor,pathFor,readRepo,readText,teamFromVenture,repl
 import {projectReadView,projectReadEvidence} from './_project-read-evidence.mjs'
 import {readProjectState,requireProjectReady,validVentureBranch,readBranchHead} from './_venture-source.mjs'
 import {ventureImages,VENTURE_FILE} from '../src/venture-domain.mjs'
-import {readHomeActivity,homeBanner} from './_home-activity.mjs'
+import {readHomeActivity,homeBanner,checkedBlob} from './_home-activity.mjs'
 /** Public project identity/README are independent of Venture initialization. */
 export default {async fetch(request){
   if(request.method!=='GET')return reply({error:'Method not allowed'},405)
@@ -50,8 +50,11 @@ export default {async fetch(request){
     const projection=await readHomeActivity({access,base,info,branchData,defaultReadmeData,read,limited})
     const effectiveBanner=homeBanner(configuration,projection,ventureData)
     const venture={state:source.state,branch:source.branch,headSha:source.headSha===undefined?projection.identity?.headSha:source.headSha,fileSha:source.fileSha,
-      ...(source.state==='ready'?{version:source.config.version,...ventureImages(source.config),description:source.config.description,updates:source.config.updates}:{}),error:source.error,status:source.status,retryAfter:source.retryAfter,rateLimitReset:source.rateLimitReset}
-    return reply({repository:{id:info.id,full_name:info.full_name,name:info.name,description:source.state==='ready'?info.description:null,html_url:info.html_url,default_branch:info.default_branch},
+      ...(source.state==='ready'?{version:source.config.version,...ventureImages(source.config),displayName:source.config['display-name'],description:source.config.description,updates:source.config.updates}:{}),error:source.error,status:source.status,retryAfter:source.retryAfter,rateLimitReset:source.rateLimitReset}
+    const identity=projection.identity
+    const profile=identity&&configuration&&['ready','profile_only'].includes(configuration.state)&&configuration.branch===identity.branch&&configuration.headSha===identity.headSha&&configuration.fileSha===source.fileSha&&projection.ventureEntry&&['100644','100755'].includes(projection.ventureEntry.mode)&&checkedBlob(ventureData,projection.ventureEntry,VENTURE_FILE)===configuration.configText?
+      {...identity,fileSha:configuration.fileSha,version:configuration.config.version,displayName:configuration.config['display-name'],description:configuration.config.description,...ventureImages(configuration.config)}:undefined
+    return reply({...(profile?{profile}:{}),repository:{id:info.id,full_name:info.full_name,name:info.name,description:source.state==='ready'?info.description:null,html_url:info.html_url,default_branch:info.default_branch},
       branch,readme,venture,team:teamFromVenture(source),activity:projection.activity,effectiveBanner},200,access)
   }catch(error){return issueError(error)}
 }}

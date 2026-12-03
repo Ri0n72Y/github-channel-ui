@@ -1,3 +1,4 @@
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
 import {ProbeError,personalInstallationRejection} from './_installation-probe.mjs'
 import { json, github, githubError, repoPath, writeContext } from './_issue-interaction.mjs'
 import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
@@ -38,6 +39,7 @@ export default {async fetch(request){
   const {body,token,repository,personalActor}=context,{owner,repo,channel}=body
   if(typeof body.title!=='string'||!body.title.trim()||body.title.length>256||typeof body.body!=='string'||body.body.length>20000)
     return reject('标题须为 1–256 字，正文不超过 20000 字',400)
+  const mediaError=mediaProblem(body.body,'issue-floor');if(mediaError)return reject(mediaError,400)
   if(channel!==undefined&&(typeof channel!=='string'||!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(channel)||body.title.trim()!==channel.slice(8)||!body.body.trim()))
     return reject('频道名称或说明无效，尚未创建讨论',400)
   if(!positive(body.actorId))return reject('请重新核验当前 GitHub 账号',400,'invalid_actor')

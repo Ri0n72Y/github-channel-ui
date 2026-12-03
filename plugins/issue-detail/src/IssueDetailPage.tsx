@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate,useHref, useLocation, useParams } from 'react-router'
 import { formatLabourComment, summarizeIssueComments, validIssueTarget } from './domain.mjs'
 import { COMMENT_LIMIT, buildCommentReply, createQuoteReply, commentPermalink } from './quote-reply.mjs'
+import {mediaProblem} from '../../shared/src/floor-media.mjs'
 import { loadIssueContent } from './load-issue.mjs'
 import { issueRequestError, issueRequestStatus, type GithubComment, type GithubIssue,
   type IssueDetailApi } from './service'
@@ -336,6 +337,8 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
       setNotices(previous=>({...previous,[kind]:{kind,tone:'error',message:'提交内容（含引用）超过 20000 字符，请缩短后重试。'}}))
       return
     }
+    const mediaError=kind==='comment'?mediaProblem(body,'issue-floor'):''
+    if(mediaError){setNotices(previous=>({...previous,comment:{kind:'comment',tone:'error',message:mediaError}}));return}
     if (!window.confirm('确认以当前 GitHub 身份在 ' + target + ' #' + numberValue + ' 公开发表这条' +
       (kind === 'labour' ? '劳动记录' : '评论') + '？')) return
     const ledger=checkScope(kind)
