@@ -176,7 +176,12 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       receipt=parseCreationReceipt(created.repository,user,name)
       if(!receipt||receipt.id===intent.sourceId)throw Error('创建结果待确认')
       try{putWriteCheck(scope,{state:'confirmed',source:receipt.html_url,defaultBranch:receipt.default_branch})}
-      catch{setUnsavedReceipt(receipt);setActivityResult({receipt,message:'仓库已创建；核查记录保存失败，未发送主题关联请求。'});return}
+      catch{
+        setUnsavedReceipt(receipt)
+        setActivityResult({receipt,message:'仓库已创建；核查记录保存失败，未发送主题关联请求。'})
+        if(created.association.state==='not_ready'&&activitySessionInvalidated(created.association.failure))session.refresh()
+        return
+      }
       loadRecords(user)
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
       setActivityResult({receipt,message:'仓库已创建，主题尚未关联。请返回活动选择已有项目，重新核验后确认参与。'})

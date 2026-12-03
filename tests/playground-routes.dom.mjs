@@ -1064,14 +1064,39 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     if(variant.endsWith('installation-required')||anonymous)assert.equal(view.host.querySelector('button[type=submit]'),null)
    }finally{window.removeEventListener('labourchain:session-change',onChange)}
   }
-  await reset();mode='success';await open();await fill()
   const proto=Object.getPrototypeOf(window.sessionStorage),set=proto.setItem
-  let writes=0
-  try{
-   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return set.apply(this,args)}
-   await submit();await expectLoaded(view.host,/核查记录保存失败/,'storage failure')
-   assert.deepEqual(actions,['preview_create_topic','create_topic_repository']);assert.equal(readWriteCheck(createScope).state,'pending');assert.equal(readWriteCheck(joinScope),null)
-  }finally{proto.setItem=set}
+  for(const variant of ['success','partial','partial-actor-changed','partial-installation-required']){
+   await reset();mode=variant;await open();await fill()
+   const independent={...joinScope,targetId:78,targetRepo:'other-project'}
+   const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
+   putWriteCheck(independent,original)
+   const before=sessionReads
+   let writes=0,events=0
+   const onChange=()=>events++
+   window.addEventListener('labourchain:session-change',onChange)
+   try{
+    proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return set.apply(this,args)}
+    await submit()
+    const changed=variant==='partial-actor-changed',revoked=variant==='partial-installation-required'
+    await expectLoaded(view.host,changed?/@other/:revoked?/个人 GitHub 账号尚未安装 APP/:/核查记录保存失败/,'storage failure with association evidence')
+    assert.equal(events,changed||revoked?1:0)
+    if(changed||revoked)assert.ok(sessionReads>before)
+    else assert.equal(sessionReads,before)
+    assert.deepEqual(actions,['preview_create_topic','create_topic_repository'])
+    assert.equal(confirmations,1);assert.deepEqual(readWriteCheck(createScope),{state:'pending'})
+    assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
+    if(changed){
+     assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
+     assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
+    }else{
+     assert.match(view.host.textContent,/核查记录保存失败/)
+     assert.ok(view.host.querySelector('a[href="/member/demo"]'))
+     if(revoked)assert.equal(view.host.querySelector('button[type=submit]'),null)
+     else assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+     assert.ok(![...view.host.querySelectorAll('button')].some(b=>b.textContent==='我已核查，允许再次提交'))
+    }
+   }finally{proto.setItem=set;window.removeEventListener('labourchain:session-change',onChange)}
+  }
   await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
   currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
