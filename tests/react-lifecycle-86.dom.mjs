@@ -3254,7 +3254,7 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
   assert.equal(app.host.querySelector('form'),null)
   assert.match(app.host.textContent,/暂时无法确认发布动态的结果/)
-  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled lost response/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/Venture 写入结果未知，请核查 GitHub/)
   await app.close();number=27;app=await open();await flush()
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'))
