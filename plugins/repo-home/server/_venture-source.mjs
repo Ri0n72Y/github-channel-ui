@@ -55,7 +55,7 @@ export function readComment(value,owner,repo,number){
   const user=value.user
   if(user!==null&&(!user||typeof user.login!=='string'||!user.login||user.login.length>100))invalid('运营评论作者无效')
   return {id:value.id,body:value.body,createdAt:value.created_at,updatedAt:value.updated_at,
-    author:user?.login??null,url:value.html_url}
+    author:user?.login??null,...(positive(user?.id)?{authorId:user.id}:{}),url:value.html_url}
 }
 /** Read bounded full comment snapshot, never fall back to repository-wide issues. */
 export async function readVentureUpdates(access,owner,repo,source,{read=readRepo,maxPages=10,reuseVerifiedIssue=false}={}){

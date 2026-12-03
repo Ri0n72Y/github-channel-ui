@@ -66,7 +66,7 @@ export type ConfigActionResult = {
   issueNumber?:number
   issueUrl?:string
   outcomeUnknown?:boolean
-  comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;url:string}
+  comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;authorId?:number;url:string}
 }
 
 import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestState,
@@ -86,6 +86,7 @@ export interface RepoConfigApi {
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly editUpdate?:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
 }
 export async function readVentureActor(signal:AbortSignal,request:RequestFn=browserRequest):Promise<number|null>{
   const value=record(await readSessionPayload(signal,request)),user=record(value?.user)
@@ -340,17 +341,17 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
     if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||Object.keys(data).some(k=>!['state','operation','outcomeUnknown','issueNumber','issueUrl'].includes(k)))throw Error('原运营 Issue 来源无效')
     return {state:'operation_found',operation,issueNumber:data.issueNumber,issueUrl:data.issueUrl,outcomeUnknown:true}
   }
-  if(action==='publish_update'){
+  if(action==='publish_update'||action==='edit_update'){
     if(data.state==='partial_failure'){
       if(typeof data.error!=='string'||data.outcomeUnknown!==true||Object.keys(data).some(k=>!['state','error','outcomeUnknown','issueUrl'].includes(k)))throw Error('运营发布响应不完整')
       if(data.issueUrl!==undefined&&!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+issueNumber+'$')))throw Error('运营核查来源无效')
       result={state:'partial_failure',error:data.error,outcomeUnknown:true,...(typeof data.issueUrl==='string'?{issueUrl:data.issueUrl}:{})}
     }else{
       const c=responseObject(data.comment)
-      if(data.state!=='published'||Object.keys(data).some(k=>!['state','comment','outcomeUnknown'].includes(k))||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
-        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||Date.parse(c.updatedAt)<Date.parse(c.createdAt)||(c.author!==null&&typeof c.author!=='string')||
+      if(data.state!==(action==='edit_update'?'edited':'published')||Object.keys(data).some(k=>!['state','comment','outcomeUnknown'].includes(k))||!stableActor(c.id)||typeof c.body!=='string'||typeof c.createdAt!=='string'||typeof c.updatedAt!=='string'||
+        !Number.isFinite(Date.parse(c.createdAt))||!Number.isFinite(Date.parse(c.updatedAt))||Date.parse(c.updatedAt)<Date.parse(c.createdAt)||(c.author!==null&&typeof c.author!=='string')||(c.authorId!==undefined&&(!stableActor(c.authorId)||c.author===null))||action==='edit_update'&&!stableActor(c.authorId)||
         !sameRepo(c.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+c.id+'$')))throw Error('运营评论来源无效')
-      result={state:'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,url:c.url}}
+      result={state:action==='edit_update'?'edited':'published',comment:{id:c.id,body:c.body,createdAt:c.createdAt,updatedAt:c.updatedAt,author:c.author as string|null,...(stableActor(c.authorId)?{authorId:c.authorId}:{}),url:c.url}}
     }
   }else result=parseAction(data,action==='sync_labels'?'sync_labels':'save_config')
   if(data.outcomeUnknown!==undefined){
@@ -404,7 +405,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
     const invalidate=()=>{if(['save_config','initialize','resume_initialize'].includes(action))invalidateTopicSource?.(owner,repo)}
     let response:Response,data:Record<string,unknown>|null
     try{
-      response=await request(action==='publish_update'?'/api/repo-feed':'/api/repo-config',{
+      response=await request(['publish_update','edit_update'].includes(action)?'/api/repo-feed':'/api/repo-config',{
         method:'POST',signal,credentials:'same-origin',cache:'no-store',
         headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
         body:JSON.stringify({action,owner,repo,...context,confirmed:true,...fields})})
@@ -422,7 +423,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
       invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
     }
-    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined);if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
+    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
     catch(error){invalidate();throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
   return Object.freeze({get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
@@ -438,6 +439,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
       mutate(owner,repo,'check_initialize',{actorId,branch},{operation,reconcileOnly:true},signal),
     publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
+    editUpdate:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,content:string,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,'edit_update',context,{issueNumber,commentId,expectedBody,expectedUpdatedAt,content},signal),
   })
 }
 export const repoConfigApi=createRepoConfigApi(browserRequest,(owner,repo)=>topicPageApi.invalidateSource?.({owner,repo}))

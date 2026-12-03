@@ -7,22 +7,32 @@ import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type Config
 import {SafeMarkdown} from './SafeMarkdown'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
 import {FloorMediaInput} from '../../shared/src/FloorMediaInput'
-import type {RepoFeedPage} from './service'
+import type {RepoFeedPage,VentureUpdate} from './service'
+import {beginWriteCheck,readWriteCheck,putWriteCheck,clearWriteCheck,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope} from '../../shared/src/write-check'
+import {requestStatus,requestState} from '../../shared/src/browser-http'
 import styles from './RepoHome.module.css'
 const kinds=['venture-update'] as const
+type EditDraft={actor:number;owner:string;repo:string;issue:number;original:VentureUpdate;body:string}
+type EditLedger={key:string;records:Record<number,WriteCheck|null>;error:string}
 const states:Record<string,string>={config_missing:'尚未开通项目互动。',invalid_config:'项目互动设置有误。',source_invalid:'动态发布位置无法确认。',source_unlocked:'暂时无法发布动态，请检查项目设置。',snapshot_incomplete:'无法完整读取运营动态，本次不展示评论或开放发布，请查看 GitHub 原文。',sync_branch_missing:'默认分支不可用。',closed:'动态发布已关闭，仍可查看历史动态。'}
 export default function VentureUpdates({owner,repo,api,fixture,admin=false,visible=true,feed,accessBlocked,loading,error,errorDetails,onReload}:{owner:string;repo:string;api:RepoConfigApi;fixture:boolean;admin?:boolean;visible?:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;errorDetails?:ProblemDetails;onReload:()=>void}){
  const [draft,setDraft]=useState(''),[cap,setCap]=useState<ConfigSnapshot|null>(null),[problem,setProblem]=useState<Problem|null>(null),[receipt,setReceipt]=useState<{actor:number;url:string;stored:boolean}|null>(null)
  const capAbort=useRef<AbortController|null>(null)
+ const [edit,setEdit]=useState<EditDraft|null>(null),[editProblem,setEditProblem]=useState<Problem|null>(null)
+ const [editReceipt,setEditReceipt]=useState<{actor:number;url:string;stored:boolean}|null>(null),[editPending,setEditPending]=useState(false)
+ const [editLedger,setEditLedger]=useState<EditLedger>({key:'',records:{},error:''}),[editRevision,setEditRevision]=useState(0)
+ const editFlight=useRef<AbortController|null>(null),mutation=useRef<AbortController|null>(null)
  const hadAdmin=useRef(false);if(admin)hadAdmin.current=true
  const writes=useVentureWrites(hadAdmin.current?api.getAppSession:anonymousVentureActor,owner,repo,kinds,fixture,()=>{
    capAbort.current?.abort();setCap(null);setDraft('');setProblem(null)
+   editFlight.current?.abort();editFlight.current=null;mutation.current=null;setEditPending(false);setEditProblem(null);setEditLedger({key:'',records:{},error:''})
  })
+ useEffect(()=>()=>{editFlight.current?.abort();mutation.current=null},[])
  const ready=visible&&admin&&!accessBlocked&&!loading&&!error&&feed?.state==='ready'&&feed.repositoryAccess==='installed'&&feed.issue?.locked===true
  // A confirmed write receipt is separate from the editable text and only visible to its verified actor.
  const currentReceipt=receipt?.actor===writes.actor&&!writes.checking?receipt:null
  useEffect(()=>{
-   if(!writes.checking&&writes.actor!==null)setReceipt(value=>value&&value.actor!==writes.actor?null:value)
+   if(!writes.checking&&writes.actor!==null){setReceipt(value=>value&&value.actor!==writes.actor?null:value);setEdit(value=>value&&value.actor!==writes.actor?null:value);setEditReceipt(value=>value&&value.actor!==writes.actor?null:value)}
  },[writes.actor,writes.checking])
  useEffect(()=>{
    setCap(null)
@@ -35,12 +45,99 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
  const ctx=cap&&writes.actor?ventureContext(cap,writes.actor):null
  const record=writes.records['venture-update'],locked=record?.state==='pending'
  const allowed=ready&&writes.ready&&cap?.repositoryAccess==='installed'&&cap.capability?.canPublish===true&&ctx&&ctx.branch===feed?.branch&&ctx.expectedHeadSha===feed?.headSha&&ctx.expectedFileSha===feed?.fileSha
+ const editKey=!writes.checking&&writes.actor&&feed?.issue?JSON.stringify([writes.actor,owner,repo,feed.issue.number,fixture]):''
+ const editKeyRef=useRef(editKey);editKeyRef.current=editKey
+ const editScope=(actor:number,issue:number,commentId:number):WriteCheckScope=>({actor,owner,repo,kind:'venture-update-edit',issue,commentId,fixture})
+ const editReady=!!editKey&&editLedger.key===editKey&&!editLedger.error
+ const activeEdit=edit&&edit.actor===writes.actor&&!writes.checking&&edit.owner===owner&&edit.repo===repo?edit:null
+ const visibleEdit=activeEdit&&activeEdit.issue===feed?.issue?.number?activeEdit:null
+ const visibleEditReceipt=editReceipt&&editReceipt.actor===writes.actor&&!writes.checking?editReceipt:null
+ useEffect(()=>{
+   if(!editKey||!writes.actor||!feed?.issue){setEditLedger({key:'',records:{},error:''});return}
+   const records:Record<number,WriteCheck|null>={}
+   try{
+     for(const item of feed.items)if(item.authorId===writes.actor)records[item.id]=readWriteCheck(editScope(writes.actor,feed.issue.number,item.id))
+     setEditLedger({key:editKey,records,error:''})
+   }catch{setEditLedger({key:editKey,records:{},error:WRITE_CHECK_ERROR})}
+ },[editKey,feed?.items,editRevision])
+ function updateEditLedger(id:number,value:WriteCheck|null){setEditLedger(old=>old.key===editKey?{...old,records:{...old.records,[id]:value}}:old)}
+ const editAllowed=!!allowed&&editReady&&!!api.editUpdate
+ const operationPending=writes.pending||editPending
+ function openEdit(item:VentureUpdate){
+   if(!editAllowed||!writes.actor||!feed?.issue||item.authorId!==writes.actor||item.body.length>20000||mutation.current)return
+   if(activeEdit&&activeEdit.body!==activeEdit.original.body&&!window.confirm('放弃当前未保存的动态编辑草稿？'))return
+   try{
+     const scope=editScope(writes.actor,feed.issue.number,item.id),record=readWriteCheck(scope)
+     updateEditLedger(item.id,record)
+     if(record?.state==='pending')return
+     setEdit({actor:writes.actor,owner,repo,issue:feed.issue.number,original:item,body:item.body});setEditProblem(null);setEditReceipt(null)
+   }catch{setEditLedger(old=>({...old,error:WRITE_CHECK_ERROR}))}
+ }
+ function unlockEdit(item:VentureUpdate){
+   if(!editAllowed||!writes.actor||!feed?.issue||item.authorId!==writes.actor||mutation.current)return
+   const scope=editScope(writes.actor,feed.issue.number,item.id)
+   if(!window.confirm('确认已在 GitHub 核查这条动态，解除原编辑锁？不会自动再次提交。'))return
+   try{if(readWriteCheck(scope)?.state!=='pending')return;clearWriteCheck(scope);updateEditLedger(item.id,null);setEditProblem(null);setEditRevision(n=>n+1);onReload()}
+   catch{setEditLedger(old=>({...old,error:WRITE_CHECK_ERROR}))}
+ }
+ async function saveEdit(){
+   if(!editAllowed||!api.editUpdate||!ctx||!visibleEdit||!feed?.issue||mutation.current||writes.pending)return
+   const original=visibleEdit.original,content=visibleEdit.body
+   const item=feed.items.find(x=>x.id===original.id)
+   if(!item||item.authorId!==ctx.actorId||editLedger.records[original.id]?.state==='pending'||!content.trim()||
+      content===original.body||mediaProblem(content,'venture-update'))return
+   if(item.body!==original.body||item.updatedAt!==original.updatedAt){setEditProblem({summary:'动态版本已变化，草稿已保留。请重新读取并确认当前版本。'});return}
+   if(!window.confirm('确认公开更新这条本人发布的动态？'))return
+   const scope=editScope(ctx.actorId,visibleEdit.issue,original.id),record:WriteCheck={state:'pending',source:original.url}
+   try{beginWriteCheck(scope,record);updateEditLedger(original.id,record)}
+   catch{setEditLedger(old=>({...old,error:WRITE_CHECK_ERROR}));return}
+   const abort=new AbortController();editFlight.current=abort;mutation.current=abort;setEditPending(true);setEditProblem(null);setEditReceipt(null)
+   const current=()=>editFlight.current===abort&&!abort.signal.aborted&&editKeyRef.current===editKey
+   try{
+     const result=await api.editUpdate(owner,repo,visibleEdit.issue,original.id,original.body,original.updatedAt,content,abort.signal,ctx)
+     if(!current())return
+     if(result.state!=='edited'||result.comment?.id!==original.id||result.comment.authorId!==ctx.actorId||
+       result.comment.body!==content||result.comment.url!==original.url||result.comment.createdAt!==original.createdAt){
+       setEditProblem({summary:'动态编辑结果未知，请在 GitHub 核查原评论，避免重复提交。',diagnostic:result.error});return
+     }
+     let stored=true
+     try{const confirmed:WriteCheck={state:'confirmed',source:original.url};putWriteCheck(scope,confirmed);updateEditLedger(original.id,confirmed)}
+     catch{stored=false}
+     setEditReceipt({actor:ctx.actorId,url:original.url,stored});setEdit(null);setCap(null);onReload()
+   }catch(e){
+     if(!current())return
+     const definitive=definitiveVentureRejection(e)
+     if(definitive)try{clearWriteCheck(scope);updateEditLedger(original.id,null)}catch{setEditLedger(old=>({...old,error:WRITE_CHECK_ERROR}))}
+     setEditProblem(writeProblem('编辑动态',problemDetails(e),!definitive))
+     if(definitive&&([401,403].includes(requestStatus(e))||requestState(e).startsWith('account_installation_')))writes.refresh()
+   }finally{if(editFlight.current===abort){editFlight.current=null;setEditPending(false)}if(mutation.current===abort)mutation.current=null}
+ }
+ function cancelEdit(){
+   if(mutation.current)return
+   if(activeEdit&&activeEdit.body!==activeEdit.original.body&&!window.confirm('确认放弃未保存的编辑草稿？'))return
+   setEdit(null);setEditProblem(null)
+ }
+ function editItem(item:VentureUpdate){
+   if(!visibleEdit||visibleEdit.original.id!==item.id)return null
+   const changed=item.body!==visibleEdit.original.body||item.updatedAt!==visibleEdit.original.updatedAt
+   const lockedEdit=editLedger.records[item.id]?.state==='pending'
+   const mediaError=mediaProblem(visibleEdit.body,'venture-update')
+   const disabled=!editAllowed||operationPending||lockedEdit||item.authorId!==writes.actor
+   return <form className={styles.ventureComposer} aria-label={'编辑动态 '+item.id} onSubmit={e=>{e.preventDefault();void saveEdit()}}>
+     <label>编辑动态正文<textarea value={visibleEdit.body} maxLength={20000} disabled={operationPending} readOnly={!editAllowed||!!lockedEdit} onChange={e=>setEdit(old=>old&&({...old,body:e.target.value}))}/></label>
+     <FloorMediaInput key={editKey+':'+item.id} body={visibleEdit.body} onChange={next=>setEdit(old=>old&&({...old,body:next}))} context="venture-update" imageHelp disabled={!!disabled}/>
+     {mediaError&&<p role="alert">{mediaError}</p>}
+     {changed&&<p role="status">原动态已变化，编辑草稿已保留。 <button type="button" disabled={!!disabled} onClick={()=>{if(window.confirm('以已读取的最新版本作为编辑基线，保留当前草稿？'))setEdit(old=>old&&({...old,original:item}))}}>采用当前版本</button></p>}
+     <button type="submit" disabled={!!disabled||changed||!!mediaError||!visibleEdit.body.trim()||visibleEdit.body===visibleEdit.original.body}>保存编辑</button>
+     <button type="button" disabled={operationPending} onClick={cancelEdit}>取消编辑</button>
+   </form>
+ }
  async function publish(){
-   if(!allowed||!ctx||!feed?.issue||locked||!draft.trim()||draft.length>20000||mediaProblem(draft,'venture-update')||writes.pending)return
+   if(!allowed||!ctx||!feed?.issue||locked||!draft.trim()||draft.length>20000||mediaProblem(draft,'venture-update')||writes.pending||mutation.current)return
    if(!window.confirm('发布这条项目动态？内容将公开。'))return
    const number=feed.issue.number,source='https://github.com/'+owner+'/'+repo+'/issues/'+number
    const job=writes.begin('venture-update',{state:'pending',issueNumber:number,source});if(!job)return
-   setProblem(null);setReceipt(null)
+   mutation.current=job.controller;setProblem(null);setReceipt(null)
    try{
      const result=await api.publish(owner,repo,feed.issue.number,draft,job.controller.signal,ctx)
      if(!writes.isCurrent(job))return
@@ -49,11 +146,11 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
      setReceipt({actor:ctx.actorId,url:result.comment.url,stored})
      setDraft('');setCap(null);onReload()
    }catch(e){if(writes.isCurrent(job)){if(definitiveVentureRejection(e))writes.clear('venture-update',job);setProblem(writeProblem('发布动态',problemDetails(e),!definitiveVentureRejection(e)));setCap(null)}}
-   finally{writes.finish(job)}
+   finally{writes.finish(job);if(mutation.current===job.controller)mutation.current=null}
  }
  if(!visible)return null
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
-  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="查看原文" title="查看原文"><ExternalIcon/></a>}<button className={styles.iconAction} type="button" disabled={loading||writes.pending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
+  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="查看原文" title="查看原文"><ExternalIcon/></a>}<button className={styles.iconAction} type="button" disabled={loading||operationPending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<ProblemNotice problem={readProblem('读取动态',{...errorDetails,error})}/>}
   {feed&&states[feed.state]&&<p role="status">{states[feed.state]}</p>}
@@ -62,10 +159,17 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
   {admin&&problem&&<ProblemNotice problem={problem}/>}{admin&&!problem&&cap?.capability?.error&&<ProblemNotice problem={readProblem('确认动态发布权限',cap.capability)}/>}{admin&&writes.error&&<ProblemNotice problem={{summary:'暂时无法确认账号或核查记录，不能发布。',diagnostic:writes.error}}/>}{currentReceipt&&<p role="status">{currentReceipt.stored?'动态已发布':'动态已发布，但核查记录保存失败。请在 GitHub 核查。'}</p>}
   {currentReceipt&&<p><a href={currentReceipt.url} target="_blank" rel="noopener noreferrer">查看原文</a></p>}
   {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次发布来源</a></p>}
-  {locked&&<div role="alert"><p>{currentReceipt?'发布已确认，本地核查记录保存失败。':'上次发布结果未知，请核查原 Issue，禁止重复提交。'}</p><button disabled={!admin||writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查，确认允许手动再次提交？')&&writes.clear('venture-update'))writes.refresh()}}>已核查，解除锁定</button></div>}
-  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">发布动态（支持文字格式）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={writes.pending} onChange={e=>setDraft(e.target.value)}/><FloorMediaInput key={writes.actor??'none'} body={draft} onChange={setDraft} context="venture-update" imageHelp disabled={writes.pending}/>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<button type="submit" disabled={writes.pending||!draft.trim()||!!mediaProblem(draft,'venture-update')}>发布动态</button></form>}
+  {locked&&<div role="alert"><p>{currentReceipt?'发布已确认，本地核查记录保存失败。':'上次发布结果未知，请核查原 Issue，禁止重复提交。'}</p><button disabled={!admin||operationPending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查，确认允许手动再次提交？')&&writes.clear('venture-update'))writes.refresh()}}>已核查，解除锁定</button></div>}
+  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><label htmlFor="venture-update-content">发布动态（支持文字格式）</label><textarea id="venture-update-content" value={draft} maxLength={20000} disabled={operationPending} onChange={e=>setDraft(e.target.value)}/><FloorMediaInput key={writes.actor??'none'} body={draft} onChange={setDraft} context="venture-update" imageHelp disabled={operationPending}/>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<button type="submit" disabled={operationPending||!draft.trim()||!!mediaProblem(draft,'venture-update')}>发布动态</button></form>}
+  {editProblem&&activeEdit&&<ProblemNotice problem={editProblem}/>}
+  {editKey&&editLedger.key===editKey&&editLedger.error&&<p role="alert">{editLedger.error}</p>}
+  {visibleEditReceipt&&<p role="status">{visibleEditReceipt.stored?'动态已编辑':'动态已编辑，但核查记录保存失败。请在 GitHub 核查。'} · <a href={visibleEditReceipt.url} target="_blank" rel="noopener noreferrer">查看编辑原文</a></p>}
+  {activeEdit&&(!visibleEdit||!feed?.items.some(item=>item.id===activeEdit.original.id))&&<section aria-label="保留的动态编辑草稿"><p>当前动态不可读取，编辑草稿已保留。</p><pre>{activeEdit.body}</pre><button type="button" disabled={operationPending} onClick={cancelEdit}>取消编辑</button></section>}
   <div className={styles.feed}>{feed?.items.map(item=><article className={styles.ventureEvent} key={item.id}><span className={styles.timelineAvatar} aria-hidden="true">{item.author?.charAt(0).toUpperCase()||'?'}</span><div className={styles.timelineBody}>
     <div className={styles.cardMeta}><strong>{item.author||'未知作者'}</strong><span>发布于 <LocalTime value={item.createdAt}/></span>{item.createdAt!==item.updatedAt&&<span>编辑于 <LocalTime value={item.updatedAt}/></span>}</div>
+    {editAllowed&&item.authorId===writes.actor&&item.body.length<=20000&&!editLedger.records[item.id]?.state?.includes('pending')&&visibleEdit?.original.id!==item.id&&<button type="button" disabled={operationPending} onClick={()=>openEdit(item)}>编辑动态</button>}
+    {editReady&&item.authorId===writes.actor&&editLedger.records[item.id]?.state==='pending'&&<div role="alert"><p>这条动态编辑结果尚未核查，禁止重复编辑。</p><button type="button" disabled={!editAllowed||operationPending} onClick={()=>unlockEdit(item)}>已核查，解除该条编辑锁</button></div>}
+    {editItem(item)}
     <SafeMarkdown body={item.body} article mediaContext="venture-update"/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">查看原文 <ExternalIcon/></a></div>
   </article>)}</div>
   {feed&&['ready','closed'].includes(feed.state)&&!feed.items.length&&!loading&&!error&&<p>暂无项目动态。</p>}

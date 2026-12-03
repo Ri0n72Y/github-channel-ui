@@ -63,6 +63,7 @@ function mockFetcher(options = {}) {
   let mainHead = HEAD
   let labels = options.labels || [{ name: 'channel:old' }]
   let currentIssue = options.issue || issue()
+  let edited=false,editComment={id:91,body:'Original update',created_at:'2026-11-30T00:00:00Z',updated_at:'2026-11-30T00:00:00Z',user:{id:options.editAuthor??7,login:'fixture-operator'},issue_url:'https://api.github.com'+BASE+'/issues/'+(options.editIssue??12),html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/'+(options.editIssue??12)+'#issuecomment-91'}
   const branches = new Map()
   let createdLabelsCount = 0
   let removedLabelsCount = 0
@@ -193,6 +194,19 @@ function mockFetcher(options = {}) {
     if(path===BASE+'/issues/22/lock'&&method==='PUT'){
       if(++lockAttempts===1&&options.lockFailure)return respond(503,{message:'lock unavailable'})
       operationIssue={...operationIssue,locked:true};return respond(204,null)
+    }
+    if(path===BASE+'/issues/comments/91'){
+      assert.equal(authorization,'Bearer user-oauth-token')
+      if(method==='GET'){
+        if(edited&&options.editReadbackFailure)return respond(503,{message:'readback unavailable'})
+        return respond(200,edited&&options.editReadbackMismatch?{...editComment,body:'another version'}:editComment)
+      }
+      if(method==='PATCH'){
+        assert.equal(edited,false,'no automatic retry');edited=true
+        editComment={...editComment,body:JSON.parse(init.body).body,updated_at:'2026-11-30T00:00:01Z'}
+        if(options.editUnknown)throw Error('network interrupted after edit')
+        return respond(200,options.editBadReceipt?{...editComment,id:92}:editComment)
+      }
     }
     if(path===BASE+'/issues/12/comments'&&method==='POST'){
       const payload=JSON.parse(init.body)
@@ -537,6 +551,38 @@ test('Venture publication uses only the locked configured Issue and preserves un
   const res=await handler.fetch(http.post('/api/repo-feed',payload)),data=await res.json()
   if(options.unlocked||options.closed||options.userPermissions){assert.ok(res.status>=400,JSON.stringify(data));assert.deepEqual(writes(mock.calls),[])}
   else{assert.equal(res.status,200,JSON.stringify(data));assert.equal(data.state,options.publishUnknown?'partial_failure':'published');checkWrites(mock,[['POST',BASE+'/issues/12/comments']]);if(options.publishUnknown)assert.equal(data.outcomeUnknown,true);else assert.equal(data.comment.url,'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91')}
+ }
+})
+
+test('Venture editing checks the actual author, original comment version, media and one PATCH with readback',async()=>{
+ const payload={...savePayload,action:'edit_update',issueNumber:12,commentId:91,expectedBody:'Original update',expectedUpdatedAt:'2026-11-30T00:00:00Z',content:'Updated\n\n@[video](https://cdn.example.test/a.mp4)'}
+ const invoke=(mock,body=payload)=>createVentureConfigHandler({fetcher:mock.fetcher,publication:true}).fetch(http.post('/api/repo-feed',body))
+ const pub=mockFetcher({protected:false})
+ const published=await invoke(pub,{...savePayload,action:'publish_update',issueNumber:12,content:'New update'})
+ assert.equal(published.status,200)
+ const normal=mockFetcher({protected:false})
+ const response=await invoke(normal),result=await response.json()
+ assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'edited')
+ assert.equal(result.comment.id,91);assert.equal(result.comment.authorId,7);assert.equal(result.comment.body,payload.content)
+ const [patch]=checkWrites(normal,[['PATCH',BASE+'/issues/comments/91']]);assert.deepEqual(JSON.parse(patch.body),{body:payload.content})
+ assert.deepEqual(normal.calls.filter(c=>c.path===BASE+'/issues/comments/91').map(c=>c.method),['GET','PATCH','GET'])
+ assert.equal(normal.calls.filter(c=>c.method==='GET').length,pub.calls.filter(c=>c.method==='GET').length+2)
+ assert.equal(normal.calls.length,pub.calls.length+2)
+ for(const [options,change,status] of [
+  [{editAuthor:8},{},403],[{editIssue:13},{},403],[{},{expectedBody:'stale'},409],[{},{expectedUpdatedAt:'2026-11-29T00:00:00Z'},409],
+  [{},{content:'![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)'},400],
+  [{},{content:'![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)'},400],
+  [{},{issueNumber:1},403],[{},{confirmed:false},403],[{},{actorId:8},403],[{unlocked:true},{},409],[{closed:true},{},409],
+  [{userPermissions:{admin:false}},{},403],[{appPermissions:{issues:'read',contents:'write'}},{},403]
+ ]){
+  const mock=mockFetcher({protected:false,...options}),denied=await invoke(mock,{...payload,...change}),body=await denied.json()
+  assert.equal(denied.status,status,JSON.stringify({options,change,body}));assert.equal(body.outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
+ }
+ for(const options of [{editUnknown:true},{editBadReceipt:true},{editReadbackFailure:true},{editReadbackMismatch:true}]){
+  const mock=mockFetcher({protected:false,...options}),unknown=await invoke(mock),body=await unknown.json()
+  assert.equal(unknown.status,200,JSON.stringify(body));assert.equal(body.state,'partial_failure');assert.equal(body.outcomeUnknown,true)
+  checkWrites(mock,[['PATCH',BASE+'/issues/comments/91']])
+  assert.equal(mock.calls.filter(c=>c.path===BASE+'/issues/comments/91'&&c.method==='GET').length,options.editUnknown||options.editBadReceipt?1:2)
  }
 })
 

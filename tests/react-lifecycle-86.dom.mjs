@@ -3342,6 +3342,79 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(posts.length,1)
  }finally{await app.close()}
 })
+test('registered Venture edit uses original author and version, media input and comment-specific unknown lock',async()=>{
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const url='https://github.com/sample/repo/issues/12',t0='2026-11-30T00:00:00Z',t1='2026-11-30T00:00:01Z',t2='2026-11-30T00:00:02Z'
+ const image='![photo](https://cdn.example.test/p.png)',video='@[video](https://cdn.example.test/v.mp4)'
+ const item=(id,authorId,body,updatedAt=t0)=>({id,body,author:'operator',...(authorId===undefined?{}:{authorId}),createdAt:t0,updatedAt,url:url+'#issuecomment-'+id})
+ let actor=123,mode='stale',rows=[item(77,123,'Original\n\n'+image),item(78,999,'Other actor with same login'),item(79,123,'Independent comment'),item(80,undefined,'Unverified author')],posts=[],feedReads=0,late
+ const request=async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
+  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  assert.equal(u.pathname,'/api/repo-feed')
+  if(init.method!=='POST'){feedReads++;return Response.json({state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url},{headers:installedHeaders})}
+  const payload=JSON.parse(init.body);posts.push(payload);assert.equal(payload.action,'edit_update');assert.equal(payload.actorId,actor);assert.equal(payload.confirmed,true)
+  if(mode==='stale')return Response.json({state:'stale_preview',error:'version changed',outcomeUnknown:false},{status:409})
+  if(mode==='unknown')throw Error('controlled lost edit response')
+  if(mode==='late')return new Promise(resolve=>{late=resolve})
+  const updated=item(payload.commentId,actor,payload.content,t2)
+  rows=rows.map(x=>x.id===updated.id?updated:x)
+  return Response.json({state:'edited',comment:updated})
+ }
+ const api=createRepoConfigApi(request),feedApi=createRepoHomeApi(request)
+ const homeApi={...fixtureProjectApi,getFeed:feedApi.getFeed}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update-edit',issue:12,commentId:77}
+ const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
+ let app=await open()
+ const originalConfirm=window.confirm
+ const card=id=>[...app.host.querySelectorAll('article')].find(node=>node.querySelector('a[href="'+url+'#issuecomment-'+id+'"]'))
+ const editor=()=>app.host.querySelector('form[aria-label="编辑动态 77"]')
+ const submit=()=>act(async()=>editor().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+ const click=(root,label)=>act(async()=>buttonWith(root,label).click())
+ try{
+  await flush()
+  assert.ok(card(77)&&card(79));assert.ok(buttonWith(card(77),'编辑动态'));assert.ok(buttonWith(card(79),'编辑动态'))
+  assert.ok(![...card(78).querySelectorAll('button')].some(b=>b.textContent==='编辑动态'))
+  assert.ok(![...card(80).querySelectorAll('button')].some(b=>b.textContent==='编辑动态'))
+  const reads=feedReads;await click(card(77),'编辑动态');assert.equal(feedReads,reads)
+  const area=()=>editor().querySelector('textarea'),save=()=>editor().querySelector('button[type="submit"]')
+  assert.equal(area().value,rows[0].body)
+  await act(async()=>input(area(),rows[0].body+'\n'+video));assert.equal(save().disabled,true);await submit();assert.equal(posts.length,0)
+  await act(async()=>input(area(),rows[0].body))
+  assert.equal(editor().querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]').target,'_blank')
+  await act(async()=>input(editor().querySelector('input'),'https://cdn.example.test/v.mp4'))
+  window.confirm=()=>false;await click(editor(),'添加视频链接');assert.equal(area().value,rows[0].body)
+  window.confirm=()=>true;await click(editor(),'添加视频链接')
+  const edited=area().value;assert.match(edited,/Original/);assert.ok(edited.includes(video));assert.ok(!edited.includes(image))
+  await submit();await flush();assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
+  rows=rows.map(x=>x.id===77?item(77,123,'External version',t1):x)
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  assert.equal(area().value,edited);assert.equal(save().disabled,true)
+  await click(editor(),'采用当前版本');assert.equal(area().value,edited);assert.equal(save().disabled,false)
+  mode='unknown';await submit();await flush();assert.equal(posts.length,2);assert.equal(posts[1].expectedUpdatedAt,t1)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',source:url+'#issuecomment-77'});assert.equal(save().disabled,true)
+  await submit();assert.equal(posts.length,2)
+  assert.ok(app.host.querySelector('#venture-update-content'),'publish lock is independent')
+  await app.close();app=await open();await flush()
+  assert.ok(buttonWith(card(77),'已核查，解除该条编辑锁'));assert.ok(buttonWith(card(79),'编辑动态'));assert.equal(posts.length,2)
+  await click(card(77),'已核查，解除该条编辑锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,2)
+  await click(card(77),'编辑动态');await act(async()=>input(area(),'Confirmed edit\n\n'+image));mode='success';await submit();await flush()
+  assert.equal(posts.length,3);assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'});assert.equal(editor(),null);assert.match(app.host.textContent,/动态已编辑/)
+  await click(card(79),'编辑动态')
+  const independent=app.host.querySelector('form[aria-label="编辑动态 79"]')
+  await act(async()=>input(independent.querySelector('textarea'),'actor one secret'));mode='late'
+  await act(async()=>independent.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(posts.length,4)
+  actor=999;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  await act(async()=>late(Response.json({state:'edited',comment:item(79,123,'actor one secret',t2)})));await flush()
+  assert.equal(app.host.querySelector('form[aria-label="编辑动态 79"]'),null);assert.doesNotMatch(app.host.textContent,/actor one secret/)
+  assert.deepEqual(readWriteCheck({...scope,commentId:79}),{state:'pending',source:url+'#issuecomment-79'});assert.equal(posts.length,4)
+ }finally{window.confirm=originalConfirm;await app.close()}
+})
+
 test('registered home keeps confirmed publication source through failed persistence, feed reload and creation receipt revalidation',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
