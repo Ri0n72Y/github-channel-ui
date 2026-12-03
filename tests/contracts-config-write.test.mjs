@@ -242,7 +242,7 @@ function mockFetcher(options = {}) {
       return respond(201,comment)
     }
     if (path === BASE + '/issues' && method === 'GET') {
-      const ordinary=mainContent===null?{...currentIssue,id:101,body:null}:currentIssue
+      const ordinary=mainContent===null||fixed?{id:101,body:null,...currentIssue}:currentIssue
       return respond(200,operationIssue?(options.duplicateOperation?[ordinary,operationIssue,{...operationIssue,id:223,number:23}]:[ordinary,operationIssue]):[ordinary])
     }
     if (path === BASE + '/issues/1' && method === 'GET') return respond(200, currentIssue)
