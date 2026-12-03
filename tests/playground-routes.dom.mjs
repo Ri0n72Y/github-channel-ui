@@ -278,14 +278,15 @@ test('Config registered route isolates draft and late write result between repos
 })
 test('Topic registered settings route clears old draft and aborts previous metadata on repository change',async()=>{
   const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
+  let betaMode='ready'
   const snapshot=repo=>({repository:{owner:'sample',name:repo,full_name:'sample/'+repo,html_url:'https://github.com/sample/'+repo},
-    readme:'# '+repo+' activity',coverUrl:null,config:{topic:repo,whitelist:false},configState:'ready',
-    configText:'topic: '+repo+'\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
+    readme:'# '+repo+' activity',coverUrl:null,config:repo==='beta'&&betaMode==='missing'?null:{topic:repo,whitelist:repo==='alpha'},configState:repo==='beta'&&betaMode==='missing'?'missing':'ready',
+    configText:repo==='beta'&&betaMode==='missing'?null:'topic: '+repo+'\n'+(repo==='alpha'?'':'whitelist: false\n')+(repo==='beta'&&betaMode==='invalid'?'unknown: value\n':''),headSha:'a'.repeat(40),configSha:repo==='beta'&&betaMode==='missing'?null:'b'.repeat(40),
     defaultBranch:'main',allowedRepositories:[]})
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
   const api={reportAvailable:false,getSession:async()=>true,getAppSession:async()=>appSession(true),getSessionActor:async()=>appSession(true),
-    getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),mode:'commit',canSave:true}),
+    getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:snapshot(route.repo).configSha,mode:'commit',canSave:true}),
     getSnapshot(route,signal,refresh){
       assert.equal(route.owner,'sample')
       if(route.repo==='alpha'&&refresh){oldSignal=signal;return pending}
@@ -299,11 +300,12 @@ test('Topic registered settings route clears old draft and aborts previous metad
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/topic']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/检查活动管理权限/,'alpha loaded')
     const authorize=async()=>{await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())}
-    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
     await authorize()
-    const field=view.host.querySelector('textarea')
+    const field=view.host.querySelector('#topic-config-topic')
+    assert.equal(view.host.querySelector('[role="switch"]').checked,true);assert.equal(view.host.querySelector('textarea'),null)
     await act(async()=>{
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'topic: local-alpha\n')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'local-alpha')
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
     await act(async()=>view.host.querySelector('[aria-label="重新读取活动配置"]').click())
@@ -311,14 +313,23 @@ test('Topic registered settings route clears old draft and aborts previous metad
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/检查活动管理权限/,'beta loaded')
     assert.equal(oldSignal.aborted,true)
-    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
     assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
     await act(async()=>resolveOld(snapshot('alpha')))
     assert.doesNotMatch(view.host.textContent,/local-alpha/)
-    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
     assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
     await authorize()
-    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('#topic-config-topic').value,'beta')
+    assert.equal(view.host.querySelector('[role="switch"]').checked,false)
+    const refresh=async()=>{await act(async()=>view.host.querySelector('[aria-label="重新读取活动配置"]').click());await expectLoaded(view.host,/检查活动管理权限/,'refreshed settings');await authorize()}
+    betaMode='missing';await refresh()
+    assert.equal(view.host.querySelector('[role="switch"]').checked,true)
+    assert.equal(view.host.querySelector('#topic-config-cover').value,'')
+    betaMode='invalid';await refresh()
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
+    assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='确认提交配置').disabled)
+    assert.match(view.host.textContent,/现有配置无法编辑/)
   }finally{await view?.close();await runtime.dispose()}
 })
 
@@ -398,7 +409,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   actor=1;installation='installed';await change();assert.equal(checks,8)
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
   assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);assert.equal(view.host.querySelector('textarea'),null)
-  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/Topic 配置/,'explicit settings capability');assert.equal(checks,9)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('textarea'),null)
  }finally{await view.close();await runtime.dispose()}
 })
 

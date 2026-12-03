@@ -1,34 +1,54 @@
+import {useEffect,useState} from 'react'
+import {safeTopicCoverUrl,validTopicSlug} from './domain.mjs'
+import {topicForm,topicSourceForm,topicFormSubmission,type TopicConfigDraft,type TopicFormValues} from './topic-config-draft'
 import type { TopicConfigResult, TopicSnapshot } from './service'
 import styles from './topic-page.module.css'
 
-/** @summary Keep missing Topic YAML editable but never write before user confirmation. */
+/** @summary Edit approved activity fields; keep incomplete values in the actor-scoped draft until confirmation. */
 export default function TopicConfigEditor({snapshot, draft, authenticated, appAllowed,appMessage,allowed, checking, onCheck, pending,
   uncertain, awaitingMerge, error, result, receipt, loginUrl,
   onChange, onSave, onConfirmUnknown, onRecheck}:{
-  readonly snapshot:TopicSnapshot;readonly draft:string;readonly authenticated:boolean;readonly appAllowed:boolean;readonly appMessage?:string
+  readonly snapshot:TopicSnapshot;readonly draft:TopicConfigDraft;readonly authenticated:boolean;readonly appAllowed:boolean;readonly appMessage?:string
   readonly allowed:boolean;readonly checking:boolean;readonly onCheck:()=>void;
   readonly pending:boolean;readonly uncertain:boolean;readonly awaitingMerge:boolean
   readonly error:string
   readonly result:TopicConfigResult|null;readonly receipt?:string;readonly loginUrl:string
-  readonly onChange:(value:string)=>void;readonly onSave:()=>void
+  readonly onChange:(value:TopicFormValues)=>void;readonly onSave:()=>void
   readonly onConfirmUnknown:()=>void;readonly onRecheck:()=>void
 }){
+  const form=topicSourceForm(snapshot)?topicForm(draft):null
+  const url=form?safeTopicCoverUrl(form.cover):null
+  const [preview,setPreview]=useState(''),[failed,setFailed]=useState('')
+  useEffect(()=>{setPreview('');setFailed('')},[form?.cover])
+  const change=(patch:Partial<TopicFormValues>)=>{if(allowed&&form&&!pending)onChange({...form,...patch})}
   return <section className={styles.configPanel} aria-labelledby="topic-config-heading">
-    <div className={styles.sectionHeading}>
-      <h2 id="topic-config-heading">Topic 配置</h2>
-      <span className={styles.note}>{snapshot.defaultBranch} ·
-        {snapshot.configState==='missing'?'尚未初始化':'已读取生效配置'}</span>
-    </div>
-    <p className={styles.note}>仅维护仓库根目录的 topics.config.yaml。字段：topic、whitelist（默认 true）、cover（可选，可信 GitHub HTTPS 栅格图片 URL；Raw URL 必须固定 40 位 commit SHA）。
-      配置在 GitHub 合并后才生效，项目来源清单仍由 projects/*.yaml 管理。</p>
-    {!allowed?<pre aria-label="Topic YAML 只读预览">{draft}</pre>:<>
-    <label className={styles.configLabel} htmlFor="topic-config-yaml">编辑 Topic YAML</label>
-    <textarea id="topic-config-yaml" className={styles.configEditor}
-      spellCheck={false} rows={5} value={draft}
-      onChange={event=>onChange(event.target.value)} disabled={pending}/></>}
-    {allowed&&<p className={styles.note}>离开页面或重新登录前请复制尚未提交的 YAML 草稿。</p>}
+    <h2 id="topic-config-heading">活动配置</h2>
+    {allowed&&!form&&<p role="alert">现有配置无法编辑。请<a href={snapshot.repository.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a>后重新读取。</p>}
+    {allowed&&form&&<div className={styles.topicForm}>
+      <div className={styles.topicField}>
+        <label className={styles.configLabel} htmlFor="topic-config-topic">活动主题</label>
+        <input id="topic-config-topic" value={form.topic} maxLength={50} spellCheck={false} disabled={pending}
+          aria-invalid={!validTopicSlug(form.topic)} onChange={event=>change({topic:event.target.value})}/>
+        {!validTopicSlug(form.topic)&&<p role="alert">请输入 1–50 个英文字母、数字或连字符，首尾不能为连字符。</p>}
+      </div>
+      <div className={styles.topicField}>
+        <label className={styles.topicSwitch}><input type="checkbox" role="switch" checked={form.whitelist} disabled={pending}
+          onChange={event=>change({whitelist:event.target.checked})}/><span className={styles.switchTrack} aria-hidden="true"/><span>仅展示登记项目</span></label>
+        <p className={styles.note}>{form.whitelist?'只展示已登记且符合活动条件的公开项目。':'展示符合活动条件的公开项目。'}</p>
+      </div>
+      <div className={styles.topicField}>
+        <label className={styles.configLabel} htmlFor="topic-config-cover">活动横幅（可选）</label>
+        <input id="topic-config-cover" type="url" value={form.cover} maxLength={2048} disabled={pending}
+          placeholder="https://raw.githubusercontent.com/…" aria-invalid={!!form.cover&&!url}
+          onChange={event=>{setPreview('');setFailed('');change({cover:event.target.value})}}/>
+        {form.cover&&!url&&<p role="alert">请输入可信的 GitHub HTTPS 图片链接，Raw 链接需固定提交版本。</p>}
+        <div className={styles.imageActions}><button type="button" disabled={pending||!url} onClick={()=>{setFailed('');setPreview(url!)}}>预览横幅</button><button type="button" disabled={pending||!form.cover} onClick={()=>{setPreview('');setFailed('');change({cover:''})}}>清除横幅</button></div>
+        {url&&preview===url&&(failed===url?<p role="status">图片加载失败，请检查链接。</p>:<img className={styles.bannerPreview} src={url} alt="活动横幅预览" referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
+      </div>
+    </div>}
+    {allowed&&form&&<p className={styles.note}>离开页面或重新登录前，请保留未提交的修改。</p>}
     <div className={styles.configActions}>
-      {allowed?<button type="button" disabled={pending||uncertain||awaitingMerge}
+      {allowed?<button type="button" disabled={pending||uncertain||awaitingMerge||topicFormSubmission(snapshot,draft)===null}
         onClick={onSave}>{pending?'正在提交…':'确认提交配置'}</button>:
         appAllowed?<button type="button" disabled={checking||pending} onClick={onCheck}>{checking?'正在核验活动管理权限…':'检查活动管理权限'}</button>:authenticated?<p role="status">{appMessage||'个人 APP 安装状态待确认。'}</p>:<a href={loginUrl}>登录 GitHub 后提交配置</a>}
       {awaitingMerge&&<button type="button" disabled={pending} onClick={onRecheck}>

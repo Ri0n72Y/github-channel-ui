@@ -1,8 +1,8 @@
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stableActor, validateWriteCheck, WRITE_CHECK_ERROR, type WriteCheck, type WriteCheckScope } from '../../shared/src/write-check'
 import { uncertainWriteResult,requestState } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { validTopicRepository, loadInstalledTopicBatch, parseTopicYaml } from './domain.mjs'
-import { reconcileTopicDraft, sameTopicConfigBase, type TopicConfigBase } from './topic-config-draft'
+import { validTopicRepository, loadInstalledTopicBatch } from './domain.mjs'
+import { reconcileTopicDraft, sameTopicConfigBase, topicFormSubmission, NEW_TOPIC_DRAFT, type TopicConfigDraft, type TopicConfigBase } from './topic-config-draft'
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
@@ -60,8 +60,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const previousConfigKey=useRef('')
   const sessionCurrent=useRef(false)
   const sessionAbort=useRef<AbortController|null>(null)
-  const actorDraft=useRef<{actor:number;initialized:boolean;title:string;body:string;config:string;dirty:boolean}|null>(null)
-  const currentDraft=useRef({initialized:false,title:'',body:'',config:'',dirty:false})
+  const actorDraft=useRef<{actor:number;initialized:boolean;title:string;body:string;config:TopicConfigDraft;dirty:boolean}|null>(null)
+  const currentDraft=useRef({initialized:false,title:'',body:'',config:'' as TopicConfigDraft,dirty:false})
   const sourceText=useRef('')
   const capabilityAbort=useRef<AbortController|null>(null)
   const [capability,setCapability]=useState<{scope:string;value:TopicConfigCapability}|null>(null)
@@ -86,7 +86,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     setSessionRevision(n => n + 1)
   }), [])
   const [report, setReport] = useState<ReportState>(EMPTY_REPORT)
-  const [draft,setDraft] = useState('')
+  const [draft,setDraft] = useState<TopicConfigDraft>('')
   const [configResult,setConfigResult] = useState<TopicConfigResult|null>(null)
   const [configError,setConfigError] = useState('')
   const [configPermissionError,setConfigPermissionError]=useState('')
@@ -100,7 +100,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const moreAbort = useRef<AbortController | null>(null)
   const moreLoading = useRef(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
-  if(state.snapshot)sourceText.current=state.snapshot.configText??''
+  if(state.snapshot)sourceText.current=state.snapshot.configText??NEW_TOPIC_DRAFT
   currentDraft.current={initialized:report.initialized,title:report.title,body:report.body,config:draft,dirty:draftDirty.current}
   const capabilityScope=JSON.stringify([owner,repo,actorId,sessionRevision,revision,state.snapshot?.defaultBranch,state.snapshot?.headSha,state.snapshot?.configSha])
   const activeCapabilityScope=useRef(capabilityScope);activeCapabilityScope.current=capabilityScope
@@ -298,16 +298,16 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     const snapshot = state.snapshot
     if (!sessionCurrent.current || !snapshot || !canManage || activeCapabilityScope.current!==capabilityScope || savingConfig || configAbort.current ||
         configUncertain || pendingConfigBase.current !== null) return
-    try { parseTopicYaml(draft) }
-    catch {setConfigError('Topic YAML 字段或值无效：topic、whitelist、cover（安全图片 URL）');return}
-    if (!window.confirm('确认以当前 GitHub 账号维护 topics.config.yaml？受保护分支将创建 PR。')) return
+    const text=topicFormSubmission(snapshot,draft)
+    if(text===null)return
+    if (!window.confirm('确认提交活动配置？受保护分支将创建待合并 PR。')) return
     if(!configScope||actor.current!==configScope.actor)return
     try{beginWriteCheck(configScope)}catch(error){setConfigError(asError(error,'config-write').message);setConfigUncertain(true);return}
     const abort=new AbortController()
     configAbort.current=abort
     setSavingConfig(true);setConfigError('');setConfigResult(null)
     try {
-      const outcome=await api.saveConfig({owner,repo},draft,snapshot.headSha,
+      const outcome=await api.saveConfig({owner,repo},text,snapshot.headSha,
         snapshot.configSha,abort.signal,configScope.actor)
       if(abort.signal.aborted)return
       // The pending record was written before dispatch. Never display an untrusted
