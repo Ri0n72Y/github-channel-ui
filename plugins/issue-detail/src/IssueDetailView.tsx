@@ -3,6 +3,7 @@ import type { CommentItemView, IssueDetailViewActions, IssueDetailViewModel, Iss
   LabourField, LabourItemView, PermissionView, FormNotice } from './view-model'
 import { SafeMarkdown } from '../../shared/src/SafeMarkdown'
 import styles from './IssueDetailView.module.css'
+import {ProblemNotice,readProblem} from '../../shared/src/RequestProblem'
 import { ExternalIcon, ReplyIcon, LocalTime, ArrowDownIcon } from '../../shared/src/Presentation'
 
 type Props = { model: IssueDetailViewModel; actions: IssueDetailViewActions }
@@ -320,7 +321,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     {model.load.phase === 'loading' && <p role="status">正在读取讨论与相关记录…</p>}
     {model.load.phase === 'error' && !accessBlocked && <section className={styles.errorPanel}>
       <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'讨论不存在或无法访问' : model.load.statusCode===429?'读取次数暂时受限':model.load.statusCode===403?'暂时无法访问讨论':'暂时无法读取讨论'}</h1>
-      <p role="alert">请稍后重试，或重新确认访问权限。</p><details className={styles.secondaryDetails}><summary>查看错误详情</summary><p>{model.load.error}（HTTP {model.load.statusCode}）</p></details>
+      <ProblemNotice problem={readProblem('读取讨论',{...model.load.failure,status:model.load.statusCode??undefined,error:(model.load.error??'')+'（HTTP '+model.load.statusCode+'）'})}/>
       <button type="button" onClick={actions.onRetry}>重试读取</button>
     </section>}
     {model.load.phase === 'ready' && model.issue && <div ref={shellRef} className={styles.conversationShell} role="region" aria-label="Issue 讨论面板" tabIndex={0}>
@@ -347,7 +348,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
       {model.form.refreshing&&<p role="status" className={styles.meta}>正在重新读取讨论，暂保留上次读取内容。</p>}
       {!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore&&!accessBlocked&&!model.load.error&&<p role="status" className={styles.warning}>评论数量尚未核对完整，可重新读取。</p>}
       {!accessBlocked&&(model.load.error||!model.form.refreshing&&!model.issue.pagination.complete&&!model.issue.pagination.hasMore)&&<div>
-        {model.load.error&&<p className={styles.error} role="alert">重新读取失败：{model.load.error}。</p>}
+        {model.load.error&&<ProblemNotice problem={readProblem('重新读取讨论',{...model.load.failure,status:model.load.statusCode??undefined,error:model.load.error})}/>}
         <button type="button" onClick={actions.onRetry} disabled={model.form.pending||model.form.refreshing}>重新读取讨论</button>
       </div>}
       <div className={styles.tabs} role="tablist" aria-label="Issue 内容">
@@ -405,10 +406,10 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
           {model.issue.pagination.fetchingMore ? '加载中…' : '加载下一页评论'}
         </button>}
 
-        {model.issue.pagination.error && !paginationBlocked && <p className={styles.error} role="alert">
-          分页失败：{model.issue.pagination.error}。
+        {model.issue.pagination.error && !paginationBlocked && <div className={styles.error}>
+          <ProblemNotice problem={readProblem('加载更多评论',{...model.issue.pagination.failure,error:model.issue.pagination.error})}/>
           {model.issue.pagination.hasMore && <button type="button" disabled={model.form.refreshing || model.issue.pagination.fetchingMore} onClick={actions.onLoadMore}>重试本页</button>}
-        </p>}
+        </div>}
       </section>
       </div>
       <div ref={dockRef} className={styles.composerDock} hidden={tab!=='discussion'||(!model.form.permission.allowed&&!model.form.draft&&!model.form.quote&&!model.form.notices.comment&&!canScrollDown)}>

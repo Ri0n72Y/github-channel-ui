@@ -13,7 +13,7 @@ export default function TopicStatus({ loading, error, windowExhausted, count,
   return <>
     {loading && count===0 && <TopicMasonry projects={[]} loading/>}
     {error && <section className={styles.error} role="alert">
-      <h2>{error.status===429?'读取次数暂时受限':error.status===404?'活动不存在或无法访问':error.status===403?'暂时无法访问活动':'暂时无法读取项目'}</h2>
+      <h2>{error.status===429?'读取次数暂时受限':error.status===404&&error.stage!=='topic-search'?'活动不存在或无法访问':error.status===403&&error.stage!=='topic-search'?'暂时无法访问活动':'暂时无法读取项目'}</h2>
       <p className={styles.note}>可以重试读取；失败或限流期间无法确认项目列表已全部读取。</p>
       <details className={styles.secondaryDetails}><summary>错误诊断</summary>
         <p>{error.message}</p>

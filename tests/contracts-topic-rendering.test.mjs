@@ -50,6 +50,13 @@ test('B1-1 incomplete GitHub Search renders retryable failure, never an empty re
   assert.doesNotMatch(html, /暂无项目/)
   assert.doesNotMatch(html, /1000 条可访问上限/)
   assert.doesNotMatch(render({snapshot:meta,windowExhausted:true}),/暂无项目/)
+  const search404=render({snapshot:meta,error:Object.assign(Error('controlled search 404'),{stage:'topic-search',status:404})})
+  assert.match(search404,/Real Topic/)
+  assert.match(search404,/暂时无法读取项目/)
+  assert.match(search404,/controlled search 404/)
+  assert.doesNotMatch(search404,/活动不存在或无法访问|暂无项目/)
+  const source404=render({error:Object.assign(Error('controlled source 404'),{stage:'source',status:404})})
+  assert.match(source404,/活动不存在或无法访问/)
 })
 
 

@@ -1374,7 +1374,7 @@ test('formal home preserves public ready data but stops automatic feed fanout af
   assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
   const retry=view.host.querySelector('button[aria-label="重新读取动态"]')
   assert.ok(retry);await act(async()=>retry.click())
-  await expectLoaded(view.host,/动态读取失败/,'rate deadline blocks premature retry')
+  await expectLoaded(view.host,/读取次数暂时受限/,'rate deadline blocks premature retry')
   assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })

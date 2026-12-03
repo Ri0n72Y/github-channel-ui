@@ -9,6 +9,7 @@ import { safeHttps, validLogin, validateMemberInput } from './domain.mjs'
 import { repoHomeStatus, type MemberCapability, type MemberSubmitResult,
   type RepoHomeApi } from './service'
 import styles from './RepoHome.module.css'
+import {ProblemNotice,problemDetails,readProblem,writeProblem,type Problem} from '../../shared/src/RequestProblem'
 import {writePermissionDenied,requestStatus} from '../../shared/src/browser-http'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
 import {definitiveVentureRejection,type RepoConfigApi} from '../../repo-config/src/service'
@@ -74,7 +75,8 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   const [fields, setFields] = useState<Fields>(initial)
   const [capability, setCapability] = useState<MemberCapability | null>(null)
   const [authStatus, setAuthStatus] = useState<number | null>(null)
-  const [error, setError] = useState('')
+  const [error, setErrorText] = useState(''),[problem,setProblem]=useState<Problem|null>(null)
+  function setError(value:string){setErrorText(value);setProblem(null)}
   const [submitAttempted, setSubmitAttempted] = useState(false)
   // After the first submit, diagnostics follow current field values.
   const fieldErrors: FieldErrors = submitAttempted ? validateVisibleFields(fields) : {}
@@ -107,7 +109,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
       if(controller.signal.aborted)return
       if(value.user.id!==writes.actor||!value.branch){setAuthStatus(403);setError('成员写入身份或默认分支无法核验，已拒绝提交');return}
       setCapability(value)
-    }).catch(e=>{if(!controller.signal.aborted){setAuthStatus(repoHomeStatus(e));if(!report(e))setError(e instanceof Error?e.message:'权限验证失败')}})
+    }).catch(e=>{if(!controller.signal.aborted){setAuthStatus(repoHomeStatus(e));if(!report(e)){setErrorText(e instanceof Error?e.message:'权限验证失败');setProblem(readProblem('确认成员登记权限',problemDetails(e)))}}})
     return()=>controller.abort()
   },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,projectReady,projectInstalled])
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -139,7 +141,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     }catch(e){
       if(writes.isCurrent(job)){
         if(definitiveVentureRejection(e))writes.clear('venture-member',job)
-        setError(e instanceof Error?e.message:'提交结果未知，请核查 GitHub')
+        setErrorText(e instanceof Error?e.message:'提交结果未知，请核查 GitHub');setProblem(writeProblem('提交成员资料',problemDetails(e),!definitiveVentureRejection(e)))
         setCapability(null)
         setAuthStatus(requestStatus(e))
         if(writePermissionDenied(e))report(e)
@@ -187,8 +189,8 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     </section>}
     {authStatus === null && !capability && <p role="status">正在验证操作者和仓库写权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
-    {error && !accessReason && <p role="alert">{error}</p>}
-    {writes.error&&<p role="alert">{writes.error}</p>}
+    {error && !accessReason && (problem?<ProblemNotice problem={problem}/>:<p role="alert">{error}</p>)}
+    {writes.error&&<ProblemNotice problem={{summary:'暂时无法确认账号或核查记录，不能提交。',diagnostic:writes.error}}/>}
     {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次成员提交来源</a></p>}
     {writeOutcomeUnknown && <div role="alert">
       <p>{record?.state==='pending_pr'?'维护 PR 已确认，等待合并后生效。请核查原 PR，禁止重复提交。':'提交结果未知，GitHub 可能已经接收请求。请先核查成员文件和维护 PR，禁止直接重复提交。'}</p>

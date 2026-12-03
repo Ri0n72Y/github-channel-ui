@@ -1,5 +1,6 @@
 import ProjectGate from '../../repo-home/src/ProjectGate'
 import type {RepoHomeApi} from '../../repo-home/src/service'
+import {ProblemNotice,readProblem} from '../../shared/src/RequestProblem'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
 import { UnsupportedRepositoryRoute } from '../../repo-issues/src/RepositoryLink'
 import { parseGitHubRepositoryUrl, resourcePath } from '../../repo-issues/src/target.mjs'
@@ -141,7 +142,7 @@ export function RepoPanel({ store }: { store: RepoIssueStore }) {
     {accessReason&&s.targetUrl&&<RepoAccessNotice owner={s.targetUrl.split('/')[3]} repo={s.targetUrl.split('/')[4]} reason={accessReason} onRetry={refreshRepository} retryDisabled={s.loading}/>}
     {workspaceTarget&&['read_only','read_unknown'].includes(s.availability)&&<RepositoryReadNotice owner={workspaceTarget.owner} repo={workspaceTarget.name} access={s.availability==='read_only'?'unconfirmed':'unknown'} onRetry={refreshRepository} retryDisabled={s.loading} compact={!s.loading&&!s.error}/>}
     {s.availability==='stale'&&<p role="status">重新读取失败，当前显示上次读取的讨论，暂不能参与互动。请重新核验。</p>}
-    {s.error && !accessReason && <p role="alert">{s.error}</p>}
+    {s.error && !accessReason && (s.availability==='invalid_target'?<p role="alert">{s.error}</p>:<ProblemNotice problem={readProblem('读取讨论',{...s.errorDetails,error:s.error})}/>)}
     {workspaceTarget && <IssueWorkspace
         key={workspaceTarget.full_name.toLowerCase()}
         repo={workspaceTarget}

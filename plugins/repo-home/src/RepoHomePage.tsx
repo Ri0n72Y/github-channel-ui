@@ -1,3 +1,4 @@
+import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
 import {SettingsIcon} from '../../shared/src/Presentation'
 import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
 import {parseReadFailureDetails,record,type ReadFailureDetails} from '../../shared/src/browser-http'
@@ -66,7 +67,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const [preferenceError,setPreferenceError]=useState('')
   const [homeLoading, setHomeLoading] = useState(true)
   const [loadedFeed,setFeed]=useState<{scope:string;revision:number;value:RepoFeedPage}|null>(null)
-  const [feedError, setFeedError] = useState('')
+  const [feedError, setFeedError] = useState(''),[feedFailure,setFeedFailure]=useState<ProblemDetails|null>(null)
   const [feedLoading, setFeedLoading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const [feedRevision,setFeedRevision]=useState(0)
@@ -111,14 +112,14 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   }, [api, owner, repo, branch, scope, report, observe])
 
   useEffect(()=>{
-    const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
+    const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('');setFeedFailure(null)
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
     if((data?.readme.status===429||data?.activity?.status===429)&&manualFeedScope.current!==scope){
-      setFeedLoading(false);setFeedError('GitHub API 已限流；请在限制解除后重新读取运营动态。');return()=>abort.abort()
+      setFeedLoading(false);setFeedError('GitHub API 已限流；请在限制解除后重新读取运营动态。');setFeedFailure({status:429,...(data?.readme.status===429?data.readme:data?.activity)});return()=>abort.abort()
     }
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
       if(!abort.signal.aborted){observe('feed',result.repositoryAccess);setFeed({scope,revision:feedRevision,value:result})}
-    }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));if((e as {state?:string;status?:number})?.state==='project_unavailable'&&(e as {status?:number}).status===409)setLoaded(previous=>previous?.scope===scope?{scope,data:{...previous.data,repositoryAccess:previous.data.repositoryAccess,venture:{state:'error',branch:previous.data.repository.default_branch,error:'项目互动状态已变化，请重新读取。',status:409},team:{state:'missing',members:[]}}}:previous)}})
+    }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));setFeedFailure(problemDetails(e));if((e as {state?:string;status?:number})?.state==='project_unavailable'&&(e as {status?:number}).status===409)setLoaded(previous=>previous?.scope===scope?{scope,data:{...previous.data,repositoryAccess:previous.data.repositoryAccess,venture:{state:'error',branch:previous.data.repository.default_branch,error:'项目互动状态已变化，请重新读取。',status:409},team:{state:'missing',members:[]}}}:previous)}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
   },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,data?.readme.status,data?.activity?.status,observe])
@@ -207,7 +208,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.readingBody}>{readme()}</div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
-          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
+          admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
     </div>
   </section>
 }

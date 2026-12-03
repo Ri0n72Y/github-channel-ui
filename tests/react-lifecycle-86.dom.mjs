@@ -386,7 +386,8 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
   assert.equal(save(),undefined)
   delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
-  assert.match(app.host.textContent,/GitHub temporarily unavailable/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/暂时无法读取项目设置/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/GitHub temporarily unavailable/)
   assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
   nextRead=null
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
@@ -2707,7 +2708,8 @@ test('temporary discussion list refresh failure keeps visible discussions and hi
   failure=429
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
   assert.match(app.host.textContent,/Previously loaded discussion/)
-  assert.match(app.host.textContent,/Controlled upstream 429/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/Controlled upstream 429/)
   assert.match(app.host.textContent,/上次读取的讨论/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
   failure=0
@@ -2834,6 +2836,8 @@ test('L01 member permission denial preserves read-only fields and requires manua
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(app.host.querySelector('form'),null)
   assert.match(app.host.querySelector('[aria-label="保留的成员草稿"]').textContent,/Alice/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/提交成员资料未完成.*权限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/permission revoked/)
   await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
   assert.equal(app.host.querySelector('input[required]').value,'Alice')
   assert.equal(j.posts().length,1)
@@ -3236,6 +3240,8 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(posts.length,1);assert.equal(posts[0].issueNumber,12)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
   assert.equal(app.host.querySelector('form'),null)
+  assert.match(app.host.textContent,/暂时无法确认发布动态的结果/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled lost response/)
   await app.close();number=27;app=await open();await flush()
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'))
@@ -3272,7 +3278,8 @@ test('registered home keeps confirmed publication source through failed persiste
   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
   try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
   assert.equal(posts,1);assert.match(app.host.textContent,/动态已发布，但核查记录保存失败/)
-  assert.match(app.host.textContent,/controlled readback failure/)
+  assert.match(app.host.textContent,/暂时无法读取动态/)
+  assert.match(app.host.querySelector('[aria-labelledby="feed-heading"] [role="alert"] details:not([open])').textContent,/controlled readback failure/)
   assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'))
   assert.deepEqual(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}),{state:'pending',issueNumber:12,source})
   assert.equal(app.host.querySelector('form'),null)

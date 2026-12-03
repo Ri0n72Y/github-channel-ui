@@ -1,3 +1,4 @@
+import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
 import {useProjectReady} from '../../repo-home/src/ProjectGate'
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, WRITE_CHECK_ERROR, type WriteCheckScope } from '../../shared/src/write-check'
 import { mergeRepositoryAccess } from '../../github-access/src/repository-access'
@@ -24,10 +25,10 @@ type FormKind = 'comment' | 'labour'
 type Load = {
   key: string; loading: boolean; refreshing: boolean; issue: GithubIssue | null; comments: GithubComment[];
   page: number; hasMore: boolean; fetchingMore: boolean;
-  lastRead: string; error: { message: string; status: number;state?:string } | null; pageError: string
+  lastRead: string; error: ({ message: string; status: number;state?:string } & ProblemDetails) | null; pageError: string; pageFailure?:ProblemDetails
 }
 const empty: Load = { key: '', loading: true, refreshing: false, issue: null, comments: [], page: 0, hasMore: false,
-  fetchingMore: false, lastRead: '', error: null, pageError: '' }
+  fetchingMore: false, lastRead: '', error: null, pageError: '',pageFailure:undefined }
 type Auth = {
   key: string; status: 'checking' | 'anonymous' | 'authorized' | 'denied' | 'error'; message: string;installationBlocked?:boolean
   userId?: number; epoch?: number; readEpoch?:number
@@ -42,7 +43,7 @@ function safeGitHubUrl(value: unknown): string | null {
   } catch { return null }
 }
 function asIssueError(error: unknown) {
-  return {message: error instanceof Error ? error.message : '请求失败',
+  return {...problemDetails(error),message: error instanceof Error ? error.message : '请求失败',
     status: issueRequestStatus(error),state:requestState(error)}
 }
 function uniqueComments(items: readonly GithubComment[]) {
@@ -184,7 +185,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         });publishedRefresh.current=null}
         setState({ key: routeKey, loading: false, refreshing: false, issue, comments: uniqueComments(comments),
           page, hasMore, fetchingMore: false,
-          lastRead: new Date().toISOString(), error: null, pageError: '' })
+          lastRead: new Date().toISOString(), error: null, pageError: '',pageFailure:undefined })
       } catch (error) {
         if (current !== revision.current || abort.signal.aborted) return
         observe('detail',undefined)
@@ -195,7 +196,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         });publishedRefresh.current=null}
         const failure=asIssueError(error)
         setState(previous=>(error as {state?:string})?.state!=='project_unavailable'&&previous.key===routeKey&&previous.issue
-          ? {...previous,refreshing:false,fetchingMore:false,error:failure,pageError:failure.message}
+          ? {...previous,refreshing:false,fetchingMore:false,error:failure,pageError:failure.message,pageFailure:failure}
           : {...empty,key:routeKey,loading:false,error:failure})
       }
     })()
@@ -302,7 +303,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
     const page = state.page + 1
     pageInFlight.current = page
     const current = revision.current
-    setState(previous => ({ ...previous, fetchingMore: true, pageError: '' }))
+    setState(previous => ({ ...previous, fetchingMore: true, pageError: '',pageFailure:undefined }))
     try {
       const next = await service.getComments(owner, repo, numberValue, page,
         controller.current?.signal || new AbortController().signal)
@@ -311,14 +312,14 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
       setState(previous => previous.key !== routeKey || previous.page !== page - 1
         ? previous : ({ ...previous, fetchingMore: false, page,
           comments: uniqueComments([...previous.comments, ...next.items]),
-          lastRead: new Date().toISOString(), hasMore: next.hasMore, pageError: '' }))
+          lastRead: new Date().toISOString(), hasMore: next.hasMore, pageError: '',pageFailure:undefined }))
     } catch (error) {
       if (current === revision.current) {
         if (pageInFlight.current === page) pageInFlight.current = null
         observe('comments',undefined)
         report(error)
         setState(previous => ({
-          ...previous, fetchingMore: false, pageError: asIssueError(error).message,
+          ...previous, fetchingMore: false, pageError: asIssueError(error).message,pageFailure:problemDetails(error),
         }))
       }
     } finally {
@@ -433,6 +434,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
         : state.error && !issue ? 'error' : 'ready',
       error: state.key === routeKey ? state.error?.message || null : null,
       statusCode: state.key === routeKey ? state.error?.status || null : null,
+      failure:state.key===routeKey?state.error??undefined:undefined,
     },
     issue: issue ? {
       number: issue.number, title: issue.title, state: issue.state === 'open' ? 'Open' : 'Closed',
@@ -455,7 +457,7 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
       },
       pagination: {
         loaded: state.comments.length, expected: issue.comments, hasMore: state.hasMore,
-        fetchingMore: state.fetchingMore, error: state.pageError, lastRead: state.lastRead,
+        fetchingMore: state.fetchingMore, error: state.pageError, failure:state.pageFailure,lastRead: state.lastRead,
         warnings, complete: completePages,
       },
       discussion: {

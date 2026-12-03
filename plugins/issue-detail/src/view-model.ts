@@ -1,3 +1,4 @@
+import type {ProblemDetails} from '../../shared/src/RequestProblem'
 /** Presentation-only contracts for the Issue page. The View does not import API or domain types. */
 export type IssueTab = 'discussion' | 'labour'
 export type LabourField = 'work' | 'hours' | 'outcome' | 'commits' | 'start' | 'end'
@@ -23,7 +24,7 @@ export type IssueDetailViewModel = {
   routeKey: string
   navigation: { homeHref: string; repositoryHref: string; repository: string }
   publication?: {number:number;url:string;channelMessage:string|null;draftClearFailed:boolean}|null
-  load: { phase: 'loading' | 'error' | 'ready'; error: string | null; statusCode: number | null }
+  load: { phase: 'loading' | 'error' | 'ready'; error: string | null; statusCode: number | null; failure?:ProblemDetails }
   issue: null | {
     number: number; title: string; state: string; author: string; created: string;
     body: string; sourceUrl: string | null; updated: string
@@ -34,7 +35,7 @@ export type IssueDetailViewModel = {
     }
     pagination: {
       loaded: number; expected: number; hasMore: boolean; fetchingMore: boolean;
-      error: string; lastRead: string; warnings: string[]; complete: boolean
+      error: string; failure?:ProblemDetails; lastRead: string; warnings: string[]; complete: boolean
     }
     discussion: { comments: CommentItemView[]; emptyText: string }
     labour: { records: LabourItemView[]; emptyText: string; invalidCount: number }
