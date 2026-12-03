@@ -52,9 +52,9 @@ export function homeBanner(source,projection){
   if(!identity||!source||source.headSha!==identity.headSha||source.branch!==identity.branch)return {state:'unavailable'}
   if(source.state==='ready'){
     const banner=ventureImages(source.config).banner
-    if(banner)return {state:'configured',source:'venture',url:banner,...identity}
+    if(banner)return {state:'configured',source:'venture',url:banner,configurationState:'ready',...identity}
     if(ventureEntry!==undefined&&(!ventureEntry||ventureEntry.sha!==source.fileSha))return {state:'unavailable'}
   }else if(source.state!=='config_missing'||ventureEntry)return {state:'unavailable'}
-  if(activity.state==='available'&&cover)return {state:'configured',source:'topic',url:cover,...identity}
+  if(activity.state==='available'&&cover)return {state:'configured',source:'topic',url:cover,configurationState:source.state,...identity}
   return {state:activity.state==='unknown'||activity.state==='invalid'?'unavailable':'missing',...identity}
 }

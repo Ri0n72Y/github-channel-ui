@@ -114,7 +114,8 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   const a=record(body.activity),b=record(body.effectiveBanner)
   const activity:RepoHomeData['activity']=a?{state:identity(a)&&['available','missing','invalid'].includes(String(a.state))&&(a.state!=='available'||typeof a.configSha==='string'&&/^[a-f0-9]{40}$/i.test(a.configSha))?a.state as 'available'|'missing'|'invalid':'unknown',...parseReadFailureDetails(a)}:undefined
   const url=safeVentureCover(b?.url,owner,name)
-  const effectiveBanner:RepoHomeData['effectiveBanner']=b?identity(b)&&b.state==='configured'&&url&&((b.source==='venture'&&(venture.state!=='ready'||venture.banner===url))||(b.source==='topic'&&activity?.state==='available'&&!venture.banner))?{state:'configured',source:b.source as 'venture'|'topic',url}:{state:'unavailable'}:undefined
+  const configurationMatches=b?.configurationState==='ready'&&['ready','source_invalid','source_unlocked','error'].includes(venture.state)||b?.configurationState==='config_missing'&&venture.state==='config_missing'
+  const effectiveBanner:RepoHomeData['effectiveBanner']=b?identity(b)&&configurationMatches&&b.state==='configured'&&url&&((b.source==='venture'&&b.configurationState==='ready'&&(venture.state!=='ready'||venture.banner===url))||(b.source==='topic'&&activity?.state==='available'&&!venture.banner))?{state:'configured',source:b.source as 'venture'|'topic',url}:{state:'unavailable'}:undefined
   return {
     ...(activity?{activity}:{}),...(effectiveBanner?{effectiveBanner}:{}),
     repository: {

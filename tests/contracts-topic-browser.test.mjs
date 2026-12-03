@@ -294,4 +294,6 @@ test('base to display upgrades once without changing config fields or replaying 
   api.invalidateSource(route)
   await api.getSnapshot(route,signal(),false,true)
   assert.equal(calls.length,3)
+  assert.equal((await api.getSnapshot(route,signal())).effectiveBanner,undefined)
+  assert.equal(calls.length,3)
 })

@@ -235,8 +235,8 @@ function checkWrites(mock,expected){
 }
 
 test('Config saves exactly the reviewed bytes to unprotected actual default branch and verifies the committed version', async () => {
-  const mock=mockFetcher({protected:false})
-  const handler=createRepoConfigHandler({fetcher:mock.fetcher})
+  const mock=mockFetcher({protected:false}),invalidations=[]
+  const handler=createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)})
   const response=await handler.fetch(http.post('/api/repo-config',{
     owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:NEXT_CONFIG,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
@@ -246,6 +246,7 @@ test('Config saves exactly the reviewed bytes to unprotected actual default bran
     fileSha:NEW_FILE_SHA,branch:'develop',headSha:COMMIT_SHA,requestedBy:'fixture-operator'})
   assert.equal(mock.getMainContent(),NEXT_CONFIG)
   assert.equal(mock.getMainHead(),COMMIT_SHA)
+  assert.deepEqual(invalidations,[[OWNER,REPO]])
   const [put]=checkWrites(mock,[['PUT',BASE+'/contents/venture.config.yaml']])
   assert.equal(put.method,'PUT')
   assert.equal(put.path,BASE+'/contents/venture.config.yaml')
@@ -261,8 +262,8 @@ test('Config saves exactly the reviewed bytes to unprotected actual default bran
 
 test('Config protected actual default branch receives only a reviewed PR with the exact maintenance branch and content', async () => {
   const next=NEXT_CONFIG.replace('version: 1','version: 2')+'banner: https://cdn.example.test/render?width=1200#banner\ncover: http://cdn.example.test/portrait?id=42\n'
-  const mock=mockFetcher()
-  const handler=createRepoConfigHandler({fetcher:mock.fetcher})
+  const mock=mockFetcher(),invalidations=[]
+  const handler=createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)})
   const response=await handler.fetch(http.post('/api/repo-config',{
     owner:OWNER,repo:REPO,action:'save_config',branch:'develop',actorId:7,confirmed:true,content:next,
     expectedHeadSha:HEAD,expectedFileSha:FILE_SHA,
@@ -270,6 +271,7 @@ test('Config protected actual default branch receives only a reviewed PR with th
   const data=await response.json()
   assert.equal(response.status,200)
   assert.equal(data.state,'awaiting_pr_merge')
+  assert.deepEqual(invalidations,[])
   assert.equal(data.prUrl,'https://github.com/octocat/demo/pull/88')
   assert.equal(data.commitSha,COMMIT_SHA)
   assert.equal(data.fileSha,NEW_FILE_SHA)
@@ -456,9 +458,11 @@ test('a committed Config that cannot be read back retains its evidence and canno
  for(const protectedBranch of [false,true]){
   const mock=mockFetcher({protected:protectedBranch,
    ...(protectedBranch?{failBranchVerification:true}:{failDirectVerification:true})})
-  const response=await submit(mock,savePayload),data=await response.json()
+  const invalidations=[]
+  const response=await createRepoConfigHandler({fetcher:mock.fetcher,invalidateTopicSource:(...args)=>invalidations.push(args)}).fetch(http.post('/api/repo-config',savePayload)),data=await response.json()
   assert.equal(response.status,200)
   assert.equal(data.state,'partial_failure')
+  assert.deepEqual(invalidations,[[OWNER,REPO]])
   assert.equal(data.commitSha,COMMIT_SHA)
   assert.equal(data.fileSha,NEW_FILE_SHA)
   assert.equal(data.outcomeUnknown,true)

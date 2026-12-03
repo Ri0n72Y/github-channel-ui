@@ -180,9 +180,15 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
         throw topicError('Topic 来源快照无效',502,'snapshot')
       return value
     }
-    const base=await observe(snapshots.get(key,()=>load(display,refresh),refresh,()=>pages.invalidate(key)),signal)
-    if(!display||base.effectiveBanner||base.config?.cover)return base
+    const base=await observe(snapshots.get(key,async()=>{
+      const value=await load(display,refresh)
+      const {effectiveBanner,...source}=value
+      if(effectiveBanner)displays.set(source,Promise.resolve(value))
+      return source
+    },refresh,()=>pages.invalidate(key)),signal)
+    if(!display)return base
     if(snapshots.peek(key)!==base)throw topicError('来源快照已失效，请刷新 TopicPage',409,'snapshot')
+    if(base.config?.cover)return base
     let pending=displays.get(base)
     if(!pending){
       pending=load(true,false).then(value=>{
@@ -286,14 +292,16 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       body:JSON.stringify({...route,content,expectedHeadSha:headSha,
         expectedFileSha:configSha,confirmed:true,actorId}),
     })}catch{
+      invalidateSource(route)
       throw topicError('Topic 配置提交结果未知，请先检查 GitHub',502,'config-write',true)
     }
     let body:unknown
     try{body=await response.json()}
-    catch{throw topicError('Topic 配置响应无法核验，请先检查 GitHub',502,'config-write',true)}
+    catch{invalidateSource(route);throw topicError('Topic 配置响应无法核验，请先检查 GitHub',502,'config-write',true)}
     const data=record(body)
     if(!response.ok){
       if(personalInstallationDenied(data,response.status)||data?.state==='actor_changed'&&response.status===403&&data.outcomeUnknown===false)throw Object.assign(topicError(String(data?.error),response.status,'config-write',false),{state:data?.state})
+      if(data?.outcomeUnknown===true)invalidateSource(route)
       throw topicError(typeof data?.error==='string'?data.error:
         'Topic 配置提交失败，HTTP '+response.status,response.status,'config-write',
         data?.outcomeUnknown===true)
@@ -301,12 +309,15 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     if(!data||!['committed','pending_pr','unchanged','partial_failure'].includes(
       String(data.state))||typeof data.branch!=='string'||
       typeof data.effective!=='boolean'){
+      invalidateSource(route)
       throw topicError('Topic 配置提交状态无法核验，请先检查 GitHub',502,'config-write',true)
     }
     const state=data.state as TopicConfigResult['state']
     if(state==='pending_pr' && (data.effective!==false ||
-        typeof data.prUrl!=='string')||state==='committed' && data.effective!==true)
+        typeof data.prUrl!=='string')||state==='committed' && data.effective!==true){
+      invalidateSource(route)
       throw topicError('Topic Config 写入结果无法确认',502,'config-write',true)
+    }
     if(state==='committed'||data.outcomeUnknown===true)invalidateSource(route)
     return {state,branch:data.branch,effective:data.effective,
       ...(typeof data.prUrl==='string'?{prUrl:data.prUrl}:{}),
