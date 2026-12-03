@@ -1,3 +1,4 @@
+import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
 const OWNER = /^[a-z\d-]{1,39}$/i
 const REPO = /^[a-z\d._-]{1,100}$/i
 const TOPIC = /^[a-z\d][a-z\d-]{0,49}$/i
@@ -12,21 +13,9 @@ export function validTopicRepository(owner, repo) {
     !owner.startsWith('-') && !owner.endsWith('-') &&
     typeof repo === 'string' && REPO.test(repo) && repo !== '.' && repo !== '..'
 }
-/** @summary Allow only direct HTTPS raster-image URLs from explicitly trusted GitHub hosts. */
+/** @summary Validate an optional configured absolute HTTP(S) image URL. */
 export function safeTopicCoverUrl(value) {
-  if (typeof value !== 'string' || value.length > 2048 || /[\s\u0000-\u001f\u007f-\u009f]/u.test(value)) return null
-  // The anchored ASCII grammar excludes userinfo, ports, backslashes, encoded
-  // separators, query/fragment, markup, and all non-HTTPS schemes.
-  const match = /^https:\/\/(raw\.githubusercontent\.com|user-images\.githubusercontent\.com|repository-images\.githubusercontent\.com)(\/[a-z0-9._/-]+\.(?:png|jpe?g|gif|webp|avif))$/i.exec(value)
-  if (!match) return null
-  const host = match[1].toLowerCase(), path = match[2]
-  const segments = path.slice(1).split('/')
-  if (segments.some(part => !part || part === '.' || part === '..')) return null
-  if (host === 'raw.githubusercontent.com') {
-    const [owner, repo, commit, ...file] = segments
-    if (!validTopicRepository(owner, repo) || !/^[a-f0-9]{40}$/i.test(commit || '') || !file.length) return null
-  }
-  return 'https://' + host + path
+  return safeConfiguredImageUrl(value)
 }
 function scalar(text) {
   const value = text.trim()

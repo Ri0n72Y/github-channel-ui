@@ -128,7 +128,7 @@ const post=(body={},options={})=>http.post('/api/topic-config',{owner:'sample',r
 
 test('verified direct write persists exact Topic YAML including cover, reads it back and invalidates only its source',async()=>{
   const mock=configMock(),invalidated=[]
-  const cover='https://raw.githubusercontent.com/sample/repo/'+HEAD+'/poster.png'
+  const cover='https://cdn.example.test/render?width=1200#banner'
   const content='topic: labourchain\ncover: '+cover+'\n'
   const handler=createTopicConfigEndpoint({fetcher:mock.fetcher,invalidate:(...args)=>invalidated.push(args)})
   const response=await handler.fetch(post({content}))

@@ -32,13 +32,12 @@ test('member registration exposes only exact GitHub PR and Commit destinations',
   ]) assert.equal(trustedMemberResultUrl({...result,url},'sample','repo'),null,url)
   assert.equal(trustedMemberResultUrl({...committed,url:'https://github.com/sample/repo/commit/a'},'sample','repo'),null)
 })
-test('Repo title cover accepts only trusted immutable repository image URLs',async()=>{
+test('Repo title cover accepts configured HTTP(S) images and rejects invalid URLs',async()=>{
  const mod=await server.ssrLoadModule('/plugins/repo-home/src/RepoHomePage.tsx')
- const sha='a'.repeat(40),base='https://raw.githubusercontent.com/sample/repo/'+sha+'/'
- assert.equal(mod.safeRepoTitleCover(base+'banner.png','sample','repo'),base+'banner.png')
- for(const url of ['javascript:alert(1)','data:image/png;base64,AA','http://raw.githubusercontent.com/sample/repo/'+sha+'/a.png',
-   base+'a.svg',base+'a.png?x=1',base+'a.png#x',base+'../a.png',base+'%2e%2e/a.png',base+'a.png\n',
-   'https://raw.githubusercontent.com/sample/repo/main/a.png','https://raw.githubusercontent.com/other/repo/'+sha+'/a.png',
-   'https://raw.githubusercontent.com.evil.invalid/sample/repo/'+sha+'/a.png'])
+ for(const url of ['https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png',
+   'https://cdn.example.test/render?size=large#preview','http://cdn.example.test:8080/image.svg','https://raw.githubusercontent.com/other/repo/main/image'])
+   assert.equal(mod.safeRepoTitleCover(url,'sample','repo'),url)
+ for(const url of ['javascript:alert(1)','data:image/png;base64,AA','file:///banner.png','//cdn.example.test/image',
+   'https://user:pass@cdn.example.test/image','https://cdn.example.test:bad/image','https://cdn.example.test/image\n','https://'])
    assert.equal(mod.safeRepoTitleCover(url,'sample','repo'),null,url)
 })

@@ -19,16 +19,18 @@ test('Venture v1 distinguishes missing, invalid and ready; channel missing is un
   base+'description: "'+'a'.repeat(351)+'"\n',base+'namespaces: {channel: ['+'a'.repeat(93)+']}\n',
   '%YAML 1.1\n---\n'+base,base+'description: '+ 'a'.repeat(66000)])assert.equal(parse(text).state,'invalid_config',text.slice(0,90))
 })
-test('Venture same-repository immutable image and member append preserve all approved fields',()=>{
+test('Venture HTTP(S) images and member append preserve all approved fields',()=>{
  const cover='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/cover.png'
  assert.equal(safeVentureCover(cover,'sample','repo'),cover)
- for(const bad of [cover.replace('/repo/','/other/'),cover.replace('.png','.svg'),cover+'?x=1',cover.replace('/cover.png','/../cover.png')])
+ for(const url of [cover.replace('/repo/','/other/'),cover.replace('.png','.svg'),'http://cdn.example.test/render?size=large#preview','https://cdn.example.test/%E4%B8%AD'])
+  assert.equal(safeVentureCover(url,'sample','repo'),url)
+ for(const bad of ['javascript:alert(1)','data:image/png;base64,AA','https://user:pass@cdn.example.test/image','https://cdn.example.test:bad/image'])
   assert.equal(safeVentureCover(bad,'sample','repo'),null)
  const config={version:1,updates:9,description:'中文说明',cover,team:[{id:'a',name:'Alice',githubUsername:'alice'}],namespaces:{channel:['ideas']}}
  const yaml=serializeVentureConfig(config,'sample','repo')
  assert.deepEqual(parse(yaml).config,config)
  assert.deepEqual(ventureImages(parse(yaml).config),{banner:cover,cover:undefined})
- const portrait=cover.replace('cover.png','portrait.webp')
+ const portrait='https://cdn.example.test/portrait?id=42&width=320#preview'
  const migrated=updateVentureImageDraft(yaml,'sample','repo')
  assert.deepEqual(parse(migrated).config,{version:2,updates:9,description:'中文说明',banner:cover,team:config.team,namespaces:config.namespaces})
  const withCover=updateVentureImageDraft(migrated,'sample','repo','cover',portrait)
@@ -36,15 +38,15 @@ test('Venture same-repository immutable image and member append preserve all app
  assert.deepEqual(parse(appendVentureMember(withCover,{name:'Bob'},'b','sample','repo')).config,{...parse(withCover).config,team:[...config.team,{id:'b',name:'Bob'}]})
  const cleared=updateVentureImageDraft(withCover,'sample','repo','banner','')
  assert.deepEqual(ventureImages(parse(cleared).config),{banner:undefined,cover:portrait})
- const invalid=updateVentureImageDraft(withCover,'sample','repo','cover','https://invalid.test/a.png')
+ const invalid=updateVentureImageDraft(withCover,'sample','repo','cover','javascript:alert(1)')
  assert.equal(parse(invalid).state,'invalid_config')
- assert.equal(readVentureImageDraft(invalid,'sample','repo').cover,'https://invalid.test/a.png')
+ assert.equal(readVentureImageDraft(invalid,'sample','repo').cover,'javascript:alert(1)')
  assert.equal(parse(updateVentureImageDraft(invalid,'sample','repo','cover','')).state,'ready')
  assert.equal(readVentureImageDraft(yaml+'unknown: true\n','sample','repo'),null)
  assert.throws(()=>updateVentureImageDraft(yaml+'unknown: true\n','sample','repo','cover',portrait))
  assert.equal(parse(base+'banner: '+cover+'\n').state,'invalid_config')
  assert.equal(parse(base.replace('version: 1','version: 2')).state,'ready')
- for(const field of ['banner','cover'])assert.equal(parse(base.replace('version: 1','version: 2')+field+': '+cover.replace('.png','.svg')+'\n').state,'invalid_config')
+ for(const field of ['banner','cover'])assert.equal(parse(base.replace('version: 1','version: 2')+field+': javascript:alert(1)\n').state,'invalid_config')
  const appended=appendVentureMember(yaml,{name:'Bob'},'b','sample','repo')
  assert.deepEqual(parse(appended).config,{...config,team:[...config.team,{id:'b',name:'Bob'}]})
  assert.throws(()=>appendVentureMember(yaml,{name:'Bob',githubUsername:'ALICE'},'b','sample','repo'))

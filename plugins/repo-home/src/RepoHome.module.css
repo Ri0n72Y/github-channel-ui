@@ -555,14 +555,20 @@
 .homePage .readingProject{max-width:100%;margin-inline:auto;min-width:0}
 .homePage .readingHeading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-bottom:14px}
 .homePage .readingHeading h1{margin:0;font-size:clamp(24px,3vw,32px)}
-.homePage .settingsLink{display:inline-flex;min-height:44px;align-items:center;justify-content:center;padding:6px 12px;text-decoration:none;border:1px solid var(--lc-stroke);border-radius:8px}
+.homePage .titleContent>.settingsLink{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;grid-column:2;grid-row:1;justify-self:end;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border:1px solid var(--lc-stroke);border-radius:8px;color:var(--lc-text-secondary);background:transparent;text-decoration:none}
+.homePage .titleContent>.settingsLink:hover{background:var(--lc-surface-raised);color:var(--lc-text)}
+.homePage .titleContent>.settingsLink:focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
+.homePage .titleCard .titleContent{grid-template-columns:minmax(0,1fr) auto}
+.homePage .titleCard .titleIdentity{grid-column:1;grid-row:1}
+.homePage .titleCard .titleActions{grid-column:1/-1;grid-row:2}
+.homePage .titleCard:not(.unopenedCard)[data-title-layout='wide'] .titleContent{grid-template-columns:minmax(0,1fr) minmax(160px,.38fr) auto}
+.homePage .titleCard:not(.unopenedCard)[data-title-layout='wide'] .titleActions{grid-column:2;grid-row:1}
+.homePage .titleCard:not(.unopenedCard)[data-title-layout='wide'] .settingsLink{grid-column:3}
 .homePage .readingBody{max-width:80ch;width:100%;min-width:0;line-height:1.65;margin:16px 0;overflow-wrap:anywhere}
 .homePage .readingBody :is(pre,table){max-width:100%;overflow-x:auto}
 .homePage .readingBody img{max-width:100%}
 
-.homePage .unopenedCard .titleContent{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 16px}
-.homePage .unopenedCard .titleIdentity{flex:1 1 240px}
-.homePage .unopenedCard .titleActions{flex:0 1 auto}
+.homePage .unopenedCard .titleContent{display:grid;align-items:start;gap:8px 16px}
 .homePage .unopenedReading{padding:0 14px 12px;min-width:0}
 .homePage .unopenedReading>p{margin:4px 0}
 .homePage .unopenedReading summary{display:flex;align-items:center;min-height:44px;color:var(--lc-link);cursor:pointer}

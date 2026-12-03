@@ -39,11 +39,11 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, appAl
       <div className={styles.topicField}>
         <label className={styles.configLabel} htmlFor="topic-config-cover">活动横幅（可选）</label>
         <input id="topic-config-cover" type="url" value={form.cover} maxLength={2048} disabled={pending}
-          placeholder="https://raw.githubusercontent.com/…" aria-invalid={!!form.cover&&!url}
+          placeholder="https://example.com/image" aria-invalid={!!form.cover&&!url}
           onChange={event=>{setPreview('');setFailed('');change({cover:event.target.value})}}/>
-        {form.cover&&!url&&<p role="alert">请输入可信的 GitHub HTTPS 图片链接，Raw 链接需固定提交版本。</p>}
+        {form.cover&&!url&&<p role="alert">请输入有效的 HTTP 或 HTTPS 图片链接。</p>}
         <div className={styles.imageActions}><button type="button" disabled={pending||!url} onClick={()=>{setFailed('');setPreview(url!)}}>预览横幅</button><button type="button" disabled={pending||!form.cover} onClick={()=>{setPreview('');setFailed('');change({cover:''})}}>清除横幅</button></div>
-        {url&&preview===url&&(failed===url?<p role="status">图片加载失败，请检查链接。</p>:<img className={styles.bannerPreview} src={url} alt="活动横幅预览" referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
+        {url&&preview===url&&(failed===url?<p role="status">图片加载失败，仍可保存链接。</p>:<img className={styles.bannerPreview} src={url} alt="活动横幅预览" referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
       </div>
     </div>}
     {allowed&&form&&<p className={styles.note}>离开页面或重新登录前，请保留未提交的修改。</p>}

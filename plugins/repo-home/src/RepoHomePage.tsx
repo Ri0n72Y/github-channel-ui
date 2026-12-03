@@ -1,3 +1,5 @@
+import {SettingsIcon} from '../../shared/src/Presentation'
+import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
 import {parseReadFailureDetails,record,type ReadFailureDetails} from '../../shared/src/browser-http'
 import {retainSessionSnapshot} from '../../github-access/src/access'
 import { repoIssuesApi } from '../../repo-issues/src/api'
@@ -29,13 +31,9 @@ const errorText = (e: unknown) => e instanceof Error ? e.message : '网络请求
 
 export type RepoHomeTheme = 'dark' | 'light'
 
-/** Optional presentation input only. No production source or file convention is enabled. */
+/** Validate a configured or supplied presentation image without fetching it. */
 export function safeRepoTitleCover(value: unknown, owner: string, repo: string): string | null {
-  if (typeof value !== 'string' || value.length > 2048) return null
-  const match = /^https:\/\/raw\.githubusercontent\.com\/([a-z\d-]{1,39})\/([a-z\d._-]{1,100})\/([a-f\d]{40})\/([a-z\d._/-]+\.(?:png|jpe?g|gif|webp|avif))$/i.exec(value)
-  if (!match || match[0] !== value || ['.','..'].includes(match[2]) || match[1].toLowerCase() !== owner.toLowerCase() ||
-      match[2].toLowerCase() !== repo.toLowerCase() || match[4].split('/').some(p => !p || p === '.' || p === '..')) return null
-  return value
+  return safeConfiguredImageUrl(value)
 }
 
 function TitleCover({ url }: { url: string }) {
@@ -165,7 +163,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
               <h1>{data.repository.name}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
-            {admin&&<div className={styles.titleActions}><Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link></div>}
+            {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
             {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>实际默认分支 {data.venture.branch} 不存在。请核实并修正 GitHub 仓库的默认分支。</p>
@@ -187,9 +185,9 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             <div className={styles.titleIdentity}>
               <div className={styles.identityCopy}><h1>{data.repository.name}</h1>{(data.venture?.description||data.repository.description)&&<p className={styles.titleIntro}>{data.venture?.description||data.repository.description}</p>}</div>
             </div>
+            {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
-              {admin&&<Link className={styles.settingsLink} to={base+'/config'}>项目设置</Link>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>

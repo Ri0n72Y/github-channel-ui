@@ -189,12 +189,13 @@ test('#83 P2 cache saturation is a diagnostic retryable HTTP 503',async()=>{
 
 test('#83 configured cover only, no arbitrary server image request or legacy fallback',async()=>{
   const cover='https://raw.githubusercontent.com/sample/repo/'+HEAD+'/poster.webp'
-  for(const value of [null,cover,'https://evil.invalid/image.png']){
+  const external='https://cdn.example.test/render?width=1200#banner'
+  for(const value of [null,cover,external,'javascript:alert(1)','https://user:pass@cdn.example.test/image.png']){
     const config='topic: labourchain\nwhitelist: false\n'+(value===null?'':'cover: '+JSON.stringify(value)+'\n')
     const m=topicReadFixture({config,cover:'legacy',projects:null})
     const {meta,list}=endpoints(m)
     const response=await get(meta,source)
-    if(value===null||value===cover){
+    if(value===null||value===cover||value===external){
       assert.equal(response.status,200)
       assert.equal((await response.json()).coverUrl,value)
     }else{
@@ -202,7 +203,7 @@ test('#83 configured cover only, no arbitrary server image request or legacy fal
       assert.equal((await response.json()).stage,'config')
       assert.equal((await get(list,projects)).status,422)
     }
-    assert.equal(m.calls.filter(c=>c.path.includes('poster')||c.path.endsWith('cover.jpg')||c.host==='evil.invalid').length,0)
+    assert.equal(m.calls.filter(c=>c.path.includes('poster')||c.path.endsWith('cover.jpg')||c.host==='cdn.example.test').length,0)
     assert.equal(m.calls.filter(c=>c.path==='/search/repositories').length,0)
   }
 })

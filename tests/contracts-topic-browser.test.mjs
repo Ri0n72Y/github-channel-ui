@@ -129,7 +129,7 @@ test('B2 browser same-HEAD refresh isolates pending Search and rejects late old 
 test('browser API revalidates configured cover and ignores standalone legacy URL',async()=>{
   const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
   const sample=sourceSnapshot()
-  const cover='https://raw.githubusercontent.com/sample/repo/'+sample.headSha+'/poster.png'
+  const cover='https://cdn.example.test/render?width=1200#banner'
   const apiFor=payload=>createTopicPageApi(async()=>Response.json(payload))
   assert.equal((await apiFor({...sample,coverUrl:cover}).getSnapshot(route,signal())).coverUrl,null)
   assert.equal((await apiFor({...sample,config:{...sample.config,cover}}).getSnapshot(route,signal())).coverUrl,cover)
