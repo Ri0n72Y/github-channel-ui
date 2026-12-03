@@ -3365,7 +3365,7 @@ test('registered Venture edit uses original author and version, media input and 
   return Response.json({state:'edited',comment:updated})
  }
  const api=createRepoConfigApi(request),feedApi=createRepoHomeApi(request)
- const homeApi={...fixtureProjectApi,getFeed:feedApi.getFeed}
+ const homeApi={...fixtureProjectApi,getFeed:feedApi.getFeed,getCapability:async()=>{throw Error('member capability irrelevant')}}
  const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update-edit',issue:12,commentId:77}
  const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
