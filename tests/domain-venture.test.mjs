@@ -26,13 +26,13 @@ test('Venture HTTP(S) images and member append preserve all approved fields',()=
   assert.equal(safeVentureCover(url,'sample','repo'),url)
  for(const bad of ['javascript:alert(1)','data:image/png;base64,AA','https://user:pass@cdn.example.test/image','https://cdn.example.test:bad/image'])
   assert.equal(safeVentureCover(bad,'sample','repo'),null)
- const config={version:1,updates:9,description:'中文说明',cover,team:[{id:'a',name:'Alice',githubUsername:'alice'}],namespaces:{channel:['ideas']}}
+ const config={version:1,updates:9,'display-name':'联合项目',description:'中文说明',cover,team:[{id:'a',name:'Alice',githubUsername:'alice'}],namespaces:{channel:['ideas']}}
  const yaml=serializeVentureConfig(config,'sample','repo')
  assert.deepEqual(parse(yaml).config,config)
  assert.deepEqual(ventureImages(parse(yaml).config),{banner:cover,cover:undefined})
  const portrait='https://cdn.example.test/portrait?id=42&width=320#preview'
  const migrated=updateVentureImageDraft(yaml,'sample','repo')
- assert.deepEqual(parse(migrated).config,{version:2,updates:9,description:'中文说明',banner:cover,team:config.team,namespaces:config.namespaces})
+ assert.deepEqual(parse(migrated).config,{version:2,updates:9,'display-name':'联合项目',description:'中文说明',banner:cover,team:config.team,namespaces:config.namespaces})
  const withCover=updateVentureImageDraft(migrated,'sample','repo','cover',portrait)
  assert.deepEqual(ventureImages(parse(withCover).config),{banner:cover,cover:portrait})
  assert.deepEqual(parse(appendVentureMember(withCover,{name:'Bob'},'b','sample','repo')).config,{...parse(withCover).config,team:[...config.team,{id:'b',name:'Bob'}]})
@@ -45,6 +45,7 @@ test('Venture HTTP(S) images and member append preserve all approved fields',()=
  assert.equal(readVentureImageDraft(yaml+'unknown: true\n','sample','repo'),null)
  assert.throws(()=>updateVentureImageDraft(yaml+'unknown: true\n','sample','repo','cover',portrait))
  assert.equal(parse(base+'banner: '+cover+'\n').state,'invalid_config')
+ for(const name of ['', '   ', 'x'.repeat(101), 42, 'a\nb'])assert.equal(parse(base+'display-name: '+JSON.stringify(name)+'\n').state,'invalid_config')
  assert.equal(parse(base.replace('version: 1','version: 2')).state,'ready')
  for(const field of ['banner','cover'])assert.equal(parse(base.replace('version: 1','version: 2')+field+': javascript:alert(1)\n').state,'invalid_config')
  const appended=appendVentureMember(yaml,{name:'Bob'},'b','sample','repo')

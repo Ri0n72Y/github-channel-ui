@@ -2,7 +2,7 @@ import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../..
 import {parseProjectReadEvidence,type ProjectReadEvidence} from './project-read-evidence'
 import type { Member } from './domain.mjs'
 import {validCreationBranch} from '../../repository-create/src/domain.mjs'
-import {safeVentureCover} from './venture-domain.mjs'
+import {safeVentureCover,validVentureDisplayName} from './venture-domain.mjs'
 import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestStatus,
   responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
@@ -17,7 +17,7 @@ export type RepoHomeData = ReadEvidence & {
   readonly team: Team
   readonly activity?:ReadFailureDetails & {state:'available'|'missing'|'invalid'|'unknown'}
   readonly effectiveBanner?:{state:'configured';source:'topic'|'venture';url:string}|{state:'missing'|'unavailable'}
-  readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;version?:1|2;banner?:string;cover?:string;updates?:number;error?:string}
+  readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;displayName?:string;description?:string;version?:1|2;banner?:string;cover?:string;updates?:number;error?:string}
 }
 export type RepoFeedIssue = { readonly id: number; readonly number: number; readonly state: string;
   readonly title: string; readonly body: string | null; readonly html_url: string;
@@ -105,6 +105,7 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
     if(typeof v.headSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.headSha)||typeof v.fileSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.fileSha)||typeof v.updates!=='number'||!Number.isSafeInteger(v.updates)||v.updates<1)throw repoHomeError('Venture 版本无效',502)
     if(v.version!==undefined&&v.version!==1&&v.version!==2)throw repoHomeError('Venture 版本无效',502)
     Object.assign(venture,{headSha:v.headSha,fileSha:v.fileSha,updates:v.updates,version:v.version??1,
+      displayName:validVentureDisplayName(v.displayName)?v.displayName:undefined,
       description:typeof v.description==='string'?v.description:undefined,
       banner:localBanner??undefined,
       cover:v.version===2?safeVentureCover(v.cover,owner,name)??undefined:undefined})

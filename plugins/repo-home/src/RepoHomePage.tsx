@@ -128,6 +128,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
   const cover=data?safeRepoTitleCover(data.effectiveBanner?.state==='configured'?data.effectiveBanner.url:projectReady?data.venture?.banner??coverUrl:undefined,owner,repo):null
   const activityPath=data?.activity?.state==='available'?resourcePath(owner,repo,'topic'):null
+  const displayName=data?.venture?.displayName??data?.repository.name??repo
+  const projectMark=<span className={styles.projectMark} aria-hidden="true">{Array.from(displayName)[0]?.toUpperCase()??'?'}</span>
   const intro=data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description
   const initializePath=admin&&data?.venture?.state==='config_missing'?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
@@ -162,8 +164,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
-            <div className={styles.titleIdentity}><div className={styles.identityCopy}>
-              <h1>{data.repository.name}</h1>
+            <div className={styles.titleIdentity}>{projectMark}<div className={styles.identityCopy}>
+              <h1>{displayName}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
             {activityPath&&<div className={styles.titleActions}><TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink></div>}
@@ -186,8 +188,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>
           {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
-            <div className={styles.titleIdentity}>
-              <div className={styles.identityCopy}><h1>{data.repository.name}</h1>{(data.venture?.description||data.repository.description)&&<p className={styles.titleIntro}>{data.venture?.description||data.repository.description}</p>}</div>
+            <div className={styles.titleIdentity}>{projectMark}
+              <div className={styles.identityCopy}><h1>{displayName}</h1>{(data.venture?.description||data.repository.description)&&<p className={styles.titleIntro}>{data.venture?.description||data.repository.description}</p>}</div>
             </div>
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
@@ -205,10 +207,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             </div>
           </section>
         </div>
-        <div className={styles.readingBody}>{readme()}</div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
           admin={admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
+        {data&&projectReady&&<div className={styles.readingBody}>{readme()}</div>}
     </div>
   </section>
 }

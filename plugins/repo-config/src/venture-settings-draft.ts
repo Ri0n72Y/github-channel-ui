@@ -3,7 +3,7 @@ import type {Member} from '../../repo-home/src/domain.mjs'
 import {parseGitHubResourceUrl} from '../../repo-issues/src/target.mjs'
 
 /** Local form data only. A valid source seeds the draft; incomplete field edits never seed a new source. */
-export type VentureSettingsDraft={version:1|2;description?:string;banner?:string;cover?:string;updates:number|string;team:Member[];namespaces?:{channel?:string[]}}
+export type VentureSettingsDraft={version:1|2;'display-name'?:string;description?:string;banner?:string;cover?:string;updates:number|string;team:Member[];namespaces?:{channel?:string[]}}
 export function readSettingsDraft(text:string|null,owner:string,repo:string):VentureSettingsDraft|null{
   const source=parseVentureConfig(text,owner,repo)
   return source.state==='ready'?source.config:null
@@ -37,6 +37,6 @@ export function prepareSettingsDraft(draft:VentureSettingsDraft,owner:string,rep
   return {config,text:serializeVentureConfig(config,owner,repo)}
 }
 export function changedSettings(source:VentureConfig,next:VentureConfig):string[]{
-  const groups=[['项目资料',['version','description','banner','cover']],['团队成员',['team']],['讨论频道',['namespaces']],['动态发布位置',['updates']]] as const
+  const groups=[['项目资料',['version','display-name','description','banner','cover']],['团队成员',['team']],['讨论频道',['namespaces']],['动态发布位置',['updates']]] as const
   return groups.filter(([,keys])=>keys.some(key=>JSON.stringify(source[key])!==JSON.stringify(next[key]))).map(([label])=>label)
 }

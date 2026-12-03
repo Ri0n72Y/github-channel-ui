@@ -54,8 +54,12 @@ function channelLabels(values){
   if(new Set(labels).size!==labels.length)fail('Channel 名称重复')
   return labels
 }
+export function validVentureDisplayName(value){
+  return typeof value==='string'&&value.trim().length>0&&Array.from(value).length<=100&&!/[\x00-\x1f\x7f]/.test(value)
+}
 export function validateVentureConfig(data,owner,repo){
-  if(!shape(data,['version','description','banner','cover','updates','team','namespaces'])||![1,2].includes(data.version)||!positive(data.updates)||data.version===1&&Object.hasOwn(data,'banner'))fail('需要 version: 1 或 2、正整数 updates 和 team 数组；v1 不支持 banner')
+  if(!shape(data,['version','display-name','description','banner','cover','updates','team','namespaces'])||![1,2].includes(data.version)||!positive(data.updates)||data.version===1&&Object.hasOwn(data,'banner'))fail('需要 version: 1 或 2、正整数 updates 和 team 数组；v1 不支持 banner')
+  if(data['display-name']!==undefined&&!validVentureDisplayName(data['display-name']))fail('项目名称必须为1–100字且不能包含控制字符')
   if(data.description!==undefined&&(typeof data.description!=='string'||Array.from(data.description).length>350||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.description)))fail('Venture 简介格式无效')
   if(data.banner!==undefined&&!safeVentureCover(data.banner,owner,repo))fail('项目横幅（Banner）必须是有效的 HTTP 或 HTTPS 图片链接')
   if(data.cover!==undefined&&!safeVentureCover(data.cover,owner,repo))fail((data.version===1?'项目横幅（Banner，v1 cover）':'项目封面（Cover，可选）')+'必须是有效的 HTTP 或 HTTPS 图片链接')
@@ -76,7 +80,7 @@ export function ventureImages(config){
  */
 function editableImages(text,owner,repo){
   const data=plainYaml(text)
-  if(!shape(data,['version','description','banner','cover','updates','team','namespaces'])||
+  if(!shape(data,['version','display-name','description','banner','cover','updates','team','namespaces'])||
     data.version===1&&Object.hasOwn(data,'banner'))fail('先修复设置文件')
   const {banner,cover,...other}=data
   if([banner,cover].some(value=>value!==undefined&&typeof value!=='string'))fail('图片字段必须是 URL 字符串')

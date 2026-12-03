@@ -437,6 +437,10 @@ test('Config combined form save retains all fields; definitive rejection and mai
  const confirm=window.confirm
  try{
   assert.equal(save().disabled,true)
+  const displayName=()=>app.host.querySelector('#venture-display-name')
+  assert.equal(displayName().value,'repo')
+  await act(async()=>input(displayName(),''));assert.equal(save().disabled,true)
+  await act(async()=>input(displayName(),'新的项目名称'))
   await act(async()=>input(description(),'新的项目简介'))
   await act(async()=>input(field('cover'),cover))
   await act(async()=>buttonWith(app.host,'编辑成员 Alice').click())
@@ -473,12 +477,12 @@ test('Config combined form save retains all fields; definitive rejection and mai
    const request=j.posts().at(-1).body
    if(body)assert.deepEqual(request,body);else body=request
    assert.deepEqual(parseVentureConfig(request.content,'sample','repo').config,{
-    version:2,updates:99,description:'新的项目简介',banner,cover,
+    version:2,updates:99,'display-name':'新的项目名称',description:'新的项目简介',banner,cover,
     team:[{id:'stable',name:'Alice updated',role:'Lead',bio:'Original bio',githubUsername:'alice',avatarUrl:'https://example.test/avatar',links:[{label:'Portfolio',url:'https://example.test/new'}]}],
     namespaces:{channel:['review']}
    })
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-   assert.equal(description().value,'新的项目简介');assert.equal(field('cover').value,cover)
+   assert.equal(displayName().value,'新的项目名称');assert.equal(description().value,'新的项目简介');assert.equal(field('cover').value,cover)
    assert.doesNotMatch(app.host.textContent,/写入结果未知/)
   }
   assert.equal(j.posts().length,2)
