@@ -61,6 +61,43 @@ test('floor media shares a bounded syntax, trusted player destinations and origi
  assert.notEqual(mediaProblem(image+'\n\n'+image,'venture-update'),'')
  for(const body of [image+'\n\n> '+mp4,mp4+'\n- '+mp4,web,'@[video](http://cdn.example.test/a.mp4)','![x](https://cdn.example.test/x.png "title")','![x][ref]\n\n[ref]: https://cdn.example.test/x.png','![ref]\n\n[ref]: https://cdn.example.test/x.png','<img src="https://cdn.example.test/x.png">','<video src="https://cdn.example.test/a.mp4">','![x](data:image/png;base64,AA)','- \x60\x60\x60\n'+image+'\n\n'+mp4])
    assert.notEqual(mediaProblem(body,'issue-floor'),'',body)
+ // The original offsets must survive CR, CRLF and LF, including block boundaries.
+ for(const nl of ['\r','\r\n','\n']){
+   for(const gap of [nl,'==='+nl,'---'+nl,'* * *'+nl,'_ _ _'+nl]){
+     const body='a \x60open'+nl+gap+image+nl+'close\x60'+nl+nl+mp4
+     assert.match(mediaProblem(body,'venture-update'),/图片与视频不能同时提交/,JSON.stringify(body))
+     assert.match(mediaProblem(body,'issue-floor'),/图片与视频不能同时提交/)
+     const selected=selectedMedia(body,'issue-floor')
+     assert.equal(selected.selected.length,1);assert.equal(selected.selected[0].kind,'video');assert.equal(selected.omitted,true)
+     assert.equal(body.slice(selected.selected[0].start,selected.selected[0].end),mp4)
+   }
+   const inline='a \x60open'+nl+image+nl+'close\x60'+nl+nl+mp4
+   assert.equal(mediaProblem(inline,'venture-update'),'')
+   assert.equal(selectedMedia(inline,'issue-floor').omitted,false)
+ }
+ const upload='https://mini-tools.uk/upload?lang=zh-CN'
+ for(const url of [upload,'https://mini-tools.uk/upload','https://mini-tools.uk/upload/?lang=en#copy','https://www.mini-tools.uk/%75pload?x=1']){
+   const body='![bad]('+url+')'
+   assert.match(mediaProblem(body,'venture-update'),/图片直链/)
+   assert.match(mediaProblem(body,'issue-floor'),/图片直链/)
+   assert.equal(selectedMedia(body,'issue-floor').selected.length,0)
+   const rejected=insertFloorMedia('original','image',url,'venture-update')
+   assert.match(rejected.error,/图片直链/);assert.equal(rejected.body,undefined)
+ }
+ assert.equal(mediaProblem('[上传页面]('+upload+')','venture-update'),'')
+ assert.equal(mediaProblem('![direct](https://mini-tools.uk/files/image)','venture-update'),'')
+ assert.equal(mediaProblem('![direct](https://another.example/upload?image=123)','venture-update'),'')
+ for(const nl of ['\r','\r\n','\n']){
+   const unclosed='keep'+nl+image+nl+nl+'\x60\x60\x60js'+nl+'code'
+   assert.deepEqual(insertFloorMedia(unclosed,'video','https://cdn.example.test/v.mp4','venture-update'),{confirm:true})
+   const refused=insertFloorMedia(unclosed,'video','https://cdn.example.test/v.mp4','venture-update',true)
+   assert.match(refused.error,/有效标记/);assert.equal(refused.body,undefined)
+   const noImage='\x60\x60\x60'+nl+'code'
+   assert.equal(insertFloorMedia(noImage,'image','https://cdn.example.test/x.png','issue-floor').body,undefined)
+   const closed=unclosed+nl+'\x60\x60\x60'
+   const replaced=insertFloorMedia(closed,'video','https://cdn.example.test/v.mp4','venture-update',true)
+   assert.ok(replaced.body);assert.ok(!replaced.body.includes(image));assert.equal(selectedMedia(replaced.body,'venture-update').selected[0].kind,'video')
+ }
  const historical=selectedMedia('before\n\n'+image+'\n\n'+web+'\n\n'+mp4+'\n\n'+mp4+'\n\nafter','issue-floor')
  assert.equal(historical.selected.length,1);assert.equal(historical.selected[0].source.kind,'direct');assert.equal(historical.omitted,true)
  assert.match(historical.text,/before[\s\S]*after/);assert.doesNotMatch(historical.text,/cdn\.example/)

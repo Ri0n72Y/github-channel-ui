@@ -2188,6 +2188,14 @@ test('floor players are user-activated, suppress historical mixed media and keep
   const view=await mount('/','/',SafeMarkdown,props)
   try{assert.equal(view.host.querySelectorAll('img').length,images);assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,players);assert.equal(view.host.querySelector('video,iframe'),null)}finally{await view.close()}
  }
+ for(const body of ['a \x60open\r\r'+image+'\r\rclose\x60\r\r'+direct,'a \x60open\n===\n'+image+'\nclose\x60\n\n'+direct]){
+  const view=await mount('/','/',SafeMarkdown,{body,mediaContext:'issue-floor'})
+  try{
+   assert.equal(view.host.querySelectorAll('[aria-label="楼层视频"]').length,1)
+   assert.equal(view.host.querySelector('img,video,iframe'),null)
+   assert.match(view.host.textContent,/其他媒体已省略/)
+  }finally{await view.close()}
+ }
  const embed=await mount('/','/',SafeMarkdown,{body:yt,mediaContext:'venture-update'})
  try{
   await act(async()=>buttonWith(embed.host,'播放视频（外部来源）').click())
@@ -2199,18 +2207,32 @@ test('floor players are user-activated, suppress historical mixed media and keep
  }finally{await embed.close()}
  const {FloorMediaInput}=await server.ssrLoadModule('/plugins/shared/src/FloorMediaInput.tsx')
  const {useState}=React
- function Editor(){const [draft,setDraft]=useState('draft\n'+image);return h('form',null,h('textarea',{value:draft,readOnly:true}),h(FloorMediaInput,{body:draft,onChange:setDraft,context:'venture-update',imageHelp:true}))}
+ function Editor({initialBody='draft\n'+image}){const [draft,setDraft]=useState(initialBody);return h('form',null,h('textarea',{value:draft,readOnly:true}),h(FloorMediaInput,{body:draft,onChange:setDraft,context:'venture-update',imageHelp:true}))}
  const editor=await mount('/','/',Editor,{})
  const confirm=window.confirm
  try{
   const link=editor.host.querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]');assert.equal(link.target,'_blank');assert.ok(link.relList.contains('noopener'))
   const initial=editor.host.querySelector('textarea').value
+  assert.match(editor.host.textContent,/上传完成后复制图片直链/)
+  const upload='https://mini-tools.uk/upload/?lang=en'
+  await act(async()=>input(editor.host.querySelector('input'),upload));await act(async()=>buttonWith(editor.host,'添加图片链接').click())
+  assert.match(editor.host.textContent,/不要使用图床上传页面/);assert.equal(editor.host.querySelector('textarea').value,initial)
+  assert.equal(editor.host.querySelector('input').value,upload)
   await act(async()=>input(editor.host.querySelector('input'),'https://cdn.example.test/a.mp4'))
   window.confirm=()=>false;await act(async()=>buttonWith(editor.host,'添加视频链接').click());assert.equal(editor.host.querySelector('textarea').value,initial)
   window.confirm=()=>true;await act(async()=>buttonWith(editor.host,'添加视频链接').click());assert.equal(editor.host.querySelector('textarea').value,'draft\n@[video](https://cdn.example.test/a.mp4)')
   await act(async()=>input(editor.host.querySelector('input'),'https://cdn.example.test/p.png'));await act(async()=>buttonWith(editor.host,'添加图片链接').click())
   assert.match(editor.host.textContent,/图片与视频不能同时提交/);assert.equal(editor.host.querySelector('textarea').value,'draft\n@[video](https://cdn.example.test/a.mp4)')
  }finally{window.confirm=confirm;await editor.close()}
+ const blockedDraft='draft\n'+image+'\n\n\x60\x60\x60js\ncode'
+ const blocked=await mount('/','/',Editor,{initialBody:blockedDraft})
+ try{
+  await act(async()=>input(blocked.host.querySelector('input'),'https://cdn.example.test/a.mp4'))
+  window.confirm=()=>true;await act(async()=>buttonWith(blocked.host,'添加视频链接').click())
+  assert.match(blocked.host.textContent,/新增媒体未形成有效标记/)
+  assert.equal(blocked.host.querySelector('textarea').value,blockedDraft)
+  assert.equal(blocked.host.querySelector('input').value,'https://cdn.example.test/a.mp4')
+ }finally{window.confirm=confirm;await blocked.close()}
 })
 
 test('anonymous discussion is readable; confirmed reply length and empty body are enforced by the mounted page',async()=>{
@@ -2231,6 +2253,11 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
     await act(async()=>input(replyArea(app),'x'.repeat(20000)))
     await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
     assert.ok(replySend(app).disabled)
+    for(const invalid of ['a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)']){
+     await act(async()=>input(replyArea(app),invalid));assert.equal(replySend(app).disabled,true)
+     await act(async()=>replyArea(app).closest('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+     assert.deepEqual(svc.writes,[]);assert.equal(replyArea(app).value,invalid)
+    }
     await act(async()=>input(replyArea(app),'short'))
     assert.equal(replySend(app).disabled,false)
    }

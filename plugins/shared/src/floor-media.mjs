@@ -6,6 +6,16 @@ export function safeFloorMedia(value){
   if(typeof value!=='string'||!/^https:\/\/[^/?#]/i.test(value)||safeChars.test(value))return null
   try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port?u.href:null}catch{return null}
 }
+// Reject the known upload UI without probing arbitrary image hosts or claiming MIME validity.
+const uploadPageError='请复制上传后的 HTTPS 图片直链，不要使用图床上传页面。'
+function knownUploadPage(value){
+  const href=safeFloorMedia(value)
+  if(!href)return false
+  const u=new URL(href),host=u.hostname.replace(/\.$/,'')
+  if(!['mini-tools.uk','www.mini-tools.uk'].includes(host))return false
+  try{return /^\/upload\/*$/i.test(decodeURIComponent(u.pathname))}catch{return false}
+}
+const imageSource=value=>knownUploadPage(value)?null:safeFloorMedia(value)
 export function videoSource(value){
   const href=safeFloorMedia(value)
   if(!href)return null
@@ -65,10 +75,15 @@ function codeLines(body){
 }
 function codeEnd(body,start,limit){
   let n=1;while(body[start+n]==='\x60')n++
-  // Pair exact delimiter runs within the same paragraph, not across blank lines.
-  const boundary=/\r?\n[ \t]*(?:\r?\n| {0,3}(?:>|#{1,6} |[-+*] |\d+\. |~{3,}|\x60{3,}))/
-  const text=body.slice(start+n,limit),cut=boundary.exec(text)
-  const end=cut?start+n+cut.index:limit
+  // Use original line offsets for all three newline forms. Inline code never
+  // pairs across a blank line, heading (including setext), rule or block marker.
+  const lineBoundary=/^ {0,3}(?:>|#{1,6}(?:[ \t]|$)|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|~{3,}|\x60{3,}|(?:=+|-+)[ \t]*$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$|(?:-[ \t]*){3,}$)/
+  let end=limit
+  const lines=/(?:\r\n|\r|\n)([^\r\n]*)/g
+  const text=body.slice(start+n,limit)
+  for(const line of text.matchAll(lines)){
+    if(/^[ \t]*$/.test(line[1])||lineBoundary.test(line[1])){end=start+n+line.index;break}
+  }
   for(let i=start+n;i<end;){
     const next=body.indexOf('\x60',i);if(next<0||next>=end)break
     let run=1;while(body[next+run]==='\x60')run++
@@ -102,12 +117,12 @@ export function analyzeFloorMedia(body){
       const after=close+1
       if(body[after]==='('){
         // Existing supported syntax has one URL, no title/angle/complex destination.
-        const lineEnd=body.indexOf('\n',after)
-        const max=Math.min(limit,lineEnd<0?body.length:lineEnd)
+        const lineEnd=body.slice(after,limit).search(/[\r\n]/)
+        const max=lineEnd<0?limit:after+lineEnd
         const end=body.indexOf(')',after+1)
         if(end>=0&&end<max){
           const raw=body.slice(after+1,end)
-          const href=safeFloorMedia(raw)
+          const href=image?imageSource(raw):safeFloorMedia(raw)
           const simple=!/[<>()\s]/u.test(raw)
           if(simple){
             nodes.push({kind:image?'image':'video',start:i,end:end+1,alt,url:raw,href,...(video?{source:videoSource(raw)}:{})})
@@ -139,6 +154,7 @@ export function mediaProblem(body,context){
   const {nodes}=analyzeFloorMedia(body)
   if(nodes.some(n=>n.kind==='unsupported'))return '媒体仅支持标准 HTTPS 图片链接及视频标记，请移除不支持的媒体格式。'
   const images=nodes.filter(n=>n.kind==='image'),videos=nodes.filter(n=>n.kind==='video')
+  if(images.some(n=>knownUploadPage(n.url)))return uploadPageError
   if(images.some(n=>!n.href)||videos.some(n=>!n.source||n.source.kind==='link'))return '媒体链接无效或暂不支持站内播放，请改用普通链接。'
   if(videos.length>1)return '每条内容最多添加一个视频。'
   if(videos.length&&images.length)return '图片与视频不能同时提交。'
@@ -158,7 +174,8 @@ export function selectedMedia(body,context){
   return {text,selected,omitted:recognized.filter(n=>n.href).length>selected.length,tooLong}
 }
 export function insertFloorMedia(body,kind,value,context,replaceImages=false){
-  const href=safeFloorMedia(value)
+  if(kind==='image'&&knownUploadPage(value))return {error:uploadPageError}
+  const href=kind==='image'?imageSource(value):safeFloorMedia(value)
   if(!href||/[()<>]/.test(href))return {error:'请输入有效的 HTTPS 媒体直链。'}
   if(kind==='video'&&(!videoSource(href)||videoSource(href).kind==='link'))return {error:'该视频暂不支持站内播放，请使用普通链接。'}
   const {nodes}=analyzeFloorMedia(body)
@@ -166,7 +183,15 @@ export function insertFloorMedia(body,kind,value,context,replaceImages=false){
   if(kind==='video'&&images.length&&!replaceImages)return {confirm:true}
   let next=body
   if(kind==='video'&&replaceImages)for(const n of [...images].reverse())next=next.slice(0,n.start)+next.slice(n.end)
-  next+=(next&&!next.endsWith('\n')?'\n\n':'')+(kind==='video'?'@[video](':'![图片](')+href+')'
+  const prefix=next&&!next.endsWith('\n')?'\n\n':''
+  const start=next.length+prefix.length
+  const marker=(kind==='video'?'@[video](':'![图片](')+href+')'
+  next+=prefix+marker
   const error=mediaProblem(next,context)
-  return error?{error}:{body:next}
+  if(error)return {error}
+  // A marker appended inside an unclosed code fence (or otherwise not parsed
+  // as media) is not a successful insertion. Never return a partially edited draft.
+  const added=analyzeFloorMedia(next).nodes.find(n=>n.start===start&&n.end===next.length&&n.kind===kind&&n.href===href)
+  if(!added)return {error:'新增媒体未形成有效标记，请先结束代码块或修正正文格式。'}
+  return {body:next}
 }

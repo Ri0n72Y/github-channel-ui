@@ -544,7 +544,7 @@ test('Venture publication uses only the locked configured Issue and preserves un
   const mock=mockFetcher({protected:false,...options})
   const handler=createVentureConfigHandler({fetcher:mock.fetcher,publication:true})
   const payload={...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}
-  if(!Object.keys(options).length)for(const content of ['![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)','![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<video src="https://cdn.example.test/a.mp4">']){
+  if(!Object.keys(options).length)for(const content of ['![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)','![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<video src="https://cdn.example.test/a.mp4">','a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)']){
      const invalid=await handler.fetch(http.post('/api/repo-feed',{...payload,content}));assert.equal(invalid.status,400);assert.equal((await invalid.json()).outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
    }
    const wrong=await handler.fetch(http.post('/api/repo-feed',{...payload,issueNumber:1}));assert.ok(wrong.status>=400);assert.deepEqual(writes(mock.calls),[])
@@ -572,6 +572,7 @@ test('Venture editing checks the actual author, original comment version, media 
   [{editAuthor:8},{},403],[{editIssue:13},{},403],[{},{expectedBody:'stale'},409],[{},{expectedUpdatedAt:'2026-11-29T00:00:00Z'},409],
   [{},{content:'![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)'},400],
   [{},{content:'![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)'},400],
+   ...['a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)'].map(content=>[{}, {content},400]),
   [{},{issueNumber:1},403],[{},{confirmed:false},403],[{},{actorId:8},403],[{unlocked:true},{},409],[{closed:true},{},409],
   [{userPermissions:{admin:false}},{},403],[{appPermissions:{issues:'read',contents:'write'}},{},403]
  ]){
