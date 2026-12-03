@@ -1,4 +1,7 @@
 import test from 'node:test'
+import {createHash} from 'node:crypto'
+import {githubHttpFixture} from './helpers/github-http.mjs'
+import {productionRequest} from './helpers/production-request.mjs'
 import assert from 'node:assert/strict'
 import { createTopicPageEndpoint } from '../api/_topic-page.mjs'
 import { topicReadFixture, HEAD } from './helpers/topic-read-fixture.mjs'
@@ -100,4 +103,53 @@ test('#69 Topic Search forwards only original trusted GitHub image metadata', as
   const denied = (await (await rejected.fetch(new Request(url('topic-projects') + '&page=1'))).json()).items[0]
   assert.equal(Object.hasOwn(denied, 'cover_url'), false)
   assert.equal(Object.hasOwn(denied, 'owner_avatar_url'), false)
+})
+
+
+test('project Cover is a bounded public default-HEAD projection, not a readiness read or Social preview write',async()=>{
+  const http=githubHttpFixture('https://example.test','cover-user-token',{manual:true})
+  const head='a'.repeat(40),treeSha='b'.repeat(40),base='/repos/member/project',path='/api/topic-projects?view=cover&owner=member&repo=project&repositoryId=42'
+  const url='https://cdn.example.test/project.webp'
+  const project={id:42,private:false,full_name:'member/project',default_branch:'develop'}
+  const file=(text)=>{const bytes=Buffer.from(text);return {path:'venture.config.yaml',type:'file',encoding:'base64',size:bytes.length,sha:createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),content:bytes.toString('base64')}}
+  async function run({text='version: 2\nkind: profile\ndisplay-name: Project\ncover: '+url+'\n',loggedIn=false,metadata=project,treePatch={},entryPatch={},fileStatus=200,latePrivate=false,expectedStatus=200,expectedCover=url,expectedReads}={}){
+    const calls=[],data=text===null?null:file(text)
+    const endpoint=createTopicProjectsEndpoint({fetcher:async(address,init)=>{
+      const u=new URL(address);calls.push(u.pathname)
+      assert.equal(u.origin,'https://api.github.com');assert.equal(init.method??'GET','GET')
+      assert.equal(init.headers.Authorization,loggedIn?'Bearer cover-user-token':undefined)
+      if(u.pathname===base)return respond(200,latePrivate&&calls.length>1?{...project,private:true}:metadata)
+      if(u.pathname===base+'/branches/develop')return respond(200,{name:'develop',commit:{sha:head,commit:{tree:{sha:treeSha}}}})
+      if(u.pathname===base+'/git/trees/'+treeSha)return respond(200,{sha:treeSha,truncated:false,tree:data?[{path:data.path,type:'blob',mode:'100644',sha:data.sha,size:data.size,...entryPatch}]:[],...treePatch})
+      if(u.pathname===base+'/contents/venture.config.yaml'){assert.equal(u.searchParams.get('ref'),head);return respond(fileStatus,data,fileStatus===429?{'Retry-After':'60'}:{})}
+      throw Error('Unexpected '+address)
+    }})
+    const cookie=loggedIn?http.post(path,{}).headers.get('cookie'):null
+    const response=await endpoint.fetch(productionRequest('https://example.test'+path,{headers:cookie?{cookie}:{}}))
+    assert.equal(response.status,expectedStatus,await response.clone().text())
+    if(expectedStatus===200)assert.deepEqual(await response.json(),{repositoryId:42,full_name:'member/project',cover_url:expectedCover})
+    if(expectedStatus===429)assert.equal(response.headers.get('Retry-After'),'60')
+    assert.equal(calls.length,expectedReads)
+  }
+  http.activate()
+  try{
+    await run({expectedReads:4})
+    await run({loggedIn:true,expectedReads:5})
+    await run({text:null,expectedCover:null,expectedReads:3})
+    await run({text:'version: 1\nupdates: 12\nteam: []\ncover: '+url+'\n',expectedCover:null,expectedReads:4})
+    await run({metadata:{...project,private:true},loggedIn:true,expectedStatus:404,expectedReads:1})
+    await run({metadata:{...project,id:43},expectedStatus:404,expectedReads:1})
+    await run({loggedIn:true,latePrivate:true,expectedStatus:404,expectedReads:5})
+    await run({treePatch:{truncated:true},expectedStatus:502,expectedReads:3})
+    await run({entryPatch:{mode:'120000'},expectedStatus:422,expectedReads:3})
+    await run({fileStatus:404,expectedStatus:404,expectedReads:4})
+    await run({fileStatus:429,expectedStatus:429,expectedReads:4})
+    await run({text:'version: 2\nkind: profile\ndisplay-name: Project\ncover: javascript:bad\n',expectedStatus:422,expectedReads:4})
+    let calls=0
+    const endpoint=createTopicProjectsEndpoint({fetcher:async()=>{calls++;throw Error('unexpected read')}})
+    for(const suffix of ['&owner=other','&repositoryId=43','&branch=main','&topic=labourchain']){
+      assert.equal((await endpoint.fetch(new Request('https://example.test'+path+suffix))).status,400)
+    }
+    assert.equal((await endpoint.fetch(new Request('https://example.test'+path,{method:'POST'}))).status,405);assert.equal(calls,0)
+  }finally{http.restore()}
 })

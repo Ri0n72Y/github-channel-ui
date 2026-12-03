@@ -17,7 +17,7 @@ export type TopicPageViewProps = {
   participation?:ParticipationApi; settingsPath?:string; navigationActor?:number|null; navigationRevision?:string; navigationAllowed?:boolean;
   readmeEditor?:ReactNode; configFileDirty?:boolean; onDiscardConfigDraft?:()=>void;
   configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
-  projects: TopicRepository[]; loading: boolean;
+  projects: TopicRepository[]; loading: boolean; coverLimited?:boolean; onProjectRefresh?:()=>void;
   error: TopicPageError | null; windowExhausted: boolean;
   canLoadMore?: boolean; loadingMore?: boolean; moreError?: TopicPageError | null;
   sentinelRef?: RefObject<HTMLDivElement | null>; onLoadMore?: () => void;
@@ -79,7 +79,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         <div className={styles.feedTitle}><h2 id="topic-projects-heading">参与项目</h2></div>
         <div className={styles.projectActions}>
           <span className={styles.count}>{props.loading||props.error||props.canLoadMore||props.loadingMore||props.moreError||props.windowExhausted?'已显示 '+props.projects.length+' 个项目':props.projects.length+' 个项目'}</span>
-          {!props.error && <button type="button" onClick={props.onRetry} disabled={props.loading} aria-label="刷新项目" title="刷新项目"><RefreshIcon/></button>}
+          {!props.error && <button type="button" onClick={props.onProjectRefresh??props.onRetry} disabled={props.loading} aria-label="刷新项目" title="刷新项目"><RefreshIcon/></button>}
         </div>
       </div>
       <TopicStatus loading={props.loading} error={props.error}
@@ -95,6 +95,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         </div> :
         !props.loading && !props.error && !props.windowExhausted && !props.canLoadMore && !props.moreError && props.projects.length === 0 &&
         <div className={styles.empty}>暂无项目</div>}
+      {props.coverLimited&&<p role="alert" className={styles.errorText}>项目封面读取已达到 GitHub API 上限，已停止本轮封面读取。{!props.authenticated?<><a href={login}>请先登录 GitHub</a>，然后手动刷新项目。</>:'请稍后手动刷新项目。'}</p>}
       {props.projects.length > 0 && <TopicMasonry projects={props.projects}/>}
       {props.moreError && <div role="alert" className={styles.errorText}>
         <p>{props.moreError.status===429?'读取次数暂时受限，请稍后重试。':'加载更多失败，已显示的项目可能不完整。'}</p><details><summary>查看错误详情</summary><p>{props.moreError.message}</p></details>

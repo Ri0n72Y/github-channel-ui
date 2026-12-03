@@ -9,6 +9,7 @@ import { reconcileTopicDraft, sameTopicConfigBase, topicFormSubmission, topicSou
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
+import {useTopicCovers} from './useTopicCovers'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import {retainSessionSnapshot} from '../../github-access/src/access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
@@ -51,6 +52,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     error: null, moreError: null, cursor: null, windowExhausted: false,
   })
   const [authenticated, setAuthenticated] = useState(false)
+  const [sessionResolved,setSessionResolved]=useState(false)
+  const covers=useTopicCovers(api,state.projects,!configOnly&&sessionResolved,authenticated)
   const [canUseApp,setCanUseApp]=useState(false)
   const [appMessage,setAppMessage]=useState('')
   const [sessionRevision, setSessionRevision] = useState(0)
@@ -77,7 +80,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     activeCapabilityScope.current=''
     sessionCurrent.current=false;setCanUseApp(false);setAppMessage('')
     sessionAbort.current?.abort()
-    setAuthenticated(false)
+    setAuthenticated(false);setSessionResolved(false)
     capabilityAbort.current?.abort();setCapability(null);setCheckingCapability(false)
     draftDirty.current=false;setDraft(sourceText.current)
     proofAbort.current?.abort()
@@ -280,7 +283,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       sessionCurrent.current=value.authenticated&&verified!==null&&value.installation==='installed'
       setCanUseApp(sessionCurrent.current)
       setAppMessage(value.installation==='not_installed'?'个人 GitHub 账号尚未安装 APP。':value.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。')
-      setAuthenticated(value.authenticated)
+      setAuthenticated(value.authenticated);setSessionResolved(true)
       actor.current=verified;setActorId(verified)
       const saved=actorDraft.current
       if(sessionCurrent.current&&verified!==null&&saved?.actor===verified){
@@ -290,7 +293,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       }else if(value.authenticated&&sessionRevision>0)setDraft(sourceText.current)
       if(value.authenticated&&(sessionCurrent.current||saved?.actor!==verified))actorDraft.current=null
     }).catch(() => {
-      if (!abort.signal.aborted){sessionCurrent.current=false;setCanUseApp(false);setAppMessage('');actor.current=null;setActorId(null);setAuthenticated(false)}
+      if (!abort.signal.aborted){sessionCurrent.current=false;setCanUseApp(false);setAppMessage('');actor.current=null;setActorId(null);setAuthenticated(false);setSessionResolved(true)}
     })
     return () => abort.abort()
   }, [api, owner, repo, sessionRevision])
@@ -458,7 +461,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     void checkReportTarget()
   }
   return <TopicPageView owner={owner} repo={repo} configOnly={configOnly} participation={configOnly?undefined:api.participation}
-    snapshot={state.snapshot} projects={state.projects} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+revision} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading}
+    snapshot={state.snapshot} projects={covers.projects} coverLimited={covers.limited} onProjectRefresh={()=>{covers.refresh();setRevision(n=>n+1)}} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+revision} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading}
     error={state.error} windowExhausted={state.windowExhausted}
     canLoadMore={!!state.cursor} loadingMore={state.loadingMore}
     moreError={state.moreError} sentinelRef={sentinelRef}

@@ -6,13 +6,13 @@ import styles from './topic-page.module.css'
 
 /** @summary Open a validated project route while preserving a separate GitHub source. */
 export default function TopicProjectCard({ project }: { project: TopicRepository }) {
-  const [failedCover, setFailedCover] = useState<string|null>(null)
+  const [failedCovers,setFailedCovers]=useState<string[]>([])
   const [loadedCover, setLoadedCover] = useState<string|null>(null)
   const [failedAvatar, setFailedAvatar] = useState<string|null>(null)
   const owner = project.owner || 'GitHub'
-  const cover = project.cover_url
+  const cover = [project.cover_url,project.fallback_cover_url].find(value=>value&&!failedCovers.includes(value))
   const avatar = project.owner_avatar_url
-  const hasCover = Boolean(cover && failedCover !== cover)
+  const hasCover = Boolean(cover)
   const source = parseGitHubRepositoryUrl(project.html_url)
   const exact = source && source.full_name.toLowerCase()===project.full_name.toLowerCase() ? source : null
   const path = exact && resourcePath(exact.owner,exact.name)
@@ -22,7 +22,7 @@ export default function TopicProjectCard({ project }: { project: TopicRepository
         <img key={cover} src={cover} alt={project.full_name + ' 项目封面'}
           loading="lazy" decoding="async" referrerPolicy="no-referrer"
           onLoad={() => setLoadedCover(cover ?? null)}
-          onError={() => setFailedCover(cover ?? null)}/>
+          onError={() => {if(cover)setFailedCovers(old=>old.includes(cover)?old:[...old,cover])}}/>
       </div>}
       <div className={styles.projectContent}>
         <div className={styles.projectTitle}>
