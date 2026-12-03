@@ -4214,16 +4214,22 @@ test('Profile and README saves are independent and an uncertain README remains l
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
+ let repositoryDescription='Existing introduction',descriptionUnknown=false
  const posts=[]
  const api=createRepoConfigApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
   if(url.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
   assert.equal(url.pathname,'/api/repo-config')
   if(init.method!=='POST'){
-   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,repositoryDescription:'Existing introduction',canSaveDescription:false,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
+   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,repositoryDescription,canSaveDescription:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
    return Response.json({state:'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:true,canSaveConfig:false}},{headers:installedHeaders})
   }
   const body=JSON.parse(init.body);posts.push(body)
+  if(body.action==='save_description'){
+   assert.equal(body.expectedDescription,repositoryDescription);repositoryDescription=body.description
+   if(descriptionUnknown)throw Error('lost response')
+   return Response.json({state:'description_saved',actorId:actor,repositoryId:50,description:repositoryDescription})
+  }
   if(body.action==='save_profile'){
    profileText='version: 2\nkind: profile\ndisplay-name: Edited\n';head='c'.repeat(40);profileSha='d'.repeat(40)
    return Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:head,commitSha:head,fileSha:profileSha})
@@ -4242,6 +4248,12 @@ test('Profile and README saves are independent and an uncertain README remains l
   assert.equal(intro.tagName,'INPUT');assert.ok(intro.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING);assert.ok(details.compareDocumentPosition(cover)&Node.DOCUMENT_POSITION_FOLLOWING)
   assert.ok(banner.closest('details'));assert.equal(banner.closest('details').open,false);assert.equal(cover.closest('details'),null)
   assert.equal(app.host.querySelectorAll('#venture-image-cover').length,1)
+  assert.equal(intro.value,'Existing introduction');assert.equal(intro.disabled,false)
+  const descriptionScope={actor:123,owner:'sample',repo:'repo',kind:'venture-description',fixture:false}
+  await act(async()=>input(intro,'中文项目介绍'));await click('保存项目介绍')
+  await until(()=>posts.length===1&&app.host.textContent.includes('项目介绍已保存至 GitHub 仓库。')&&!field('profile-description').disabled)
+  assert.equal(posts[0].action,'save_description');assert.equal(posts[0].description,'中文项目介绍');assert.equal(readWriteCheck(descriptionScope).state,'confirmed');assert.equal(head,'a'.repeat(40));assert.equal(profileText.includes('中文项目介绍'),false)
+  posts.length=0
   await act(async()=>{input(field('profile-display-name'),'Edited');input(field('profile-readme'),'# Draft\n')})
   await click('保存项目资料')
   await until(()=>posts.length===1&&button('保存详细介绍')&&!button('保存详细介绍').disabled)
@@ -4268,5 +4280,15 @@ test('Profile and README saves are independent and an uncertain README remains l
   actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await until(()=>app.host.textContent.includes('写入结果待核查')&&button('保存详细介绍'))
   assert.ok(button('保存详细介绍').disabled);assert.equal(posts.length,2);assert.equal(readWriteCheck(scope).state,'pending')
+  await until(()=>field('profile-description')&&!field('profile-description').disabled)
+  descriptionUnknown=true;await act(async()=>input(field('profile-description'),'未知结果'))
+  await click('保存项目介绍');await until(()=>app.host.textContent.includes('仓库简介写入结果未知')&&readWriteCheck(descriptionScope)?.state==='pending')
+  assert.equal(posts.length,3);assert.ok(button('保存项目介绍').disabled);assert.equal(readWriteCheck(scope).state,'pending')
+  await click('核查原仓库简介');await until(()=>app.host.textContent.includes('当前仓库简介与原提交内容一致。'))
+  assert.equal(readWriteCheck(descriptionScope).state,'pending');assert.equal(posts.length,3)
+  actor=125;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await until(()=>field('profile-description')&&!field('profile-description').disabled)
+  assert.doesNotMatch(app.host.textContent,/仓库简介写入结果未知/)
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await until(()=>app.host.textContent.includes('仓库简介写入结果未知')&&button('保存项目介绍'))
+  assert.ok(button('保存项目介绍').disabled);assert.equal(readWriteCheck(descriptionScope).state,'pending');assert.equal(posts.length,3)
  }finally{await app.close()}
 })
