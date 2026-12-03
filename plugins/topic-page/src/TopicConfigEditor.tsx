@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {CheckIcon,RefreshIcon,SettingsActionIcon} from '../../shared/src/Presentation'
 import {safeTopicCoverUrl,validTopicSlug} from './domain.mjs'
 import {topicForm,topicSourceForm,topicFormSubmission,type TopicConfigDraft,type TopicFormValues} from './topic-config-draft'
 import type { TopicConfigResult, TopicSnapshot } from './service'
@@ -47,20 +48,20 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, appAl
           placeholder="https://example.com/image" aria-invalid={!!form.cover&&!url}
           onChange={event=>{setPreview('');setFailed('');change({cover:event.target.value})}}/>
         {form.cover&&!url&&<p role="alert">请输入有效的 HTTP 或 HTTPS 图片链接。</p>}
-        <div className={styles.imageActions}><button type="button" disabled={locked||!url} onClick={()=>{setFailed('');setPreview(url!)}}>预览横幅</button><button type="button" disabled={locked||!form.cover} onClick={()=>{setPreview('');setFailed('');change({cover:''})}}>清除横幅</button></div>
+        <div className={styles.imageActions}><button type="button" disabled={locked||!url} onClick={()=>{setFailed('');setPreview(url!)}}><SettingsActionIcon name="eye"/>预览横幅</button><button type="button" disabled={locked||!form.cover} onClick={()=>{setPreview('');setFailed('');change({cover:''})}}><SettingsActionIcon name="trash"/>清除横幅</button></div>
         {url&&preview===url&&(failed===url?<p role="status">图片加载失败，仍可保存链接。</p>:<img className={styles.bannerPreview} src={url} alt="活动横幅预览" referrerPolicy="no-referrer" onError={()=>setFailed(url)}/>)}
       </div>
     </div>}
     {allowed&&form&&<p className={styles.note}>未保存的修改会在离开页面时丢失。</p>}
     <div className={styles.configActions}>
-      {allowed?<button type="button" disabled={locked||uncertain||awaitingMerge||topicFormSubmission(snapshot,draft)===null}
-        onClick={onSave}>{pending?'正在提交…':'保存设置'}</button>:
-        appAllowed?<button type="button" disabled={checking||pending} onClick={onCheck}>{checking?'正在核验活动管理权限…':'检查活动管理权限'}</button>:authenticated?<p role="status">{appMessage||'个人 APP 安装状态待确认。'}</p>:<a href={loginUrl}>登录 GitHub 后提交配置</a>}
+      {allowed?<button type="button" className={styles.configPrimary} disabled={locked||uncertain||awaitingMerge||topicFormSubmission(snapshot,draft)===null}
+        onClick={onSave}><CheckIcon/>{pending?'正在提交…':'保存设置'}</button>:
+        appAllowed?<button type="button" disabled={checking||pending} onClick={onCheck}><RefreshIcon/>{checking?'正在核验活动管理权限…':'检查活动管理权限'}</button>:authenticated?<p role="status">{appMessage||'个人 APP 安装状态待确认。'}</p>:<a href={loginUrl}>登录 GitHub 后提交配置</a>}
       {awaitingMerge&&<button type="button" disabled={locked} onClick={onRecheck}>
-        重新检查默认分支配置
+        <RefreshIcon/>重新检查默认分支配置
       </button>}
       {(uncertain||awaitingMerge)&&<button type="button" onClick={onConfirmUnknown}>
-        我已在 GitHub 核查，允许再次提交</button>}
+        <CheckIcon/>我已在 GitHub 核查，允许再次提交</button>}
     </div>
     {receipt&&<p role="status"><a href={receipt} target="_blank" rel="noopener noreferrer">查看上次修改记录</a></p>}
     {error&&<p className={styles.errorText} role="alert">{error}</p>}

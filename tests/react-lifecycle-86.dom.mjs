@@ -4250,7 +4250,50 @@ test('Profile and README saves are independent and an uncertain README remains l
   assert.equal(intro.tagName,'INPUT');assert.ok(intro.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING);assert.ok(details.compareDocumentPosition(cover)&Node.DOCUMENT_POSITION_FOLLOWING)
   assert.ok(banner.closest('details'));assert.equal(banner.closest('details').open,false);assert.equal(cover.closest('details'),null)
   assert.equal(app.host.querySelectorAll('#venture-image-cover').length,1)
+  const manual=()=>app.host.querySelector('button[aria-controls="venture-image-cover-manual"]')
+  assert.equal(manual().getAttribute('aria-expanded'),'false');assert.ok(cover.closest('[hidden]'))
+  assert.ok(app.host.querySelector('#profile-image-pick-cover'))
+  assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
+  await act(async()=>manual().click());assert.equal(manual().getAttribute('aria-expanded'),'true')
+  assert.equal(cover.closest('[hidden]'),null)
+  await act(async()=>input(cover,'https://cdn.example.test/portrait'))
+  assert.equal(app.host.querySelector('img[alt="项目封面预览"]'),null)
+  await act(async()=>app.host.querySelector('button[aria-label="预览项目封面"]').click())
+  await act(async()=>manual().click());assert.equal(manual().getAttribute('aria-expanded'),'false')
+  assert.equal(cover.value,'https://cdn.example.test/portrait');assert.equal(posts.length,0)
+  assert.equal(app.host.querySelectorAll('img[alt="项目封面预览"]').length,1)
+  await act(async()=>manual().click());await act(async()=>input(cover,''))
+  await act(async()=>manual().click());assert.equal(posts.length,0)
   assert.equal(intro.value,'Existing introduction');assert.equal(intro.disabled,false)
+  // Control only the browser file/decode and native-dialog ports; no image bytes,
+  // no real upload and no claim about image format or native browser modality.
+  const fileInput=field('profile-image-file-cover'),dialog=app.host.querySelector('dialog')
+  const fileRead=deferred(),oldCreate=URL.createObjectURL,oldRevoke=URL.revokeObjectURL,oldConfirm=window.confirm
+  let reads=0
+  try{
+   URL.createObjectURL=()=> 'blob:https://local.test/pending-cover'
+   URL.revokeObjectURL=()=>{}
+   dialog.showModal=()=>dialog.setAttribute('open','')
+   dialog.close=()=>dialog.removeAttribute('open')
+   Object.defineProperty(fileInput,'files',{configurable:true,value:[{name:'cover.jpg',type:'image/jpeg',size:1,arrayBuffer:()=>{reads++;return fileRead.promise}}]})
+   await act(async()=>fileInput.dispatchEvent(new Event('change',{bubbles:true})))
+   const local=app.host.querySelector('img[alt="本地待上传图片预览"]')
+   assert.ok(local);assert.equal(app.host.querySelectorAll('img[alt*="预览"]').length,1)
+   Object.defineProperties(local,{naturalWidth:{value:32},naturalHeight:{value:32}})
+   await act(async()=>local.dispatchEvent(new Event('load')))
+   window.confirm=()=>false;await click('上传封面');assert.equal(reads,0);assert.equal(dialog.open,false)
+   window.confirm=()=>true
+   const upload=button('上传封面'),other=button('预览详细介绍')
+   await act(async()=>{upload.click();upload.click();other.click()})
+   assert.equal(reads,1);assert.equal(dialog.open,true);assert.equal(other.getAttribute('aria-expanded'),'false');assert.equal(posts.length,0)
+   assert.equal(window.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',cancelable:true})),false)
+   assert.equal(window.dispatchEvent(new Event('beforeunload',{cancelable:true})),false)
+   await act(async()=>fileRead.reject(Error('controlled file read failure')))
+   await until(()=>!dialog.open&&app.host.textContent.includes('controlled file read failure'))
+   assert.equal(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-cover',fixture:false}),null)
+   assert.equal(posts.length,0);await click('取消选择')
+   assert.equal(app.host.querySelector('img[alt="本地待上传图片预览"]'),null)
+  }finally{URL.createObjectURL=oldCreate;URL.revokeObjectURL=oldRevoke;window.confirm=oldConfirm;delete fileInput.files}
   const descriptionScope={actor:123,owner:'sample',repo:'repo',kind:'venture-description',fixture:false}
   await act(async()=>input(intro,'中文项目介绍'));await click('保存项目介绍')
   await until(()=>posts.length===1&&app.host.textContent.includes('项目介绍已保存至 GitHub 仓库。')&&!field('profile-description').disabled)
