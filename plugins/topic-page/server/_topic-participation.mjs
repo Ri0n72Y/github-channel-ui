@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import { oauthConfig, readSession, seal, unseal, oauthHeaders } from '../../github-access/server/_oauth.mjs'
 import { writeRequestBody } from '../../github-access/server/_issue-interaction.mjs'
 import { inspectInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
-import { personalRepositoryEvidence, personalRepositoryPage } from '../../github-access/server/_personal-repositories.mjs'
+import { personalRepositoryEvidence, personalRepositoryPage, personalPublicProject } from '../../github-access/server/_personal-repositories.mjs'
 import { readParticipationSource } from './_topic-source.mjs'
 import { TopicFetchError } from './_topic.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 import { creationPath,validCreationActor,validDescription,parseCreationReceipt } from '../../repository-create/src/domain.mjs'
-import { topicCreationPath } from '../../repo-issues/src/target.mjs'
+import { topicCreationPath, resourcePath } from '../../repo-issues/src/target.mjs'
 import { createVerifiedPersonalRepository } from '../../github-access/server/_repository-create.mjs'
 
 const TTL=10*60*1000
@@ -103,7 +103,7 @@ const creationActions=['preview_create_topic','create_topic_repository','join_cr
 const creationFields=['expectedTopic','sourceId','sourceHead','expectedLogin','name','description']
 export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date.now}={}){
   async function gh(path,token,init={}){
-    return fetcher('https://api.github.com'+path,{...init,redirect:'manual',signal:AbortSignal.timeout(10000),
+    return fetcher('https://api.github.com'+path,{...init,redirect:'manual',signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000),
       headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'LabourChain-TopicParticipation',
         ...(token?{Authorization:'Bearer '+token}:{}),...init.headers}})
   }
@@ -111,8 +111,8 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     if(await isGitHubRateLimited(response))return new Denied('GitHub 请求受限，请稍后重试',429,'rate_limited',rateLimitHeaders(response))
     return new Denied('无法确认 GitHub 仓库权限或主题', [401,403,404,422].includes(response.status)?response.status:502)
   }
-  async function get(path,token){
-    const response=await gh(path,token)
+  async function get(path,token,signal){
+    const response=await gh(path,token,signal?{signal}:{})
     if(response.status!==200)throw await failure(response)
     let data;try{data=await response.json()}catch{deny('GitHub 响应无效',502)}
     return {data,response}
@@ -132,6 +132,59 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     return installation.id
   }
   function pageList(installation,token,page){return personalRepositoryPage(get,installation,token,page)}
+  // A read-only projection of the same authorized personal repository window.
+  // Do not deduplicate away uncertainty or infer missing topics from Search.
+  async function myProject(actor,token,p,signal){
+    const snapshot=await store.snapshot(p.owner,p.repo)
+    const source=snapshot.repository
+    if(snapshot.configState!=='ready'||!topicName(snapshot.config?.topic)||
+      source.id!==Number(p.sourceId)||snapshot.headSha!==p.sourceHead||
+      snapshot.config.topic!==p.expectedTopic||!store.isCurrent(p.owner,p.repo,snapshot))
+      deny('活动信息已变化，请重新读取',409,'source_changed')
+    const result=(match,target)=>reply({state:'my_project',actorId:actor.id,sourceId:source.id,
+      sourceHead:snapshot.headSha,topic:snapshot.config.topic,match,...(target?{target}:{})})
+    signal.throwIfAborted()
+    const {installation}=await personalRepositoryEvidence(actor,fetcher)
+    const ids=new Set(),names=new Set(),matches=[]
+    let total
+    for(let page=1;page<=5;page++){
+      signal.throwIfAborted()
+      const list=await personalRepositoryPage((path,credential)=>get(path,credential,signal),installation.id,token,page)
+      signal.throwIfAborted()
+      if(total===undefined)total=list.total_count
+      if(total!==list.total_count||total>500)return result('unconfirmed')
+      for(const item of list.repositories){
+        if(!validId(item?.id)||ids.has(item.id)||typeof item.private!=='boolean')return result('unconfirmed')
+        ids.add(item.id)
+        if(item.private===true)continue
+        if(!validId(item.owner?.id)||!['User','Organization'].includes(item.owner?.type)||
+          typeof item.owner?.login!=='string'||!item.owner.login)return result('unconfirmed')
+        const sameLogin=item.owner.login.toLowerCase()===actor.login.toLowerCase()
+        if(item.owner.id!==actor.id){if(sameLogin)return result('unconfirmed');continue}
+        if(item.owner.type!=='User'||!sameLogin||typeof item.disabled!=='boolean')return result('unconfirmed')
+        if(item.disabled)continue
+        const target=personalPublicProject(item,actor)
+        if(!target||item.html_url!==target.html_url)return result('unconfirmed')
+        const name=target.full_name.toLowerCase()
+        if(names.has(name))return result('unconfirmed')
+        names.add(name)
+        const sourceIdMatches=target.id===source.id,sourceNameMatches=name===source.full_name.toLowerCase()
+        if(sourceIdMatches!==sourceNameMatches)return result('unconfirmed')
+        if(sourceIdMatches)continue
+        if(!Array.isArray(item.topics)||item.topics.length>20||!item.topics.every(topicName)||
+          new Set(item.topics).size!==item.topics.length)return result('unconfirmed')
+        if(item.topics.includes(snapshot.config.topic)){
+          if(!resourcePath(target.owner,target.repo))return result('unconfirmed')
+          matches.push(project(item))
+        }
+      }
+      if(page*100>=total){
+        if(ids.size!==total||!store.isCurrent(p.owner,p.repo,snapshot))return result('unconfirmed')
+        return matches.length===1?result('unique',matches[0]):result(matches.length?'multiple':'none')
+      }
+    }
+    return result('unconfirmed')
+  }
   async function target(actor,token,installation,p,source){
     const path=repoPath(p.targetOwner,p.targetRepo)
     const {data}=await get(path,token)
@@ -198,11 +251,12 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       let p,view
       if(request.method==='GET'){
         view=params.get('view')
-        if(!['participation_candidates','participation_preview','participation_check'].includes(view))deny('参与请求参数无效',400)
-        strictQuery(params,['view','__lc_route',...sourceFields,...(view==='participation_candidates'?['page']:targetFields),...(view==='participation_check'?['sourceId','expectedTopic']:[])])
+        if(!['participation_candidates','participation_preview','participation_check','participation_my_project'].includes(view))deny('参与请求参数无效',400)
+        strictQuery(params,['view','__lc_route',...sourceFields,...(view==='participation_candidates'?['page']:view==='participation_my_project'?['sourceId','sourceHead','expectedTopic']:targetFields),...(view==='participation_check'?['sourceId','expectedTopic']:[])])
         p=Object.fromEntries(params)
-        if(!/^[1-9]\d*$/.test(p.actorId||'')||view!=='participation_candidates'&&!/^[1-9]\d*$/.test(p.targetId||''))deny('参与身份参数无效',400)
+        if(!/^[1-9]\d*$/.test(p.actorId||'')||!['participation_candidates','participation_my_project'].includes(view)&&!/^[1-9]\d*$/.test(p.targetId||''))deny('参与身份参数无效',400)
         p.actorId=Number(p.actorId);p.targetId=Number(p.targetId)
+        if(view==='participation_my_project'&&(!/^[1-9]\d*$/.test(p.sourceId||'')||!validId(Number(p.sourceId))||!topicName(p.expectedTopic)||!(/^[a-f0-9]{40}$/i.test(p.sourceHead||''))))deny('活动来源参数无效',400)
       }else if(request.method==='POST'){
         strictQuery(params,['__lc_route'])
         const copy=request.clone()
@@ -224,7 +278,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           p.action!=='join_topic'||p.confirmed!==true||typeof p.proof!=='string'||p.proof.length>10000)deny('请明确确认参与',400)
       }else return reply({error:'Method not allowed',outcomeUnknown:false},405)
       if(!validTopicRepository(p.owner,p.repo)||!validId(p.actorId)||
-        !creationActions.includes(view)&&view!=='participation_candidates'&&(!validTopicRepository(p.targetOwner,p.targetRepo)||!validId(p.targetId)))deny('参与请求参数无效',400)
+        !creationActions.includes(view)&&!['participation_candidates','participation_my_project'].includes(view)&&(!validTopicRepository(p.targetOwner,p.targetRepo)||!validId(p.targetId)))deny('参与请求参数无效',400)
       const referer=request.headers.get('referer')
       if(creationActions.includes(view)){
         const expected=topicCreationPath(p.expectedTopic,p.owner,p.repo)
@@ -238,6 +292,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       const token=session.token
       const actor=await readPersonalActor(token,fetcher)
       if(actor.id!==p.actorId||creationActions.includes(view)&&actor.login.toLowerCase()!==p.expectedLogin.toLowerCase())deny('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
+      if(view==='participation_my_project')return await myProject(actor,token,p,request.signal)
       if(view==='participation_check'){
         const s=await fresh(p)
         if(Number(p.sourceId)!==s.repository.id||p.expectedTopic!==s.config.topic)deny('原活动主题已变化，请在 GitHub 核查',409,'source_changed')

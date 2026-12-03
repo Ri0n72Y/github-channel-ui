@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { topicCreationPath } from '../../repo-issues/src/target.mjs'
+import { topicCreationPath, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useEffect,useRef,useState } from 'react'
 import { loginHref,officialActionUrl,appSessionMessage,type AppSession } from '../../github-access/src/access'
 import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
@@ -43,11 +43,26 @@ function scopeFor(owner:string,repo:string,actor:number,receipt:ParticipationRec
   return {actor,owner,repo,kind:'topic-participation',fixture,sourceId:receipt.sourceId,targetId:receipt.target.id,
     topic:receipt.topic,targetOwner:receipt.target.owner,targetRepo:receipt.target.repo}
 }
-export default function TopicParticipation({owner,repo,api,snapshot,projects,listError,onRefresh,settingsPath}:{
-  owner:string;repo:string;api:ParticipationApi;snapshot:TopicSnapshot|null;projects:TopicRepository[];listError?:boolean;settingsPath?:string;onRefresh():void
+export default function TopicParticipation({owner,repo,api,snapshot,projects,listError,onRefresh,settingsPath,navigationActor=null,navigationAllowed=false,navigationRevision='0:0'}:{
+  owner:string;repo:string;api:ParticipationApi;snapshot:TopicSnapshot|null;projects:TopicRepository[];listError?:boolean;settingsPath?:string;navigationActor?:number|null;navigationAllowed?:boolean;navigationRevision?:string;onRefresh():void
 }){
   const route={owner,repo},path='/topic/'+owner.toLowerCase()+'/'+repo.toLowerCase()
   const valid=!!snapshot?.config&&snapshot.configState==='ready'&&stableActor(snapshot.repository.id)
+  const navKey=valid&&stableActor(navigationActor)&&snapshot!.repository.full_name.toLowerCase()===(owner+'/'+repo).toLowerCase()
+    ?JSON.stringify([path,navigationActor,navigationRevision,snapshot!.repository.id,snapshot!.headSha,snapshot!.config!.topic]):''
+  const [navigation,setNavigation]=useState<{key:string;api:ParticipationApi;path:string}|null>(null)
+  useEffect(()=>{
+    if(!api.myProject||!navigationAllowed||!navKey||!snapshot?.config||!stableActor(snapshot.repository.id)||!stableActor(navigationActor))return
+    const controller=new AbortController(),source={sourceId:snapshot.repository.id,sourceHead:snapshot.headSha,topic:snapshot.config.topic}
+    setNavigation(null)
+    void api.myProject({owner,repo},navigationActor,source,controller.signal).then(target=>{
+      if(controller.signal.aborted||!target)return
+      const destination=resourcePath(target.owner,target.repo)
+      if(destination)setNavigation({key:navKey,api,path:destination})
+    }).catch(()=>{})
+    return ()=>controller.abort()
+  },[api,navKey,navigationAllowed])
+  const navigationPath=navigationAllowed&&navKey&&navigation?.key===navKey&&navigation.api===api?navigation.path:null
   const [open,setOpen]=useState(false),[revision,setRevision]=useState(0)
   const [session,setSession]=useState<AppSession|null>(null)
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('')
@@ -61,6 +76,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const button=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLElement>(null),heading=useRef<HTMLHeadingElement>(null)
   const read=useRef<AbortController|null>(null),gate=useRef(createWriteGate()),verified=useRef<AppSession|null>(null)
   const returnIntent=useRef<ReturnIntent|null>(null),restoreChecked=useRef(false),installIntent=useRef<number|null>(null)
+  const recoveryActor=useRef<number|null>(null),recoverySelection=useRef(false)
   const openRef=useRef(false),busyRef=useRef(false),sourceRef=useRef(snapshot);sourceRef.current=snapshot
   const previewDeadline=useRef(0),sourceKey=useRef('')
   const closeRef=useRef(()=>{}),suppressCandidates=useRef(false)
@@ -85,12 +101,16 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   }
   function close(){
     // Stop waiting; the already-persisted pending record survives.
-    abortAll();if(!api.fixture)clearIntent();returnIntent.current=null;installIntent.current=null
+    abortAll();if(!api.fixture)clearIntent();returnIntent.current=null;installIntent.current=null;recoveryActor.current=null;recoverySelection.current=false
     openRef.current=false;setOpen(false);setMessage('')
   }
   closeRef.current=close
   function openDialog(){
     if(!valid||openRef.current)return
+    if(api.myProject){
+      if(!stableActor(navigationActor)||!recoveryAvailable)return
+      recoveryActor.current=navigationActor;recoverySelection.current=false
+    }
     if(!api.fixture)clearIntent();returnIntent.current=null
     openRef.current=true;setOpen(true);setRevision(n=>n+1);setMessage('')
   }
@@ -146,6 +166,10 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
     setLast(records.filter(v=>v.record.state==='confirmed').at(-1)??null)
     return records.find(v=>v.record.state==='pending')??null
   }
+  let recoveryAvailable=false
+  if(api.myProject&&valid&&stableActor(navigationActor)&&navKey){
+    try{recoveryAvailable=recordsFor(navigationActor).some(v=>v.record.state==='pending')}catch{recoveryAvailable=true}
+  }
   async function fetchPage(c:AbortController,actor:number,next:number){
     const data=await api.candidates(route,actor,next,c.signal)
     if(!current(c)||verified.current?.actor!==actor)return
@@ -159,10 +183,12 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
       try{
         const value=await api.session(c.signal)
         if(!current(c))return
+        if(api.myProject&&recoveryActor.current!==null&&recoveryActor.current!==value.actor){close();return}
         const returning=returnIntent.current
         if(returning){
           returnIntent.current=null;clearIntent()
           if(returning.actor!==null&&returning.actor!==value.actor){close();return}
+          if(api.myProject&&stableActor(value.actor)){recoveryActor.current=value.actor;recoverySelection.current=true}
         }
         verified.current=value;setSession(value)
         const intent=installIntent.current;installIntent.current=null
@@ -178,8 +204,8 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
         if(value.authenticated&&stableActor(value.actor)){
           let pending:Original|null
           try{pending=findOriginal(value.actor)}catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
-          if(pending){setOriginal(pending);return}
-          if(value.installation==='installed'&&!suppressCandidates.current)await fetchPage(c,value.actor,1)
+          if(pending){if(api.myProject){recoveryActor.current=value.actor;recoverySelection.current=true}setOriginal(pending);return}
+          if(value.installation==='installed'&&!suppressCandidates.current&&(!api.myProject||recoverySelection.current))await fetchPage(c,value.actor,1)
           suppressCandidates.current=false
         }
       }catch(e){failure(e,c)}finally{finish(c)}
@@ -323,7 +349,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const title=result?'参与结果':preview?'确认参与':original?'核查上次参与':installed?'选择你的项目':'参与主题'
   const found=!!result&&projects.some(p=>p.id===result.target.id)
   return <>
-    {snapshot&&<TopicPageHead snapshot={snapshot} settingsPath={settingsPath} participation={valid?<>{!api.fixture&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>添加已有项目</button></>:undefined}/>}
+    {snapshot&&<TopicPageHead snapshot={snapshot} settingsPath={settingsPath} participation={valid?<>{!api.fixture&&topicCreationPath(snapshot.config?.topic,owner,repo)&&<Link className={styles.participateButton} to={topicCreationPath(snapshot.config?.topic,owner,repo)!}>创建项目</Link>}{navigationPath&&<Link className={styles.participateButton+' '+styles.participateSecondary} to={navigationPath}>我的项目</Link>}{(!api.myProject||recoveryAvailable)&&<button ref={button} className={styles.participateButton+' '+styles.participateSecondary} type="button" onClick={openDialog}>{api.myProject?'核查上次参与':'添加已有项目'}</button>}</>:undefined}/>}
     {open&&<div className={styles.dialogBackdrop+' '+styles.participationBackdrop}>
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="participation-heading" className={styles.dialog+' '+styles.participationDialog}>
         <div className={styles.dialogHeading}><h2 id="participation-heading" ref={heading} tabIndex={-1}>{title}</h2><button type="button" className={styles.dialogClose} onClick={close} aria-label="关闭" title="关闭"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>

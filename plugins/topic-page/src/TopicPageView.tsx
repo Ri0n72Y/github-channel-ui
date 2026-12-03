@@ -14,7 +14,7 @@ import type { TopicPageError, TopicRepository, TopicSnapshot, TopicConfigResult 
 import styles from './topic-page.module.css'
 
 export type TopicPageViewProps = {
-  participation?:ParticipationApi; settingsPath?:string;
+  participation?:ParticipationApi; settingsPath?:string; navigationActor?:number|null; navigationRevision?:string; navigationAllowed?:boolean;
   configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
   projects: TopicRepository[]; loading: boolean;
   error: TopicPageError | null; windowExhausted: boolean;
@@ -69,7 +69,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
     </section>
   }
   return <div className={styles.page}>
-    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry} settingsPath={props.settingsPath}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot} settingsPath={props.settingsPath}/>}
+    {props.participation?<TopicParticipation owner={props.owner} repo={props.repo} api={props.participation} snapshot={props.snapshot} projects={props.projects} listError={!!props.error} onRefresh={props.onRetry} settingsPath={props.settingsPath} navigationActor={props.navigationActor} navigationRevision={props.navigationRevision} navigationAllowed={props.navigationAllowed===true}/>:props.snapshot && <TopicPageHead snapshot={props.snapshot} settingsPath={props.settingsPath}/>}
     <section className={styles.section} aria-labelledby="topic-projects-heading">
       <div className={styles.sectionHeading}>
         <div className={styles.feedTitle}><h2 id="topic-projects-heading">参与项目</h2></div>

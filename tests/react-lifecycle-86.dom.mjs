@@ -3861,7 +3861,7 @@ async function participationJourney(state={}){
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const target={id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}
  const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
- const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false,admin:false,adminReads:0},state)
+ const data=Object.assign({actor:42,installation:'installed',posts:0,lists:0,previews:0,checks:0,unknown:false,found:false,admin:false,adminReads:0,navigation:false,navReads:0,match:'none'},state)
  const other={id:78,owner:'member',repo:'other',full_name:'member/other',html_url:'https://github.com/member/other'}
  const targets=data.other?[target,other]:[target]
  if(data.topic)snapshot.config.topic=data.topic
@@ -3888,6 +3888,7 @@ async function participationJourney(state={}){
    }
    const view=u.searchParams.get('view')
    if(view){assert.equal(Number(u.searchParams.get('actorId')),data.actor)}
+   if(view==='participation_my_project'){data.navReads++;assert.equal(u.searchParams.get('sourceHead'),snapshot.headSha);assert.equal(u.searchParams.get('expectedTopic'),snapshot.config.topic);assert.equal(u.searchParams.get('sourceId'),'50');const body={state:'my_project',actorId:data.actor,sourceId:50,sourceHead:snapshot.headSha,topic:snapshot.config.topic,match:data.match,...(data.match==='unique'?{target}: {})};return data.navPending?data.navPending.promise:Response.json(data.navResponse?data.navResponse(body):body)}
    if(view==='participation_candidates'){data.lists++;return Response.json({state:'candidates',items:targets,page:1,hasNext:false,windowExhausted:false})}
    if(view==='participation_preview'){data.previews++;const chosen=targets.find(p=>p.id===Number(u.searchParams.get('targetId')));return Response.json({...receipt,target:chosen,state:'ready',names:['existing'],sourceHead:snapshot.headSha,proof:'join-proof'})}
    if(view==='participation_check'){data.checks++;if(data.checkFailure)return Response.json({state:data.checkFailure,error:'原操作无法核验',outcomeUnknown:false},{status:data.checkFailure==='source_changed'?409:403});return Response.json({...receipt,state:'already_associated',names:['existing',receipt.topic]})}
@@ -3896,13 +3897,41 @@ async function participationJourney(state={}){
   }
   throw Error('Unexpected '+address)
  }))
- const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ // The existing mutation tests explicitly inject the legacy port; the production
+ // navigation test below uses the unmodified real service including myProject.
+ const activeApi=data.navigation?api:{...api,participation:{...api.participation,myProject:undefined}}
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api:activeApi})
  const scope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',fixture:false,sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'project'}
  const click=async label=>{const b=buttonWith(app.host,label);assert.ok(b,label);await act(async()=>b.click());await flush()}
  const select=async(index=0)=>{const radio=app.host.querySelectorAll('input[name="participation-project"]')[index];assert.ok(radio);await act(async()=>radio.click());await click('下一步')}
  const session=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()}
  return {app,data,scope,readWriteCheck,putWriteCheck,click,select,session,dialog:()=>app.host.querySelector('[role="dialog"]')}
 }
+
+
+test('Topic my project navigates only with a current unique binding and preserves original recovery',async()=>{
+ const j=await participationJourney({navigation:true,actor:null})
+ try{
+  const link=()=>Array.from(j.app.host.querySelectorAll('a')).find(a=>a.textContent==='我的项目')
+  const old=()=>buttonWith(j.app.host,'添加已有项目')
+  assert.equal(j.data.navReads,0);assert.equal(link(),undefined);assert.equal(old(),undefined)
+  j.data.actor=42;j.data.match='unique';await j.session()
+  assert.equal(link()?.getAttribute('href'),'/member/project');assert.equal(old(),undefined);assert.equal(j.data.lists,0)
+  for(const match of ['none','multiple','unconfirmed']){
+   j.data.match=match;await j.session();assert.equal(link(),undefined)
+  }
+  j.data.match='unique';j.data.navResponse=body=>({...body,sourceId:51});await j.session();assert.equal(link(),undefined)
+  j.data.navResponse=null;j.data.navPending=deferred();await j.session()
+  const pending=j.data.navPending;j.data.navPending=null;j.data.actor=null;await j.session()
+  pending.resolve(Response.json({state:'my_project',actorId:42,sourceId:50,sourceHead:'b'.repeat(40),topic:'labourchain',match:'unique',target:{id:77,owner:'member',repo:'project',full_name:'member/project',html_url:'https://github.com/member/project'}}))
+  await flush();assert.equal(link(),undefined)
+  j.putWriteCheck(j.scope,{state:'pending',source:'https://github.com/member/project',priorTopics:['existing']})
+  j.data.actor=43;j.data.installation='not_installed';await j.session();assert.equal(buttonWith(j.app.host,'核查上次参与'),undefined)
+  j.data.actor=42;await j.session();assert.ok(buttonWith(j.app.host,'核查上次参与'));assert.equal(link(),undefined)
+  await j.click('核查上次参与');await j.click('核查原参与结果')
+  assert.equal(j.data.checks,1);assert.equal(j.data.posts,0);assert.equal(j.data.lists,0);assert.equal(j.readWriteCheck(j.scope).state,'confirmed')
+ }finally{await j.app.close();window.sessionStorage.clear()}
+})
 
 test('Topic participation is explicit, cancel is read-only and association is not search inclusion',async()=>{
  const j=await participationJourney({actor:null})

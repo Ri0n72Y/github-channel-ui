@@ -450,7 +450,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     void checkReportTarget()
   }
   return <TopicPageView owner={owner} repo={repo} configOnly={configOnly} participation={configOnly?undefined:api.participation}
-    snapshot={state.snapshot} projects={state.projects} loading={state.loading}
+    snapshot={state.snapshot} projects={state.projects} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+revision} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading}
     error={state.error} windowExhausted={state.windowExhausted}
     canLoadMore={!!state.cursor} loadingMore={state.loadingMore}
     moreError={state.moreError} sentinelRef={sentinelRef}
