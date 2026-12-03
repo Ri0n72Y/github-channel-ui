@@ -14,7 +14,7 @@ export function readProblem(subject:string,detail:ProblemDetails):Problem{
     state==='account_installation_unknown'?'暂时无法确认个人 APP 授权，请重新确认权限。':
     state==='actor_changed'||state==='identity_unverified'?'当前账号身份无法确认，请重新确认权限。':
     status===401?'请登录 GitHub 后重新确认权限。':
-    status===403||state==='repo_access_required'?'暂时没有足够权限'+subject+'，请联系项目管理者或重新确认权限。':
+    status===403||state==='repo_access_required'?'当前权限不足，暂时无法'+subject+'。请联系项目管理者或重新确认权限。':
     status===404?'无法'+subject+'，相关资源可能不存在或无法访问。':
     status===409?'项目状态已变化，请重新读取后再操作。':
     '暂时无法'+subject+'，请稍后重试。'
@@ -22,7 +22,7 @@ export function readProblem(subject:string,detail:ProblemDetails):Problem{
 }
 export function writeProblem(subject:string,detail:ProblemDetails,unknown:boolean):Problem{
   const {status,state,error,retryAfter,rateLimitReset}=detail
-  if(unknown)return {summary:'暂时无法确认'+subject+'的结果，请先核查原操作，避免重复提交。',diagnostic:error,retryAfter,rateLimitReset}
+  if(unknown)return {summary:(status===429?'请求次数暂时受限。':'')+'暂时无法确认'+subject+'的结果，请先核查原操作，避免重复提交。',diagnostic:error,retryAfter,rateLimitReset}
   if(status===429||status===401||status===403||state?.startsWith('account_installation_')||state==='actor_changed'){
     const reason=readProblem('确认权限',detail)
     return {...reason,summary:subject+'未完成。'+reason.summary}
@@ -34,5 +34,5 @@ export function ProblemDiagnostic({diagnostic}:{diagnostic?:string}){
 }
 export function ProblemNotice({problem,role='alert'}:{problem:Problem;role?:'alert'|'status'}){
   const numeric=(v?:string)=>typeof v==='string'&&/^\d{1,12}$/.test(v)
-  return <div role={role}><p>{problem.summary}{numeric(problem.retryAfter)?' 请至少等待 '+problem.retryAfter+' 秒后重试。':numeric(problem.rateLimitReset)?' 限流解除时间：'+new Date(Number(problem.rateLimitReset)*1000).toLocaleString()+'。':''}</p><ProblemDiagnostic diagnostic={problem.diagnostic}/></div>
+  return <div role={role}><p>{problem.summary}{numeric(problem.retryAfter)?' 请至少等待 '+problem.retryAfter+' 秒后再次检查。':numeric(problem.rateLimitReset)?' 限流解除时间：'+new Date(Number(problem.rateLimitReset)*1000).toLocaleString()+'。':''}</p><ProblemDiagnostic diagnostic={problem.diagnostic}/></div>
 }

@@ -1370,7 +1370,7 @@ test('formal home preserves public ready data but stops automatic feed fanout af
  try{
   runtime=await startRuntime()
   view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo']},h(App,{ui:runtime.ui})))
-  await expectLoaded(view.host,/限制解除后重新读取运营动态/,'partial home stops feed')
+  await expectLoaded(view.host,/读取次数暂时受限/,'partial home stops feed')
   assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
   const retry=view.host.querySelector('button[aria-label="重新读取动态"]')
   assert.ok(retry);await act(async()=>retry.click())

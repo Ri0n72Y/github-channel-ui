@@ -389,6 +389,13 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   assert.match(app.host.querySelector('[role="alert"] > p').textContent,/暂时无法读取项目设置/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/GitHub temporarily unavailable/)
   assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
+  // An explicit re-read can return a partial rate-limited settings snapshot.
+  nextRead=()=>Response.json({state:'error',status:429,error:'controlled config throttle'})
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  assert.match(app.host.textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled config throttle/)
+  assert.doesNotMatch(app.host.textContent,/项目动态发布位置异常/)
+  assert.equal(save(),undefined);assert.equal(j.posts().length,0)
   nextRead=null
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
   assert.equal(description().value,'');assert.equal(field('cover').value,'');assert.equal(field('banner').value,banner)
@@ -538,7 +545,7 @@ test('Config combined form save retains all fields; definitive rejection and mai
  }finally{window.confirm=confirm;await readback.app.close()}
 })
 
-async function memberJourney(write){
+async function memberJourney(write,read){
  const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
  const requests=[]
  const api=createRepoHomeApi(async(address,init={})=>{
@@ -547,7 +554,7 @@ async function memberJourney(write){
    signal:init.signal,body:init.body?JSON.parse(init.body):undefined,credentials:init.credentials,
    write:init.headers?.['X-LabourChain-Write']}
   requests.push(entry)
-  if(entry.path==='/api/repo-member-permission'&&entry.method==='GET')return Response.json({
+  if(entry.path==='/api/repo-member-permission'&&entry.method==='GET')return read?read(entry):Response.json({
    user:{login:'operator',id:12},branch:'main',protected:false,mode:'commit'})
   if(entry.path==='/api/repo-member-register'&&entry.method==='POST')return write(entry)
   throw Error('Unexpected member HTTP request')
@@ -2829,9 +2836,15 @@ test('L01 Issue definitive permission denial closes tools; in-flight session cha
 })
 
 test('L01 member permission denial preserves read-only fields and requires manual fresh capability',async()=>{
- const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}))
+ let limited=true
+ const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}),()=>limited?Response.json({error:'controlled member throttle'},{status:429}):Response.json({user:{login:'operator',id:12},branch:'main',protected:false,mode:'commit'}))
  const {app}=j
  try{
+  assert.equal(app.host.querySelector('form'),null)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled member throttle/)
+  assert.equal(j.posts().length,0)
+  limited=false;await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
   await act(async()=>input(app.host.querySelector('input[required]'),'Alice'))
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(app.host.querySelector('form'),null)

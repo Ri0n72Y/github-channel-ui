@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import {ProblemNotice,ProblemDiagnostic,problemDetails,readProblem,writeProblem,type Problem} from '../../shared/src/RequestProblem'
-import {requestState} from '../../shared/src/browser-http'
+import {requestState,requestFailure} from '../../shared/src/browser-http'
 import {loginHref} from '../../github-access/src/access'
 import {parseVentureConfig,type VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {readSettingsDraft,prepareSettingsDraft,draftChannels,draftImages,changedSettings,type VentureSettingsDraft} from './venture-settings-draft'
@@ -44,7 +44,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     if(!writes.canUseApp){setLoading(false);setError(writes.sessionMessage);return()=>abort.abort()}
     void api.get(owner,repo,abort.signal,undefined,writes.actor??undefined).then(value=>{
       if(abort.signal.aborted)return
-      if(value.repositoryAccess!=='installed')throw Error('当前账号未确认管理权限')
+      if(value.repositoryAccess!=='installed')throw requestFailure('当前账号未确认管理权限',403)
       const readContext=writes.actor?ventureContext(value,writes.actor):null
       if(readContext?.expectedFileSha){
         const key=readbackKey(readContext.actorId,readContext.branch),pending=pendingReadbacks.current.get(key)
@@ -209,7 +209,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {kind==='venture-init'&&record.state==='pending'&&!writes.canUseApp&&<p>原默认分支：{record.defaultBranch} · <a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a>{!record.issueNumber&&api.checkOriginalInitialization&&<button type="button" disabled={writes.checking||writes.pending||!!writes.error} onClick={()=>void checkStoredInitialization()}>核查原初始化</button>}。核查不会创建 Issue 或解除原操作锁；恢复初始化仍需安装 APP。</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
     {saved&&!result&&<p role="status">设置已保存</p>}
-    {result&&<div role="status"><p>{saved?'设置已保存':result.state==='operation_found'?'已找到原动态发布位置，请确认继续开通':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?(result.issueNumber?'项目动态发布位置已建立，开通尚未完成':'操作尚未全部完成，请核查'):result.state==='sync_pending'?'设置已提交，请核对频道变更':result.state==='ready'?'操作已确认，请核对重新读取的设置':'操作已提交，请重新读取确认'}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看修改</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看动态发布位置</a>}</p>{result.error&&<ProblemNotice role="status" problem={{summary:result.outcomeUnknown?'结果仍需核查，避免重复提交。':'请核对操作结果。',diagnostic:result.error,retryAfter:result.retryAfter??undefined}}/>}{result.failed?.map((failure,index)=><div key={index}><p>{failure.name?.replace(/^channel:/,'')??failure.label?.replace(/^channel:/,'')??(failure.number?'讨论 #'+failure.number:'操作失败')}：尚未完成。{failure.retryAfter?' 请至少等待 '+failure.retryAfter+' 秒后重试。':''}</p><ProblemDiagnostic diagnostic={failure.error}/></div>)}</div>}
+    {result&&<div role="status"><p>{saved?'设置已保存':result.state==='operation_found'?'已找到原动态发布位置，请确认继续开通':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?(result.issueNumber?'项目动态发布位置已建立，开通尚未完成':'操作尚未全部完成，请核查'):result.state==='sync_pending'?'设置已提交，请核对频道变更':result.state==='ready'?'操作已确认，请核对重新读取的设置':'操作已提交，请重新读取确认'}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看修改</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看动态发布位置</a>}</p>{(result.error||result.retryAfter)&&<ProblemNotice role="status" problem={{summary:result.outcomeUnknown?'结果仍需核查，避免重复提交。':'请核对操作结果。',diagnostic:result.error,retryAfter:result.retryAfter??undefined}}/>}{result.failed?.map((failure,index)=><div key={index}><p>{failure.name?.replace(/^channel:/,'')??failure.label?.replace(/^channel:/,'')??(failure.number?'讨论 #'+failure.number:'操作失败')}：尚未完成。{failure.retryAfter&&/^\d{1,12}$/.test(failure.retryAfter)?' 请至少等待 '+failure.retryAfter+' 秒后再次检查。':''}</p><ProblemDiagnostic diagnostic={failure.error}/></div>)}</div>}
     {snapshot?.state==='sync_branch_missing'&&<p role="alert">项目默认分支不存在。请 <a href={github+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。分支修正前不能开通项目互动。</p>}
     {snapshot?.state==='error'&&<ProblemNotice problem={readProblem('读取项目设置',snapshot)}/>}
     {snapshot&&['source_invalid','source_unlocked'].includes(snapshot.state)&&<div role="alert"><p>{snapshot.state==='source_invalid'?'动态发布位置无法确认。':'动态发布位置尚未满足发布条件。'}请 <a href={github} target="_blank" rel="noreferrer">在 GitHub 检查设置与运营记录</a>，修复后重新读取。</p><ProblemDiagnostic diagnostic={snapshot.error}/></div>}

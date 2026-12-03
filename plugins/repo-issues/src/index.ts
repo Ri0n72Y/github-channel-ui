@@ -2,14 +2,13 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import { repoIssuesApi, type Repo, type Issue, type RepoIssuesApi,
   type RepoLookupError } from './api'
 import { repoAccessReason } from '../../github-access/src/access'
-import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
-import { requestStatus } from '../../shared/src/browser-http'
+import { requestStatus,requestState,parseReadFailureDetails,record,type ReadFailureDetails } from '../../shared/src/browser-http'
 import { parseGitHubRepositoryUrl } from './target.mjs'
 export type { Repo, Issue } from './api'
 
 export interface RepoIssueState {
   readonly repos:readonly Repo[]; readonly selected:string; readonly issues:readonly Issue[];
-  readonly loading:boolean;readonly error:string;readonly errorDetails?:ProblemDetails
+  readonly loading:boolean;readonly error:string;readonly errorDetails?:ReadFailureDetails & {state?:string}
   readonly availability:string;readonly actionUrl:string|null;readonly targetUrl:string
 }
 export interface RepoIssueStore {
@@ -74,7 +73,7 @@ export function createRepoIssuesStore(api:Readonly<RepoIssuesApi>=repoIssuesApi,
       const retain=issue.state!=='project_unavailable'&&sameTarget&&Boolean(snapshot.selected)&&!repoAccessReason(error)&&
         (status===408||status===429||status>=500)
       publish({...snapshot,...(retain?{}:{repos:[],selected:'',issues:[]}),loading:false,
-        errorDetails:problemDetails(error),error:error instanceof Error?error.message:'仓库安装授权核验失败',
+        errorDetails:{...parseReadFailureDetails(record(error)??{}),status,state:requestState(error)},error:error instanceof Error?error.message:'仓库安装授权核验失败',
         availability:retain?'stale':typeof issue.state==='string'&&(issue.state!=='project_unavailable'||status===409)?issue.state:'verification_error',
         actionUrl:typeof issue.actionUrl==='string'?issue.actionUrl:null})
     }
