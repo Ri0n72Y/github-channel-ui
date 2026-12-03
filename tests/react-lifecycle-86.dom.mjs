@@ -1625,7 +1625,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   configText:'# 活动配置\n\ntopic: labourchain\n  # 登记项目说明\nwhitelist: false\n# 横幅说明\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
   defaultBranch:'main',allowedRepositories:[]}
  const image='https://cdn.example.test/render?width=1200#banner'
- const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\n'
+ const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\nfull-description: false\n'
  let nextRead=()=>Promise.resolve(baseline),writes=0,current=baseline
  const refreshes=[]
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
@@ -1679,6 +1679,8 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   const toggle=app.host.querySelector('[role="switch"]')
   await act(async()=>toggle.click());assert.equal(toggle.checked,true);assert.equal(save().disabled,false)
   await act(async()=>toggle.click());assert.equal(toggle.checked,false);assert.equal(save().disabled,true)
+  const full=app.host.querySelector('#topic-config-full-description');assert.equal(full.checked,true)
+  await act(async()=>full.click());assert.equal(full.checked,false);assert.equal(save().disabled,false)
   await act(async()=>input(field(),''));assert.equal(save().disabled,true)
   await act(async()=>input(field(),'edited-topic'))
   await act(async()=>toggle.click());await act(async()=>input(cover,image))
@@ -1694,7 +1696,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   same.resolve(baseline)
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image);assert.equal(app.host.querySelector('#topic-config-full-description').checked,false)
   assert.ok(save().disabled)
   await act(async()=>save().click())
   assert.equal(writes,1)
@@ -1707,14 +1709,14 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   await act(async()=>app.host.querySelector('button[aria-label="重新读取活动配置"]').click())
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image);assert.equal(app.host.querySelector('#topic-config-full-description').checked,false)
   assert.ok(save().disabled)
   nextRead=()=>Promise.resolve({...baseline,headSha:'c'.repeat(40),configSha:'d'.repeat(40),
    configText:'topic: remote-topic\nwhitelist: false\n',config:{topic:'remote-topic',whitelist:false}})
   await act(async()=>recheck().click())
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image);assert.equal(app.host.querySelector('#topic-config-full-description').checked,false)
   assert.equal(save().disabled,false)
   assert.equal(writes,1)
  }finally{await app.close()}

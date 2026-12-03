@@ -28,7 +28,7 @@ export async function checkTopicDomainTypes(
   // @ts-expect-error config YAML does not return a repository.
   config.repository
   type _ProjectResultExact = Expect<Equal<typeof project, { repository: string }>>
-  type _ConfigResultExact = Expect<Equal<typeof config, { topic: string; whitelist: boolean; cover?: string }>>
+  type _ConfigResultExact = Expect<Equal<typeof config, { topic: string; whitelist: boolean; cover?: string; fullDescription?: boolean }>>
   type _DefaultConfigResultExact = Expect<Equal<typeof defaultConfig, typeof config>>
   type _SnapshotConfigExact = Expect<Equal<NonNullable<TopicSnapshot['config']>, typeof config>>
 

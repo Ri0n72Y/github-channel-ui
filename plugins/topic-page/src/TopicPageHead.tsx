@@ -9,7 +9,9 @@ import styles from './topic-page.module.css'
 /** @summary Render a safe compact README and validated configured image URL. */
 export default function TopicPageHead({ snapshot,participation,settingsPath }: { snapshot: TopicSnapshot; participation?:ReactNode;settingsPath?:string }) {
   const { title, description, email, datetime } = readmeFields(snapshot.readme)
+  const fullDescription=snapshot.config?.fullDescription!==false
   const [expanded, setExpanded] = useState(false)
+  const showFull=fullDescription||expanded
   const [failedUrl, setFailedUrl] = useState<string|null>(null)
   const [imageShape,setImageShape]=useState<{url:string;kind:'landscape'|'wide'|'portrait'}|null>(null)
   const cover = safeTopicCoverUrl(snapshot.config?.cover)??(snapshot.effectiveBanner?.state==='configured'&&snapshot.effectiveBanner.source==='venture'?safeTopicCoverUrl(snapshot.effectiveBanner.url):null)
@@ -20,11 +22,11 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
   const [overflow,setOverflow]=useState(true)
   useEffect(()=>{
     setExpanded(false)
-  },[description])
+  },[description,fullDescription])
   useLayoutEffect(()=>{
     const node=descriptionRef.current
     if(!node){setOverflow(false);return}
-    if(expanded)return
+    if(showFull)return
     const measure=()=>setOverflow(node.scrollHeight>node.clientHeight+1)
     measure()
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure)
@@ -32,7 +34,7 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
     if(node.firstElementChild)observer?.observe(node.firstElementChild)
     window.addEventListener('resize',measure)
     return ()=>{observer?.disconnect();window.removeEventListener('resize',measure)}
-  },[description,expanded])
+  },[description,showFull])
   return <header className={styles.headCard}>
     <div className={styles.headLayout} data-cover-shape={coverShape}>
     {showCover && <img key={cover} className={styles.headImage} src={cover}
@@ -51,16 +53,15 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
         <span className={styles.eyebrow}>活动</span>
         <h1>{title}</h1>
       </div>{settingsPath&&<RepositoryLink to={settingsPath} className={styles.headSettings} aria-label="活动设置" title="活动设置"><SettingsIcon/></RepositoryLink>}</div>
-      {description && <div ref={descriptionRef} id={descriptionId} role="region" aria-label="活动简介" className={styles.description} data-collapsed={!expanded}>
-        <SafeMarkdown body={description} compact={!expanded} interactive={expanded||!overflow} preserveHardBreaks/>
+      {description && <div ref={descriptionRef} id={descriptionId} role="region" aria-label="活动简介" className={styles.description} data-collapsed={!showFull}>
+        <SafeMarkdown body={description} compact={!showFull} interactive={showFull||!overflow} preserveHardBreaks/>
       </div>}
       <div className={styles.headActions}>
         {participation}
-        {description&&(overflow||expanded) && <button type="button" className={styles.readmeToggle}
+        {!fullDescription&&description&&(overflow||expanded) && <button type="button" className={styles.readmeToggle}
           aria-expanded={expanded} aria-controls={descriptionId} onClick={() => setExpanded(open => !open)}>
           {expanded ? '收起活动简介' : '展开完整活动简介'}
         </button>}
-        <a href={snapshot.repository.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看</a>
       </div>
       {(email || datetime) && <footer className={styles.headMeta}>
         {email && <span>邮箱：{email}</span>}

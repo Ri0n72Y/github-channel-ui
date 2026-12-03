@@ -68,6 +68,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "feat/project-experience-p1-20261203": false,
       "fix/public-experience-convergence-20261203": false,
       "feat/venture-settings-form-20261203": false,
       "feat/banner-activity-projection-20261203": false,

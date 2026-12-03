@@ -20,10 +20,10 @@ export function safeTopicCoverUrl(value: unknown): string | null
 /** @summary Report the exact validated scalar shape for each YAML document kind. */
 export function parseTopicYaml(source: unknown, kind: 'project'): { repository: string }
 export function parseTopicYaml(source: unknown, kind?: 'config'): {
-  topic: string; whitelist: boolean; cover?: string
+  topic: string; whitelist: boolean; cover?: string; fullDescription?: boolean
 }
 export function parseTopicYaml(source: unknown, kind: 'config' | 'project'):
-  { repository: string } | { topic: string; whitelist: boolean; cover?: string }
+  { repository: string } | { topic: string; whitelist: boolean; cover?: string; fullDescription?: boolean }
 
 export function readmeFields(readme: string): {
   title: string; description: string; email: string; datetime: string

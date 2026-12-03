@@ -37,6 +37,10 @@ export default function TopicConfigEditor({snapshot, draft, authenticated, appAl
         <p className={styles.note}>{form.whitelist?'只展示已登记且符合活动条件的公开项目。':'展示符合活动条件的公开项目。'}</p>
       </div>
       <div className={styles.topicField}>
+        <label className={styles.topicSwitch}><input id="topic-config-full-description" type="checkbox" role="switch" checked={form.fullDescription} disabled={pending}
+          onChange={event=>change({fullDescription:event.target.checked})}/><span className={styles.switchTrack} aria-hidden="true"/><span>完整显示活动简介</span></label>
+      </div>
+      <div className={styles.topicField}>
         <label className={styles.configLabel} htmlFor="topic-config-cover">活动横幅（可选）</label>
         <input id="topic-config-cover" type="url" value={form.cover} maxLength={2048} disabled={pending}
           placeholder="https://example.com/image" aria-invalid={!!form.cover&&!url}

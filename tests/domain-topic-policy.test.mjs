@@ -7,6 +7,11 @@ import { layoutMasonry } from '../plugins/topic-page/src/masonry.mjs'
 test('Topic declaration defaults to a closed whitelist and only an explicit false opens it',()=>{
   assert.deepEqual(parseTopicYaml('topic: Review-Day\n'),{topic:'review-day',whitelist:true})
   assert.deepEqual(parseTopicYaml('topic: Review-Day\nwhitelist: false\n'),{topic:'review-day',whitelist:false})
+  assert.deepEqual(parseTopicYaml('topic: review\nfull-description: false'),{topic:'review',whitelist:true,fullDescription:false})
+  assert.deepEqual(parseTopicYaml('topic: review\nfull-description: true'),{topic:'review',whitelist:true,fullDescription:true})
+  assert.throws(()=>parseTopicYaml('topic: review\nfull-description: yes'))
+  assert.throws(()=>parseTopicYaml('topic: review\nfull-description: false\nfull-description: true'))
+  assert.throws(()=>parseTopicYaml('repository: Collective/Ledger\nfull-description: true','project'))
   assert.deepEqual(parseTopicYaml('repository: Collective/Ledger\n','project'),{repository:'collective/ledger'})
   for(const document of ['topic: review\nwhitelist: yes','topic: review\nwhitelist: false\nwhitelist: true',
     'topic: review\nrepository: collective/ledger','topic: review\nunexpected: x'])
