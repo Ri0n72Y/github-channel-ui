@@ -95,8 +95,9 @@ export async function readVentureUpdates(access,owner,repo,source,{read=readRepo
 }
 
 /** Product-level gate, deliberately separate from raw source parsing and Topic reads. */
-export async function readProjectState(access,owner,repo,{read=readRepo,metadata}={}){
+export async function readProjectState(access,owner,repo,{read=readRepo,metadata,onSource}={}){
   const source=await readVentureSource(access,owner,repo,{read,metadata})
+  onSource?.(source)
   if(source.state!=='ready')return source
   const raw=await read(access,pathFor(owner,repo)+'/issues/'+source.config.updates,true)
   const issue=raw?sourceIssue(raw.data,owner,repo,source.config.updates):null

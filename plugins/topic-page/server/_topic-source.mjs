@@ -3,6 +3,8 @@ import {isGitHubRateLimited,rateLimitHeaders} from '../../github-access/server/_
 import { github, repoPath, publicRepository, TopicFetchError } from './_topic.mjs'
 import { parseTopicYaml, validTopicRepository } from '../src/domain.mjs'
 import { createTopicReadCache } from '../src/topic-read-cache.mjs'
+import {parseVentureConfig,ventureImages,VENTURE_FILE,VENTURE_LIMIT} from '../../repo-home/src/venture-domain.mjs'
+import {readFailureDetails} from '../../github-access/server/_repository-access.mjs'
 
 const SHA = /^[a-f0-9]{40}$/i
 const MAX_YAML = 64 * 1024
@@ -70,7 +72,7 @@ async function rawText(owner,repo,head,path,entry,limit,fetcher,stage) {
   try { return new TextDecoder('utf-8',{fatal:true}).decode(bytes) }
   catch { throw fail('Raw 文件编码无效',422,stage) }
 }
-async function readSource(owner,repo,fetcher,logger,participation=false) {
+async function readSource(owner,repo,fetcher,logger,participation=false,capture) {
   const repository = await publicRepository(owner,repo,{fetcher})
   if(participation&&(!Number.isSafeInteger(repository.id)||repository.id<=0))throw fail('活动来源身份无法确认',502,'repository')
   const branch = repository.default_branch
@@ -120,16 +122,48 @@ async function readSource(owner,repo,fetcher,logger,participation=false) {
     names.push(...results.filter(Boolean))
   }
   const full = repository.full_name
-  return {repository:{owner,name:repo,full_name:full,html_url:'https://github.com/'+full,...(Number.isSafeInteger(repository.id)&&repository.id>0?{id:repository.id}:{})},
+  const snapshot={repository:{owner,name:repo,full_name:full,html_url:'https://github.com/'+full,...(Number.isSafeInteger(repository.id)&&repository.id>0?{id:repository.id}:{})},
     readme,coverUrl:config?.cover ?? null,
     config,configState:config?'ready':'missing',configText,configSha:configEntry?.sha ?? null,
     headSha,defaultBranch:branch,allowedRepositories:[...new Set(names)]}
+  capture?.(snapshot,root.get(VENTURE_FILE))
+  return snapshot
 }
 /** Fresh, fail-closed write evidence; never use the public display cache for authorization. */
 export function readParticipationSource(owner,repo,fetcher=fetch){return readSource(owner,repo,fetcher,console,true)}
 export function createTopicSourceStore({fetcher=fetch,logger=console,now=Date.now}={}) {
   const sources = createTopicReadCache({ttl:300000,limit:16,now})
   const pages = createTopicReadCache({ttl:120000,limit:80,now})
+  // Attach display evidence to the cached base object, never a separately timed cache.
+  const candidates=new WeakMap(),projections=new WeakMap()
+  const snapshotFor=(owner,repo,refresh)=>{
+    const key=keyFor(owner,repo)
+    return sources.get(key,()=>readSource(owner,repo,fetcher,logger,false,(snapshot,entry)=>candidates.set(snapshot,entry)),refresh,()=>pages.invalidate(key))
+  }
+  async function display(owner,repo,refresh){
+    const key=keyFor(owner,repo),snapshot=await snapshotFor(owner,repo,refresh)
+    const ensureCurrent=()=>{if(sources.peek(key)!==snapshot)throw fail('来源快照已失效，请刷新 TopicPage',409,'snapshot')}
+    ensureCurrent()
+    let projection=projections.get(snapshot)
+    if(!projection){
+      projection=(async()=>{
+        if(snapshot.config?.cover)return {state:'configured',source:'topic',url:snapshot.config.cover}
+        const entry=candidates.get(snapshot)
+        if(!entry)return {state:'missing'}
+        try{
+          const text=await rawText(owner,repo,snapshot.headSha,VENTURE_FILE,entry,VENTURE_LIMIT,fetcher,'display')
+          const venture=parseVentureConfig(text,owner,repo)
+          if(venture.state!=='ready')return {state:'unavailable'}
+          const banner=ventureImages(venture.config).banner
+          return banner?{state:'configured',source:'venture',url:banner}:{state:'missing'}
+        }catch(error){return {state:'unavailable',...readFailureDetails(error)}}
+      })()
+      projections.set(snapshot,projection)
+    }
+    const effectiveBanner=await projection
+    ensureCurrent()
+    return {...snapshot,effectiveBanner}
+  }
   function invalidate(owner,repo) {
     if (!validTopicRepository(owner,repo)) return
     const key = keyFor(owner,repo)
@@ -137,11 +171,8 @@ export function createTopicSourceStore({fetcher=fetch,logger=console,now=Date.no
   }
   return Object.freeze({
     invalidate,
-    snapshot(owner,repo,refresh=false) {
-      const key = keyFor(owner,repo)
-      return sources.get(key,()=>readSource(owner,repo,fetcher,logger),refresh,
-        ()=>pages.invalidate(key))
-    },
+    snapshot(owner,repo,refresh=false) {return snapshotFor(owner,repo,refresh)},
+    display,
     isCurrent(owner,repo,snapshot) {
       return sources.peek(keyFor(owner,repo)) === snapshot
     },

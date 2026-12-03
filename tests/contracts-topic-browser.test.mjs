@@ -137,7 +137,7 @@ test('browser API revalidates configured cover and ignores standalone legacy URL
     .getSnapshot(route,signal()),{status:502,stage:'config'})
 })
 
-test('Topic Config verifies capability and actual write outcome and invalidates only the committed source caches',async()=>{
+test('Topic Config verifies capability and actual write outcome and invalidates only the affected source caches for committed or uncertain writes',async()=>{
  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const ready={state:'ready',target:'sample/repo',branch:'main',headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',fileSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',mode:'commit',canSave:true}
  let capability=ready,capabilityStatus=200,capabilityReads=0
@@ -221,11 +221,13 @@ test('Topic Config verifies capability and actual write outcome and invalidates 
   const before=calls.length
   await assert.rejects(save(),expected)
   assert.deepEqual(calls.slice(before),['write'])
+  if(expected.outcomeUnknown)await assert.rejects(api.getProjects(route,1,signal(),0,sample.headSha),{status:409,stage:'snapshot'})
+  else assert.equal((await read(route)).items[0].id,1)
  }
- // Pending/failed/uncertain writes must not evict either cached source.
+ // Unknown outcomes evict only their own source; pending PR and definitive rejection do not.
  assert.equal((await read(route)).items[0].id,1)
  assert.equal((await read(other)).items[0].id,1001)
- assert.deepEqual(calls,['snapshot:repo','projects:repo','snapshot:other','projects:other',...Array(4).fill('write')])
+ assert.deepEqual(calls,['snapshot:repo','projects:repo','snapshot:other','projects:other',...Array(4).fill('write'),'snapshot:repo','projects:repo'])
  reply=()=>Response.json({state:'committed',branch:'main',effective:true,commitSha:'c'.repeat(40)})
  generation=1
  assert.equal((await save()).state,'committed')
@@ -268,4 +270,129 @@ test('participation browser transport accepts only exact receipt and definite re
  }
  response=Response.json(receipt)
  assert.deepEqual(await api.join(route,42,preview,signal()),receipt)
+})
+
+test('base to display upgrades once without changing config fields or replaying source on each viewer',async()=>{
+  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+  const sample=sourceSnapshot(),calls=[]
+  const inherited='https://images.example/banner.png'
+  const api=createTopicPageApi(async url=>{
+    const u=new URL(url,'https://local.test');calls.push(u)
+    return Response.json({...sample,...(u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:inherited}}:{})})
+  })
+  const base=await api.getSnapshot(route,signal())
+  assert.equal(base.effectiveBanner,undefined)
+  const display=await Promise.all([api.getSnapshot(route,signal(),false,true),api.getSnapshot(route,signal(),false,true)])
+  for(const value of display){
+    assert.deepEqual(value.effectiveBanner,{state:'configured',source:'venture',url:inherited})
+    assert.equal(value.config.cover,undefined)
+    assert.equal(value.coverUrl,null)
+  }
+  assert.equal(calls.length,2)
+  assert.equal(calls[1].searchParams.get('view'),'display')
+  assert.equal(await api.getSnapshot(route,signal()),base)
+  await api.getSnapshot(route,signal(),false,true)
+  assert.equal(calls.length,2)
+  api.invalidateSource(route)
+  await api.getSnapshot(route,signal(),false,true)
+  assert.equal(calls.length,3)
+  assert.equal((await api.getSnapshot(route,signal())).effectiveBanner,undefined)
+  assert.equal(calls.length,3)
+  // A display-only request can outlive its base generation. The real browser transport must reject it.
+  for(const transition of ['refresh','write']){
+    const started=refreshGate(),gate=refreshGate(),otherRoute={owner:'sample',repo:'other'}
+    const fresh={...sample,headSha:'e'.repeat(40)},other={...sample,repository:{...sample.repository,name:'other',full_name:'sample/other',html_url:'https://github.com/sample/other'}}
+    const freshBanner='https://images.example/fresh.png',otherBanner='https://images.example/other.png'
+    let generation=0,otherReads=0,searchReads=0
+    const browser=createTopicPageApi(async url=>{
+      const u=new URL(url,'https://local.test'),isOther=u.searchParams.get('repo')==='other',show=u.searchParams.get('view')==='display'
+      if(u.pathname==='/api/topic-projects'){
+        searchReads++
+        return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
+      }
+      assert.equal(u.pathname,'/api/topic-page')
+      if(isOther){otherReads++;return Response.json({...other,...(show?{effectiveBanner:{state:'configured',source:'venture',url:otherBanner}}:{})})}
+      const selected=generation?fresh:sample,urlValue=generation?freshBanner:inherited
+      if(show&&!generation){started.resolve();await gate.promise}
+      return Response.json({...selected,...(show?{effectiveBanner:{state:'configured',source:'venture',url:urlValue}}:{})})
+    })
+    const previous=await browser.getSnapshot(route,signal())
+    await browser.getSnapshot(otherRoute,signal(),false,true)
+    const otherBase=await browser.getSnapshot(otherRoute,signal()),beforeOther=otherReads
+    const stale=browser.getSnapshot(route,signal(),false,true),rejected=assert.rejects(stale,{status:409,stage:'snapshot'})
+    await started.promise
+    try{
+      assert.equal(await browser.getSnapshot(route,signal()),previous)
+      await browser.getProjects(route,1,signal(),0,previous.headSha);assert.equal(searchReads,1)
+      generation=1
+      if(transition==='write'){
+        const {createRepoConfigApi}=await vite.ssrLoadModule('/plugins/repo-config/src/service.ts')
+        const invalidations=[],requests=[]
+        let reply=()=>Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/repo/pull/88'})
+        const configApi=createRepoConfigApi(async(url,init)=>{
+          requests.push(JSON.parse(init.body));assert.equal(url,'/api/repo-config');assert.equal(init.method,'POST');return reply()
+        },(owner,repo)=>{invalidations.push([owner,repo]);browser.invalidateSource({owner,repo})})
+        const context={actorId:42,branch:'main',expectedHeadSha:sample.headSha,expectedFileSha:sample.configSha}
+        const save=()=>configApi.save('sample','repo','version: 1\nupdates: 12\nteam: []\n',sample.headSha,sample.configSha,signal(),context)
+        assert.equal((await save()).state,'awaiting_pr_merge');assert.deepEqual(invalidations,[])
+        reply=()=>Response.json({state:'rejected',error:'verified rejection',outcomeUnknown:false},{status:409})
+        await assert.rejects(save(),{outcomeUnknown:false});assert.deepEqual(invalidations,[])
+        assert.equal(await browser.getSnapshot(route,signal()),previous)
+        reply=()=>Response.json({state:'sync_pending',commitSha:'c'.repeat(40),fileSha:'d'.repeat(40)})
+        assert.equal((await save()).state,'sync_pending');assert.deepEqual(invalidations,[['sample','repo']])
+        await assert.rejects(browser.getProjects(route,1,signal(),0,previous.headSha),{status:409,stage:'snapshot'})
+        await browser.getSnapshot(route,signal())
+        reply=()=>Response.json({state:'partial_failure',error:'unknown',outcomeUnknown:true})
+        assert.equal((await save()).outcomeUnknown,true)
+        assert.deepEqual(invalidations,[['sample','repo'],['sample','repo']])
+        await browser.getSnapshot(route,signal())
+        reply=()=>{throw Error('connection lost')}
+        await assert.rejects(save(),{outcomeUnknown:true})
+        assert.deepEqual(invalidations,Array(3).fill(['sample','repo']))
+        assert.equal(requests.length,5);assert.ok(requests.every(x=>x.owner==='sample'&&x.repo==='repo'&&x.action==='save_config'))
+      }
+      const next=await browser.getSnapshot(route,signal(),transition==='refresh',true)
+      assert.equal(next.headSha,fresh.headSha);assert.equal(next.effectiveBanner.url,freshBanner)
+      assert.equal(await browser.getSnapshot(otherRoute,signal()),otherBase)
+      assert.equal((await browser.getSnapshot(otherRoute,signal(),false,true)).effectiveBanner.url,otherBanner)
+      assert.equal(otherReads,beforeOther)
+    }finally{gate.resolve()}
+    await rejected
+    assert.equal((await browser.getSnapshot(route,signal(),false,true)).effectiveBanner.url,freshBanner)
+    assert.equal((await browser.getSnapshot(route,signal())).effectiveBanner,undefined)
+  }
+
+  // Exercise the actual Home HTTP decoder: preserve ordinary data and reject contradictory projections.
+  const {createRepoHomeApi}=await vite.ssrLoadModule('/plugins/repo-home/src/service.ts')
+  const identity={repositoryId:50,fullName:'sample/repo',branch:'main',headSha:sample.headSha}
+  const local='https://images.example/local.png',portrait='https://images.example/portrait.png'
+  const home={repository:{id:50,full_name:'sample/repo',name:'repo',description:'project',html_url:'https://github.com/sample/repo',default_branch:'main'},branch:'main',
+    readme:{state:'ready',content:'# Project',path:'README.md'},team:{state:'empty',members:[]},
+    venture:{state:'ready',version:2,branch:'main',headSha:sample.headSha,fileSha:sample.configSha,updates:12},
+    activity:{...identity,state:'available',configSha:'c'.repeat(40)},
+    effectiveBanner:{...identity,state:'configured',source:'topic',configurationState:'ready',url:inherited}}
+  for(const [venture,activity,projection,expected,expectedActivity] of [
+    [{}, {}, {},'topic','available'],
+    [{cover:portrait}, {}, {},'topic','available'],
+    [{banner:'javascript:alert(1)'}, {}, {},undefined,'available'],
+    [{banner:null}, {}, {},undefined,'available'],
+    [{banner:local}, {}, {},undefined,'available'],
+    [{banner:local}, {}, {source:'venture',url:local},'venture','available'],
+    [{}, {state:['available']}, {},undefined,'unknown'],
+    [{}, {repositoryId:51}, {},undefined,'unknown'],
+    [{}, {headSha:'f'.repeat(40)}, {},undefined,'unknown'],
+    [{}, {}, {fullName:'sample/other'},undefined,'available'],
+    [{version:1,cover:local}, {}, {},undefined,'available'],
+    [{}, {}, {state:'missing',url:undefined,source:undefined},undefined,'available']
+  ]){
+    const wire={...home,venture:{...home.venture,...venture},activity:{...home.activity,...activity},effectiveBanner:{...home.effectiveBanner,...projection}}
+    let reads=0
+    const api=createRepoHomeApi(async url=>{reads++;assert.equal(new URL(url,'https://local.test').pathname,'/api/repo-home');return Response.json(wire)})
+    const value=await api.getHome('sample','repo','main',signal())
+    assert.equal(value.activity.state,expectedActivity)
+    assert.equal(value.effectiveBanner.source,expected)
+    assert.equal(value.venture.state,'ready');assert.equal(value.readme.content,'# Project')
+    if(venture.banner===local||venture.cover===local)assert.equal(value.venture.banner,local)
+    assert.equal(reads,1)
+  }
 })

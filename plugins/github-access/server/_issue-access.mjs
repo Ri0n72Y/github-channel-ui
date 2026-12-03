@@ -101,7 +101,8 @@ export function readAuthorizationHeaders(access, path) {
   try { branchAllowed = Boolean(branchMatch && validBranch(decodeURIComponent(branchMatch[1]))) }
   catch { /* Invalid percent encoding is not an allowed resource. */ }
   const allowed = suffix === '' || suffix === '/readme' || suffix === '/issues' ||
-    suffix === '/labels' || branchAllowed ||
+    suffix === '/labels' || branchAllowed || /^\/git\/trees\/[a-f0-9]{40}$/i.test(suffix || '') ||
+    suffix === '/contents/README.md' && /^[a-f0-9]{40}$/i.test(uri.searchParams.get('ref')||'') ||
     suffix === '/contents/team-member.json' || suffix === '/contents/labourchain.config.yaml' ||
     suffix === '/contents/venture.config.yaml' || suffix === '/contents/topics.config.yaml' ||
     /^\/issues\/[1-9]\d*(?:\/comments)?$/.test(suffix || '')

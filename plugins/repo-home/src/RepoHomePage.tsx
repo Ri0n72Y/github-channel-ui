@@ -10,7 +10,7 @@ import { parseGitHubRepositoryUrl } from '../../repo-issues/src/target.mjs'
 import RepoAccessNotice, { RepositoryReadNotice } from '../../github-access/src/RepoAccessNotice'
 import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState } from 'react'
-import { useLocation,useParams } from 'react-router'
+import { Link as TopicLink,useLocation,useParams } from 'react-router'
 import { SafeMarkdown } from './SafeMarkdown'
 import {summarizeReadme} from './domain.mjs'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
@@ -113,7 +113,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   useEffect(()=>{
     const abort=new AbortController();setFeed(null);setFeedLoading(true);setFeedError('')
     if(!projectReady){setFeedLoading(false);return()=>abort.abort()}
-    if(data?.readme.status===429&&manualFeedScope.current!==scope){
+    if((data?.readme.status===429||data?.activity?.status===429)&&manualFeedScope.current!==scope){
       setFeedLoading(false);setFeedError('GitHub API 已限流；请在限制解除后重新读取运营动态。');return()=>abort.abort()
     }
     void api.getFeed(owner,repo,1,abort.signal).then(result=>{
@@ -121,11 +121,12 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
     }).catch(e=>{if(!abort.signal.aborted){observe('feed',undefined);setFeedError(errorText(e));if((e as {state?:string;status?:number})?.state==='project_unavailable'&&(e as {status?:number}).status===409)setLoaded(previous=>previous?.scope===scope?{scope,data:{...previous.data,repositoryAccess:previous.data.repositoryAccess,venture:{state:'error',branch:previous.data.repository.default_branch,error:'项目互动状态已变化，请重新读取。',status:409},team:{state:'missing',members:[]}}}:previous)}})
       .finally(()=>{if(!abort.signal.aborted)setFeedLoading(false)})
     return()=>abort.abort()
-  },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,data?.readme.status,observe])
+  },[api,owner,repo,scope,feedRevision,projectReady,data?.venture?.headSha,data?.readme.status,data?.activity?.status,observe])
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
-  const cover=projectReady&&data?safeRepoTitleCover(data.venture?.banner??coverUrl,owner,repo):null
+  const cover=data?safeRepoTitleCover(data.effectiveBanner?.state==='configured'?data.effectiveBanner.url:projectReady?data.venture?.banner??coverUrl:undefined,owner,repo):null
+  const activityPath=data?.activity?.state==='available'?resourcePath(owner,repo,'topic'):null
   const intro=data?.readme.state==='ready'&&typeof data.readme.content==='string'?summarizeReadme(data.readme.content,data.repository.name)||data.repository.description:data?.repository.description
   const initializePath=admin&&data?.venture?.state==='config_missing'?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
@@ -158,11 +159,13 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
       {data&&!projectReady&&<>
         <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
+          {cover&&<TitleCover key={cover} url={cover}/>}
           <header className={styles.titleContent}>
             <div className={styles.titleIdentity}><div className={styles.identityCopy}>
               <h1>{data.repository.name}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
+            {activityPath&&<div className={styles.titleActions}><TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink></div>}
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
@@ -188,6 +191,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
+              {activityPath&&<TopicLink className={styles.primaryLink} to={activityPath}>查看活动</TopicLink>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>

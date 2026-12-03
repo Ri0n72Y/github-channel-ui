@@ -350,7 +350,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
   coverUrl:banner,config:{topic:'activity',whitelist:false,cover:banner},configState:'ready',configText:'topic: activity\nwhitelist: false\ncover: '+banner+'\n',
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
- let checks=0,actor=null,installation='unknown',capability='denied',sourceError=false,noCover=false
+ let checks=0,actor=null,installation='unknown',capability='denied',sourceError=false,noCover=false,inherited=false
  const reads=[]
  const makeApi=()=>createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
@@ -361,7 +361,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
    return Response.json(body)
   }
   assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
-  if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n'}:snapshot)
+  if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n',...(inherited&&u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:banner}}:{})}:snapshot)
   if(u.pathname==='/api/topic-projects'){
    assert.equal(u.searchParams.get('head'),snapshot.headSha)
    return Response.json({page:1,offset:0,perPage:100,totalCount:0,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[]})
@@ -452,11 +452,11 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from authorized settings')
   assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor()
   // Fresh settings entries must have a real destination, independent of history or permission.
-  for(const variant of ['anonymous','denied','error']){
-   await view.close();await runtime.dispose();actor=variant==='anonymous'?null:1;installation=actor?'installed':'unknown';capability='denied';sourceError=variant==='error';noCover=variant==='anonymous'
+  for(const variant of ['anonymous','denied','error','inherited']){
+   await view.close();await runtime.dispose();actor=['anonymous','inherited'].includes(variant)?null:1;installation=actor?'installed':'unknown';capability='denied';sourceError=variant==='error';inherited=variant==='inherited';noCover=variant==='anonymous'||inherited
    runtime=await makeRuntime();const initial=reads.length,initialChecks=checks
    view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/config/topic']},h(App,{ui:runtime.ui})))
-   await expectLoaded(view.host,variant==='error'?/受控活动读取失败/:variant==='anonymous'?/登录 GitHub 后核验/:/检查活动管理权限/,'direct settings '+variant)
+   await expectLoaded(view.host,variant==='error'?/受控活动读取失败/:!actor?/登录 GitHub 后核验/:/检查活动管理权限/,'direct settings '+variant)
    assert.equal(checks,initialChecks);noEditor()
    assert.equal(reads.slice(initial).filter(p=>p==='/api/topic-page').length,1)
    assert.equal(reads.slice(initial).filter(p=>p==='/api/topic-projects').length,0)
@@ -474,6 +474,11 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
    sourceError=false
    await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from direct settings '+variant)
    assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor();assertParticipation()
+   if(inherited){
+    const inheritedImage=view.host.querySelector('img[src="'+banner+'"]');assert.ok(inheritedImage)
+    const beforeError=reads.length;await act(async()=>inheritedImage.dispatchEvent(new Event('error')))
+    assert.equal(reads.length,beforeError)
+   }
    if(noCover){assert.equal(view.host.querySelector('img[src="'+banner+'"]'),null);assert.equal(view.host.querySelector('[data-cover-shape]').getAttribute('data-cover-shape'),'none')}
   }
  }finally{await view.close();await runtime.dispose()}
@@ -1164,7 +1169,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
 test('formal resource routes perform one verified first read; anonymous or blocked users do not fan out write-specific requests',async()=>{
  const {startRuntime}=await vite.ssrLoadModule('/apps/playground/src/runtime.tsx')
  const previous=globalThis.fetch,requests=[]
- let status='anonymous',access='installed',failure='',runtime,view
+ let status='anonymous',access='installed',failure='',runtime,view,homeCover=true
  const owner='sample',repo='repo'
  const reply=(body,http=200,headers={})=>Response.json(body,{status:http,headers:{'X-LabourChain-Repository-Access':access,...headers}})
  const issue={number:1,title:'Combined issue title',body:'Body',state:'open',labels:[],comments:2,html_url:'https://github.com/sample/repo/issues/1',user:{login:'writer'}}
@@ -1187,7 +1192,10 @@ test('formal resource routes perform one verified first read; anonymous or block
   if(path==='/api/repo-channels'&&url.searchParams.get('view')==='ready')return reply({readiness,state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),channels:[{label:'channel:review',name:'review',labelReady:true,issue:{number:1,title:'Combined issue title',createdAt:'2026-11-17T00:00:00Z',comments:2,author:'writer'}}]})
   if(path==='/api/repo-home'&&url.searchParams.get('view')==='readiness')return reply({readiness})
   if(path==='/api/repo-home'&&url.searchParams.get('view')==='members')return reply({readiness,team:{state:'ready',members:[{id:'member-1',name:'Narrow team member'}]}})
-  if(path==='/api/repo-home'&&!url.searchParams.has('view'))return reply({...projectData(owner,repo),venture:{...projectData(owner,repo).venture,state:'config_missing'}})
+  if(path==='/api/repo-home'&&!url.searchParams.has('view')){
+   const data=projectData(owner,repo),identity={repositoryId:50,fullName:owner+'/'+repo,branch:'main',headSha:data.venture.headSha}
+   return reply({...data,repository:{...data.repository,id:50},venture:{...data.venture,state:'config_missing'},activity:{...identity,state:'available',configSha:'c'.repeat(40)},effectiveBanner:homeCover?{...identity,state:'configured',source:'topic',configurationState:'config_missing',url:'https://images.example/activity.png'}:{...identity,state:'missing'}})
+  }
   throw Error('Unexpected business request '+path+url.search)
  }
  const business=()=>requests.filter(x=>!x.startsWith('/api/github-session'))
@@ -1250,6 +1258,20 @@ test('formal resource routes perform one verified first read; anonymous or block
    await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
   }finally{Date.now=clock}
   assert.ok(business().some(x=>x.startsWith('/api/repo-home?')&&!x.includes('view=')))
+  await open('/sample/repo',/查看活动/)
+  assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]')?.textContent,'查看活动')
+  const activityBanner=view.host.querySelector('img[src="https://images.example/activity.png"]');assert.ok(activityBanner)
+  assert.equal(view.host.querySelector('a[href="/sample/repo/channels"]'),null)
+  const firstHomeReads=business()
+  assert.deepEqual(firstHomeReads,['/api/repo-home?owner=sample&repo=repo'])
+  const beforeImageFailure=firstHomeReads.length
+  await act(async()=>activityBanner.dispatchEvent(new Event('error')))
+  assert.equal(view.host.querySelector('img[src="https://images.example/activity.png"]'),null)
+  assert.equal(business().length,beforeImageFailure)
+  homeCover=false;await open('/sample/repo',/查看活动/)
+  assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]')?.textContent,'查看活动')
+  assert.equal(view.host.querySelector('img[src="https://images.example/activity.png"]'),null)
+  assert.deepEqual(business(),firstHomeReads)
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
 

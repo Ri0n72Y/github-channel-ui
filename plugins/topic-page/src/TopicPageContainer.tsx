@@ -189,7 +189,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     void (async () => {
       let meta: TopicSnapshot | null = null
       try {
-        meta = await api.getSnapshot({ owner, repo }, abort.signal, revision > 0)
+        meta = await api.getSnapshot({ owner, repo }, abort.signal, revision > 0,!configOnly)
         if (abort.signal.aborted) return
         snapshotRevision.current=revision
         setState(prev => ({ ...prev, snapshot: meta }))
