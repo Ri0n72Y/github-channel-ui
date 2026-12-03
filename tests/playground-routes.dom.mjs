@@ -109,7 +109,7 @@ const expected = {
   'repository-create':['/repository-create'],
 }
 const visible = {
-  'repo-panel': /LabourChain/,
+  'repo-panel': /全部讨论/,
   'repo-home': /repo|项目主页/i,
   'repo-config': /项目设置|项目互动设置/,
   'issue-detail': /受控 Issue|Issue #1|Issue 详情/,
