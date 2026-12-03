@@ -1256,6 +1256,7 @@ test('formal resource routes perform one verified first read; anonymous or block
    await expectLoaded(view.host,/暂无项目说明/,'explicit unavailable home')
   }finally{Date.now=clock}
   assert.ok(business().some(x=>x.startsWith('/api/repo-home?')&&!x.includes('view=')))
+  await open('/sample/repo',/查看活动/)
   assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]')?.textContent,'查看活动')
   const activityBanner=view.host.querySelector('img[src="https://images.example/activity.png"]');assert.ok(activityBanner)
   assert.equal(view.host.querySelector('a[href="/sample/repo/channels"]'),null)
