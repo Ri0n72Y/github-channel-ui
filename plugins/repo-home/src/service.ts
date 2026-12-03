@@ -98,12 +98,15 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   if(typeof v.state!=='string'||!validCreationBranch(v.branch)||v.branch!==repo.default_branch)throw repoHomeError('Venture 来源无效',502)
   const venture:NonNullable<RepoHomeData['venture']>={state:v.state,branch:v.branch,...parseReadFailureDetails(v),
     ...(v.state!=='sync_branch_missing'&&typeof v.headSha==='string'&&/^[a-f0-9]{40}$/i.test(v.headSha)?{headSha:v.headSha}:{})}
+  // Keep field presence separate from URL validation: invalid is not missing.
+  const rawBanner=v.banner!==undefined?v.banner:v.version!==2?v.cover:undefined
+  const localBanner=safeVentureCover(rawBanner,owner,name)
   if(v.state==='ready'){
     if(typeof v.headSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.headSha)||typeof v.fileSha!=='string'||! /^[a-f0-9]{40}$/i.test(v.fileSha)||typeof v.updates!=='number'||!Number.isSafeInteger(v.updates)||v.updates<1)throw repoHomeError('Venture 版本无效',502)
     if(v.version!==undefined&&v.version!==1&&v.version!==2)throw repoHomeError('Venture 版本无效',502)
     Object.assign(venture,{headSha:v.headSha,fileSha:v.fileSha,updates:v.updates,version:v.version??1,
       description:typeof v.description==='string'?v.description:undefined,
-      banner:safeVentureCover(v.banner??(v.version===undefined?v.cover:undefined),owner,name)??undefined,
+      banner:localBanner??undefined,
       cover:v.version===2?safeVentureCover(v.cover,owner,name)??undefined:undefined})
   }
   if (!['ready','missing','branch_missing','error'].includes(String(readme.state))) {
@@ -112,10 +115,10 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   if(typeof repo.full_name!=='string'||repo.full_name.toLowerCase()!==(owner+'/'+name).toLowerCase())throw repoHomeError('项目身份未确认',502)
   const identity=(item:Record<string,unknown>|null)=>!!item&&typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0&&item.repositoryId===repo.id&&typeof item.fullName==='string'&&item.fullName.toLowerCase()===String(repo.full_name).toLowerCase()&&item.branch===venture.branch&&!!venture.headSha&&item.headSha===venture.headSha
   const a=record(body.activity),b=record(body.effectiveBanner)
-  const activity:RepoHomeData['activity']=a?{state:identity(a)&&['available','missing','invalid'].includes(String(a.state))&&(a.state!=='available'||typeof a.configSha==='string'&&/^[a-f0-9]{40}$/i.test(a.configSha))?a.state as 'available'|'missing'|'invalid':'unknown',...parseReadFailureDetails(a)}:undefined
+  const activity:RepoHomeData['activity']=a?{state:identity(a)&&typeof a.state==='string'&&['available','missing','invalid'].includes(a.state)&&(a.state!=='available'||typeof a.configSha==='string'&&/^[a-f0-9]{40}$/i.test(a.configSha))?a.state as 'available'|'missing'|'invalid':'unknown',...parseReadFailureDetails(a)}:undefined
   const url=safeVentureCover(b?.url,owner,name)
   const configurationMatches=b?.configurationState==='ready'&&['ready','source_invalid','source_unlocked','error'].includes(venture.state)||b?.configurationState==='config_missing'&&venture.state==='config_missing'
-  const effectiveBanner:RepoHomeData['effectiveBanner']=b?identity(b)&&configurationMatches&&b.state==='configured'&&url&&((b.source==='venture'&&b.configurationState==='ready'&&(venture.state!=='ready'||venture.banner===url))||(b.source==='topic'&&activity?.state==='available'&&!venture.banner))?{state:'configured',source:b.source as 'venture'|'topic',url}:{state:'unavailable'}:undefined
+  const effectiveBanner:RepoHomeData['effectiveBanner']=b?identity(b)&&configurationMatches&&b.state==='configured'&&url&&((b.source==='venture'&&b.configurationState==='ready'&&(rawBanner===undefined?venture.state!=='ready':localBanner===url))||(b.source==='topic'&&activity?.state==='available'&&rawBanner===undefined))?{state:'configured',source:b.source as 'venture'|'topic',url}:{state:'unavailable'}:undefined
   return {
     ...(activity?{activity}:{}),...(effectiveBanner?{effectiveBanner}:{}),
     repository: {

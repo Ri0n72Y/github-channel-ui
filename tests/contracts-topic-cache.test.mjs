@@ -250,4 +250,40 @@ test('display-only Venture fallback shares the source generation and never reads
     assert.equal(body.effectiveBanner.status,status)
     assert.equal(body.configState,'ready')
   }
+  for(const transition of ['refresh','invalidate']){
+    const started=deferred(),gate=deferred(),freshBanner='https://images.example/fresh.png',otherBanner='https://images.example/other.png'
+    const config='topic: labourchain\nwhitelist: false\n',freshHead='e'.repeat(40)
+    const old=topicReadFixture({projects:null,config,venture:v1,intercept:async u=>{
+      if(u.hostname==='raw.githubusercontent.com'&&u.pathname.endsWith('/venture.config.yaml')){started.resolve();await gate.promise}
+    }})
+    const fresh=topicReadFixture({head:freshHead,projects:null,config,venture:v1.replace(banner,freshBanner)})
+    const other=topicReadFixture({repo:'other',projects:null,config,venture:v1.replace(banner,otherBanner)})
+    let active=old
+    const e=endpoints({fetcher:(url,init)=>{const path=new URL(url).pathname;return (path.includes('/sample/other')?other:active).fetcher(url,init)}})
+    const base=await e.store.snapshot('sample','repo'),otherBase=await e.store.snapshot('sample','other')
+    const otherURL=source.replace('repo=repo','repo=other')+'&view=display'
+    assert.equal((await (await get(e.meta,otherURL)).json()).effectiveBanner.url,otherBanner)
+    const beforeOther=other.calls.length
+    const oldDisplay=get(e.meta,source+'&view=display')
+    await started.promise
+    try{
+      assert.equal(await e.store.snapshot('sample','repo'),base)
+      const page=await get(e.list,projects);assert.equal(page.status,200)
+      assert.equal((await (await get(e.meta,source)).json()).effectiveBanner,undefined)
+      active=fresh
+      if(transition==='invalidate')e.store.invalidate('sample','repo')
+      const next=await get(e.meta,source+'&view=display'+(transition==='refresh'?'&refresh=1':''))
+      assert.equal(next.status,200);assert.equal((await next.json()).effectiveBanner.url,freshBanner)
+      assert.equal((await e.store.snapshot('sample','repo')).headSha,freshHead)
+      assert.equal(e.store.isCurrent('sample','repo',base),false)
+      assert.equal(await e.store.snapshot('sample','other'),otherBase)
+      assert.equal((await (await get(e.meta,otherURL)).json()).effectiveBanner.url,otherBanner)
+      assert.equal(other.calls.length,beforeOther)
+    }finally{gate.resolve()}
+    const stale=await oldDisplay;assert.equal(stale.status,409);assert.equal((await stale.json()).stage,'snapshot')
+    assert.equal((await (await get(e.meta,source+'&view=display')).json()).effectiveBanner.url,freshBanner)
+    assert.equal((await (await get(e.meta,source)).json()).effectiveBanner,undefined)
+    assert.deepEqual(counts(old.calls),[3,3,1])
+    assert.deepEqual(counts(fresh.calls),[3,3,0])
+  }
 })

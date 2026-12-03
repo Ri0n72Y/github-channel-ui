@@ -253,27 +253,29 @@ test('Config registered route isolates draft and late write result between repos
   let view
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
-    await expectLoaded(view.host,/提交设置/,'alpha editor')
-    const field=view.host.querySelector('textarea')
-    const draft=field.value+'\n# alpha-only edit'
+    await expectLoaded(view.host,/保存设置/,'alpha editor')
+    const field=view.host.querySelector('#venture-description')
+    const draft='alpha-only edit'
     await act(async()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,draft)
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
-    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='提交设置')
+    const submit=[...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存设置')
     assert.ok(submit&&!submit.disabled)
     await act(async()=>submit.click())
     assert.equal(writes.length,1)
-    assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:draft,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
+    const {parseVentureConfig}=await vite.ssrLoadModule('/plugins/repo-home/src/venture-domain.mjs')
+    assert.deepEqual(parseVentureConfig(writes[0].body.content,'sample','alpha').config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},description:draft})
+    assert.deepEqual(writes[0].body,{action:'save_config',owner:'sample',repo:'alpha',branch:'main',actorId:123,confirmed:true,content:writes[0].body.content,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)})
     assert.equal(writes[0].write,'1')
     await act(async()=>view.host.querySelector('#target-nav').click())
-    await expectLoaded(view.host,/提交设置/,'beta editor')
+    await expectLoaded(view.host,/保存设置/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
-    assert.equal(view.host.querySelector('textarea').value,betaText)
+    assert.equal(view.host.querySelector('#venture-description').value,'');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))
-    assert.equal(view.host.querySelector('textarea').value,betaText)
+    assert.equal(view.host.querySelector('#venture-description').value,'');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     assert.equal(view.host.querySelector('a[href="https://github.com/sample/alpha/pull/88"]'),null)
-    assert.doesNotMatch(view.host.textContent,/等待 GitHub 审核与合并/)
+    assert.doesNotMatch(view.host.textContent,/等待合并后生效/)
     assert.equal(writes.length,1)
     assert.ok(reads.some(x=>x[1]==='alpha')&&reads.some(x=>x[1]==='beta'));assert.ok(reads.every(x=>x[0]==='sample'&&['alpha','beta'].includes(x[1])))
     assert.deepEqual(unexpected,[])
@@ -885,7 +887,7 @@ test('registered configuration routes keep real parent links and local read reco
   for(const owner of ['topic','ToPiC']){
    for(const [kind,current,loaded] of [
     ['labourchain','劳动协作',/现有配置：已配置/],
-    ['venture','项目互动',/查看技术详情/],
+    ['venture','项目互动',/项目资料/],
     ['topic','活动设置',/登录 GitHub 后核验活动管理权限/],
    ]){
     const project='/'+owner+'/demo'
@@ -1167,7 +1169,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
 test('formal resource routes perform one verified first read; anonymous or blocked users do not fan out write-specific requests',async()=>{
  const {startRuntime}=await vite.ssrLoadModule('/apps/playground/src/runtime.tsx')
  const previous=globalThis.fetch,requests=[]
- let status='anonymous',access='installed',failure='',runtime,view
+ let status='anonymous',access='installed',failure='',runtime,view,homeCover=true
  const owner='sample',repo='repo'
  const reply=(body,http=200,headers={})=>Response.json(body,{status:http,headers:{'X-LabourChain-Repository-Access':access,...headers}})
  const issue={number:1,title:'Combined issue title',body:'Body',state:'open',labels:[],comments:2,html_url:'https://github.com/sample/repo/issues/1',user:{login:'writer'}}
@@ -1192,7 +1194,7 @@ test('formal resource routes perform one verified first read; anonymous or block
   if(path==='/api/repo-home'&&url.searchParams.get('view')==='members')return reply({readiness,team:{state:'ready',members:[{id:'member-1',name:'Narrow team member'}]}})
   if(path==='/api/repo-home'&&!url.searchParams.has('view')){
    const data=projectData(owner,repo),identity={repositoryId:50,fullName:owner+'/'+repo,branch:'main',headSha:data.venture.headSha}
-   return reply({...data,repository:{...data.repository,id:50},venture:{...data.venture,state:'config_missing'},activity:{...identity,state:'available',configSha:'c'.repeat(40)},effectiveBanner:{...identity,state:'configured',source:'topic',configurationState:'config_missing',url:'https://images.example/activity.png'}})
+   return reply({...data,repository:{...data.repository,id:50},venture:{...data.venture,state:'config_missing'},activity:{...identity,state:'available',configSha:'c'.repeat(40)},effectiveBanner:homeCover?{...identity,state:'configured',source:'topic',configurationState:'config_missing',url:'https://images.example/activity.png'}:{...identity,state:'missing'}})
   }
   throw Error('Unexpected business request '+path+url.search)
  }
@@ -1264,6 +1266,10 @@ test('formal resource routes perform one verified first read; anonymous or block
   await act(async()=>activityBanner.dispatchEvent(new Event('error')))
   assert.equal(view.host.querySelector('img[src="https://images.example/activity.png"]'),null)
   assert.equal(business().length,beforeImageFailure)
+  homeCover=false;await open('/sample/repo',/查看活动/)
+  assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]')?.textContent,'查看活动')
+  assert.equal(view.host.querySelector('img[src="https://images.example/activity.png"]'),null)
+  assert.deepEqual(business(),['/api/repo-home?owner=sample&repo=repo&branch=main'])
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
 

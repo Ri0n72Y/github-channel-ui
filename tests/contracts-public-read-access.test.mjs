@@ -586,4 +586,39 @@ test('home activity proof stays on the default HEAD and adds at most three same-
       assert.ok(mock.calls.every(c=>c.method==='GET'))
     })
   }
+  // The original configuration read is reused; only a proven regular blob permits inheritance.
+  const portrait='https://images.example/portrait.png',local='https://images.example/local.png'
+  const v2='version: 2\nupdates: 12\nteam: []\ncover: '+portrait+'\n'
+  const own=v2+'banner: '+local+'\n',invalid=v2+'banner: javascript:alert(1)\n'
+  const noCover='topic: labourchain\n'
+  for(const [venture,entryPatch,topicText,expected,expectedSource] of [
+    [v2,{},topic,'configured','topic'],
+    [own,{mode:'120000'},topic,'configured','venture'],
+    [v2,{mode:'120000'},topic,'unavailable'],
+    [v2,{type:'tree'},topic,'unavailable'],
+    [v2,{size:Buffer.byteLength(v2)+1},topic,'unavailable'],
+    [v2,{sha:'1'.repeat(40)},topic,'unavailable'],
+    [v2,null,topic,'unavailable'],
+    [invalid,{},topic,'unavailable'],
+    [v2,{},noCover,'missing']
+  ]){
+    const entries=[entry('topics.config.yaml',topicText),valid[1],...(entryPatch===null?[]:[{...entry('venture.config.yaml',venture),...entryPatch}])]
+    const mock=fakeGitHub({missingInstallation:true,branchResponse,ventureResponse:reply(200,file('venture.config.yaml',venture)),
+      readmeResponse:reply(200,file('README.md',readme)),topicResponse:reply(200,file('topics.config.yaml',topicText)),
+      treeResponse:reply(200,{sha:tree,truncated:false,tree:entries})})
+    await visitor(mock,async()=>{
+      const res=await get(repoHome,'/api/repo-home'+target)
+      assert.equal(res.status,200)
+      const body=await res.json()
+      assert.equal(body.venture.state,venture===invalid?'invalid_config':'ready')
+      assert.equal(body.readme.content,readme)
+      assert.equal(body.activity.state,'available')
+      assert.equal(body.effectiveBanner.state,expected)
+      assert.equal(body.effectiveBanner.source,expectedSource)
+      if(expectedSource)assert.equal(body.effectiveBanner.url,expectedSource==='topic'?banner:local)
+      assert.equal(mock.calls.filter(c=>c.path.endsWith('/contents/venture.config.yaml')).length,1)
+      assert.equal(mock.calls.filter(c=>c.path.includes('/git/trees/')||c.path.endsWith('/contents/topics.config.yaml')||c.path.endsWith('/contents/README.md')).length,2)
+      assert.ok(mock.calls.every(c=>c.method==='GET'))
+    })
+  }
 })
