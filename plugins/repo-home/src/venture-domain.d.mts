@@ -16,6 +16,7 @@ export function updateVentureImageDraft(text:string,owner:string,repo:string,fie
 export type VentureConfigParsed={state:'ready';config:VentureConfig;team:TeamState;namespaces:{channel?:string[]}}|{state:'config_missing'}|{state:'invalid_config';error:string}
 export function safeVentureCover(value:unknown,owner:string,repo:string):string|null
 export function validVentureDisplayName(value:unknown):value is string
+export function validVentureDescriptionChange(value:unknown,previous?:string):boolean
 export function validateVentureConfig(data:unknown,owner:string,repo:string):Extract<VentureConfigParsed,{state:'ready'}>
 export function parseVentureConfig(text:string|null,owner:string,repo:string):VentureConfigParsed
 export function serializeVentureConfig(data:VentureConfig,owner:string,repo:string):string

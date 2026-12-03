@@ -4198,23 +4198,27 @@ test('Profile and README saves are independent and an uncertain README remains l
  async function click(label){const el=button(label);assert.ok(el&&!el.disabled,label);await act(async()=>el.click())}
  try{
   await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  const intro=field('profile-description'),details=field('profile-readme'),cover=field('venture-image-cover'),banner=field('venture-image-banner')
+  assert.equal(intro.tagName,'INPUT');assert.ok(intro.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING);assert.ok(details.compareDocumentPosition(cover)&Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.ok(banner.closest('details'));assert.equal(banner.closest('details').open,false);assert.equal(cover.closest('details'),null)
+  assert.equal(app.host.querySelectorAll('#venture-image-cover').length,1)
   await act(async()=>{input(field('profile-display-name'),'Edited');input(field('profile-readme'),'# Draft\n')})
   await click('保存项目资料')
-  await until(()=>posts.length===1&&button('保存 README')&&!button('保存 README').disabled)
+  await until(()=>posts.length===1&&button('保存详细介绍')&&!button('保存详细介绍').disabled)
   assert.equal(posts[0].action,'save_profile');assert.equal(posts[0].profile['display-name'],'Edited');assert.equal(posts[0].expectedFileSha,'b'.repeat(40))
   assert.equal(readme,'# Original\n');assert.equal(field('profile-readme').value,'# Draft\n')
   // The verified own profile commit advanced the untouched README's baseline.
   // An external HEAD with the same README SHA must not do so without explicit adoption.
   head='f'.repeat(40);await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
-  await until(()=>button('核对并采用README新版本'))
-  assert.equal(field('profile-readme').value,'# Draft\n');assert.ok(button('保存 README').disabled);assert.equal(posts.length,1)
+  await until(()=>button('核对并采用详细介绍新版本'))
+  assert.equal(field('profile-readme').value,'# Draft\n');assert.ok(button('保存详细介绍').disabled);assert.equal(posts.length,1)
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/blob/'+'c'.repeat(40)+'/README.md"]'))
-  await click('核对并采用README新版本');await until(()=>!button('保存 README').disabled)
+  await click('核对并采用详细介绍新版本');await until(()=>!button('保存详细介绍').disabled)
   // Keep a different draft while an uncertain write advances HEAD again.
   await act(async()=>input(field('profile-display-name'),'Unsubmitted name'))
-  await click('保存 README');await until(()=>posts.length===2&&app.host.textContent.includes('写入结果待核查')&&button('核对并采用项目资料新版本'))
+  await click('保存详细介绍');await until(()=>posts.length===2&&app.host.textContent.includes('写入结果待核查')&&button('核对并采用项目资料新版本'))
   assert.equal(posts[1].content,'# Draft\n');assert.equal(posts[1].expectedHeadSha,'f'.repeat(40))
-  assert.ok(button('保存 README').disabled);assert.ok(button('保存项目资料').disabled)
+  assert.ok(button('保存详细介绍').disabled);assert.ok(button('保存项目资料').disabled)
   assert.equal(field('profile-display-name').value,'Unsubmitted name');assert.equal(posts.length,2)
   const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-readme',fixture:false}
   assert.equal(readWriteCheck(scope).state,'pending')
@@ -4222,7 +4226,7 @@ test('Profile and README saves are independent and an uncertain README remains l
   await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
   assert.doesNotMatch(app.host.textContent,/写入结果待核查/)
   actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
-  await until(()=>app.host.textContent.includes('写入结果待核查')&&button('保存 README'))
-  assert.ok(button('保存 README').disabled);assert.equal(posts.length,2);assert.equal(readWriteCheck(scope).state,'pending')
+  await until(()=>app.host.textContent.includes('写入结果待核查')&&button('保存详细介绍'))
+  assert.ok(button('保存详细介绍').disabled);assert.equal(posts.length,2);assert.equal(readWriteCheck(scope).state,'pending')
  }finally{await app.close()}
 })

@@ -722,6 +722,18 @@ function fixedPayload(mock,action,path,expectedText,fields){
  return {owner:OWNER,repo:REPO,action,actorId:7,confirmed:true,branch:'main',expectedRepoId:10,expectedHeadSha:mock.getMainHead(),expectedFileSha:before?gitBlob(before):null,expectedDigest:contentDigest(Buffer.from(expectedText)),...fields}
 }
 test('independent profile and README writes preserve interaction configuration and never require an operations Issue',async()=>{
+ const historical=CONFIG+'description: "old\\nintro"\n'
+ const older=fixedMock({content:historical,appPermissions:{contents:'write'}})
+ const preserved={'display-name':'Renamed',description:'old\nintro'}
+ const existing=prepareVentureProfilePatch(historical,preserved,OWNER,REPO)
+ const oldResult=await submit(older,fixedPayload(older,'save_profile','venture.config.yaml',existing.text,{profile:preserved}))
+ assert.equal((await oldResult.json()).state,'file_committed')
+ assert.equal(parseVentureConfig(older.getMainContent(),OWNER,REPO).config.description,'old\nintro')
+ for(const description of ['new\nintro','new\rintro','new\u2028intro','new\u2029intro']){
+  const res=await submit(older,fixedPayload(older,'save_profile','venture.config.yaml','unused',{profile:{'display-name':'Renamed',description}}))
+  assert.equal(res.status,422,await res.clone().text())
+ }
+ checkWrites(older,[['PUT',BASE+'/contents/venture.config.yaml']])
  const mock=fixedMock({appPermissions:{contents:'write'}})
  const profile={'display-name':'New name',description:''}
  const expected=prepareVentureProfilePatch(CONFIG,profile,OWNER,REPO).text

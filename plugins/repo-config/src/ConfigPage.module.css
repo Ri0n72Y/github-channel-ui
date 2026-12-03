@@ -266,7 +266,25 @@
 .venturePage .planGroup button{margin:4px 8px 4px 0}
 @media(max-width:600px){.venturePage{width:calc(100% - 24px)}}
 
-.profileFiles { display:grid; gap:1rem; min-width:0; }
+.profileFiles { display:grid; gap:8px; min-width:0; align-content:start; }
+.profileFiles > :is(h2,p),.profileFiles .formField,.profileFiles .imageFields,.profileFiles .fieldHint {margin:0}
+.profileFiles > button,.profileFiles section > button,.profileFiles .imageUpload > button,.profileFiles .profileReceipt > button {justify-self:start;width:auto;margin:0 8px 0 0}
+.profileFiles .compactAction {justify-self:start}
+.profileFiles section {display:grid;gap:6px;min-width:0}
+.profileFiles .imageFields {gap:8px}
+.profileFiles .imageUpload {display:grid;gap:6px;min-width:0}
+.profileFiles :is(button,input,textarea){box-sizing:border-box;max-width:100%;min-width:0}
+.profileFiles button {min-height:44px;padding:8px 12px;border:1px solid var(--lc-stroke-strong);border-radius:8px;background:var(--lc-surface-input);color:var(--lc-text);font:inherit;white-space:normal;cursor:pointer}
+.profileFiles button:disabled {opacity:.6;cursor:not-allowed}
+.profileFiles :is(button,input,textarea,a,summary):focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px}
+.descriptionField {display:grid;gap:3px;min-width:0}
+.descriptionField .formField {margin:0}
+.fieldMeta {display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;color:var(--lc-text-muted);font-size:12px}
+.legacyDescription,.readmePreview {white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;margin:0;padding:8px;border:1px solid var(--lc-stroke);border-radius:8px}
+.venturePage .panel {padding:12px 14px;margin:8px 0}
+.venturePage .header {margin-bottom:8px}
+.venturePage .formField {margin:6px 0}
+@media(max-width:600px){.venturePage .panel {padding:10px 12px}}
 .profileFiles textarea { width:100%; box-sizing:border-box; resize:vertical; }
 .profileFiles input[type=file] { max-width:100%; min-width:0; }
 .profileReceipt { overflow-wrap:anywhere; }

@@ -7,7 +7,7 @@ import { IssueAccessError, publicIssueReadAccess, readAuthorizationHeaders } fro
 import { paramsFor, pathFor, reply, readFailureDetails } from '../../github-access/server/_repository-access.mjs'
 import { decodeConfigFile, readPages, snapshotId } from './_repo-config-preview.mjs'
 import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
-import { parseVentureConfig, parseVentureDocument, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
+import { parseVentureConfig, parseVentureDocument, serializeVentureConfig, previewVentureImport, validVentureDescriptionChange, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
 import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
 import {profileView,writeProfileFile,readProfileRoot,readProfileFile,checkProfileFile} from './_profile-files.mjs'
@@ -287,6 +287,7 @@ export async function saveVenture(args,actor,cap,current,text,{writeToken=args.t
   const latest=await currentSource({...args,actor})
   if(latest.branch!==current.branch||latest.headSha!==current.headSha||latest.fileSha!==current.fileSha)
     deny('Venture 配置已变化',409,'stale_preview')
+  if(!initializing&&!validVentureDescriptionChange(parsed.config.description,latest.config?.description))deny('请用一句话介绍你的项目，最多350字，不能换行',422,'invalid_config')
   if(latest.config?.version===2&&parsed.config.version!==2)deny('不允许将已生效的 Venture v2 降级为 v1',422,'invalid_config')
   const checked=await capability(args,actor,latest)
   if(checked.protectedBranch!==cap.protectedBranch)deny('默认分支保护状态已变化',409,'stale_preview')
