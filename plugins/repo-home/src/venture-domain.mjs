@@ -57,6 +57,10 @@ function channelLabels(values){
 export function validVentureDisplayName(value){
   return typeof value==='string'&&value.trim().length>0&&Array.from(value).length<=100&&!/[\x00-\x1f\x7f]/.test(value)
 }
+/** Only new description values must be one line. Historical data remains readable. */
+export function validVentureDescriptionChange(value,previous){
+  return value===previous||value===undefined||typeof value==='string'&&Array.from(value).length<=350&&!/[\x00-\x1f\x7f\u0085\u2028\u2029]/u.test(value)
+}
 function validateProfileFields(data,owner,repo){
   if(data['display-name']!==undefined&&!validVentureDisplayName(data['display-name']))fail('项目名称必须为1–100字且不能包含控制字符')
   if(data.description!==undefined&&(typeof data.description!=='string'||Array.from(data.description).length>350||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.description)))fail('Venture 简介格式无效')
@@ -164,6 +168,7 @@ export function prepareVentureProfilePatch(text,fields,owner,repo){
   if(!shape(fields,['display-name','description','banner','cover']))fail('无效项目资料字段')
   const doc=parseVentureDocument(text,owner,repo)
   if(doc.state==='invalid_config')fail('损坏的配置不得覆盖')
+  if(!validVentureDescriptionChange(fields.description,doc.config?.description))fail('请用一句话介绍你的项目，最多350字，不能换行')
   if(doc.state!=='ready'){
     const next={version:2,kind:'profile',...fields}
     if(doc.state==='profile_only'&&['display-name','description','banner','cover'].every(k=>doc.config[k]===next[k]))return {text,document:doc,unchanged:true}

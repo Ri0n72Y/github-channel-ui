@@ -9,7 +9,7 @@ export type WriteCheckScope = {
 }
 export type WriteCheck = {
   state:'pending'|'confirmed'|'pending_pr'; source?:string;
-  headSha?:string; fileSha?:string|null; defaultBranch?:string; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence
+  headSha?:string; fileSha?:string|null; defaultBranch?:string; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence;participationRetry?:{sourceHead:string;at:number}
 }
 export type FileWriteEvidence={repositoryId:number;branch:'main';path:string;expectedHeadSha:string;expectedFileSha:string|null;digest:string}
 export const WRITE_CHECK_ERROR='无法可靠保存提交核查记录。请检查当前标签页的会话存储；核查 GitHub 中的实际结果后再操作。'
@@ -60,7 +60,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
 export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
-  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','operation','issueNumber','priorTopics','fileEvidence'].includes(key))||
+  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','operation','issueNumber','priorTopics','fileEvidence','participationRetry'].includes(key))||
       typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
   const filePaths:Partial<Record<string,readonly string[]>>={'venture-config':['venture.config.yaml'],'venture-readme':['README.md'],'venture-cover':['cover.jpg','cover.webp'],'venture-banner':['banner.jpg','banner.webp']}
@@ -73,6 +73,12 @@ export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteChe
       !(e.expectedFileSha===null||typeof e.expectedFileSha==='string'&&SHA.test(e.expectedFileSha))||typeof e.digest!=='string'||!/^[a-f0-9]{64}$/.test(e.digest)||
       (scope.kind!=='venture-config'&&(record.state==='pending_pr'||record.source!==undefined&&!/\/commit\/[a-f0-9]{40}$/i.test(String(record.source)))))throw Error(WRITE_CHECK_ERROR)
   }else if(['venture-readme','venture-cover','venture-banner'].includes(scope.kind))throw Error(WRITE_CHECK_ERROR)
+  if(record.participationRetry!==undefined){
+    const retry=record.participationRetry as Record<string,unknown>
+    if(scope.kind!=='topic-participation'||record.state!=='pending'||!retry||typeof retry!=='object'||Array.isArray(retry)||
+      Object.keys(retry).sort().join(',')!=='at,sourceHead'||typeof retry.sourceHead!=='string'||!SHA.test(retry.sourceHead)||
+      typeof retry.at!=='number'||!Number.isSafeInteger(retry.at)||retry.at<=0)throw Error(WRITE_CHECK_ERROR)
+  }
   if(scope.kind==='topic-participation'){
     if(record.state==='pending_pr'||!Array.isArray(record.priorTopics)||record.priorTopics.length>20||record.priorTopics.some(n=>typeof n!=='string'||!TOPIC_NAME.test(n))||new Set(record.priorTopics).size!==record.priorTopics.length||typeof record.source!=='string')throw Error(WRITE_CHECK_ERROR)
   }else if(record.priorTopics!==undefined)throw Error(WRITE_CHECK_ERROR)

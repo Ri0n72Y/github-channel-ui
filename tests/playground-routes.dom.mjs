@@ -353,9 +353,16 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied',sourceError=false,noCover=false,inherited=false
  const reads=[]
- const personalReads=[]
+ const personalReads=[],fileWrites=[]
+ let readmeSha='d'.repeat(40)
  const makeApi=()=>createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/repo-config'&&init.method==='POST'){
+   const body=JSON.parse(init.body);fileWrites.push(body)
+   assert.equal(body.action,'save_readme');assert.equal(body.actorId,actor);assert.equal(body.expectedRepoId,50);assert.equal(body.expectedHeadSha,snapshot.headSha);assert.equal(body.expectedFileSha,readmeSha);assert.equal(body.branch,'main');assert.equal(body.confirmed,true)
+   snapshot.readme=body.content;readmeSha='e'.repeat(40);snapshot.headSha='f'.repeat(40)
+   return Response.json({state:'file_committed',path:'README.md',branch:'main',headSha:snapshot.headSha,commitSha:snapshot.headSha,fileSha:readmeSha})
+  }
   assert.equal(init.method||'GET','GET');reads.push(u.pathname)
   if(u.pathname==='/api/github-session'){
    const body=sessionWire(!!actor,actor)
@@ -363,6 +370,10 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
    return Response.json(body)
   }
   assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
+  if(u.pathname==='/api/repo-config'){
+   assert.equal(u.searchParams.get('view'),'readme');assert.equal(Number(u.searchParams.get('actorId')),actor)
+   return Response.json({state:'readme_file',actorId:actor,repositoryId:50,branch:'main',headSha:snapshot.headSha,protectedBranch:false,canSaveProfile:false,canSaveFiles:true,readme:{state:'ready',sha:readmeSha,text:snapshot.readme}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+  }
   if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n',...(inherited&&u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:banner}}:{})}:snapshot)
   if(u.pathname==='/api/topic-projects'){
    if(u.searchParams.get('view')==='participation_my_project'){
@@ -469,6 +480,16 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
   assert.equal(back().getAttribute('href'),'/topic/sample/repo')
   await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/保存设置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,banner);assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='保存设置'));assert.equal(view.host.querySelector('textarea'),null)
+  assert.equal(reads.filter(p=>p==='/api/repo-config').length,0)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='编辑活动详细介绍').click());await expectLoaded(view.host,/保存详细介绍/,'activity README editor')
+  assert.equal(reads.filter(p=>p==='/api/repo-config').length,1);assert.equal(view.host.querySelector('#profile-readme').value,snapshot.readme.replace(/\r\n/g,'\n'));assert.equal(view.host.querySelector('#profile-display-name'),null)
+  const originalConfig=snapshot.configText,originalConfigSha=snapshot.configSha
+  await act(async()=>{const input=view.host.querySelector('#profile-readme');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'# Activity\n\nUpdated event introduction');input.dispatchEvent(new Event('input',{bubbles:true}))})
+  assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存设置').disabled)
+  const previousConfirm=window.confirm;window.confirm=()=>true
+  try{await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存详细介绍').click());await expectLoaded(view.host,/检查活动管理权限/,'activity introduction committed and refreshed')}finally{window.confirm=previousConfirm}
+  assert.equal(fileWrites.length,1);assert.equal(fileWrites[0].content,'# Activity\r\n\r\nUpdated event introduction');assert.equal(snapshot.configText,originalConfig);assert.equal(snapshot.configSha,originalConfigSha)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/文件已保存/,'independent activity file receipt')
   await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from authorized settings')
   assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor()
   // Fresh settings entries must have a real destination, independent of history or permission.
@@ -1013,6 +1034,10 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    if(mode==='source-changed')return Response.json({...source,config:{topic:'changed-topic',whitelist:false}})
    return Response.json(source)
   }
+  if(u.pathname==='/api/topic-projects'&&method==='GET'&&u.searchParams.get('view')==='participation_my_project'){
+   const match=mode==='bound'?'unique':mode==='binding-conflict'?'multiple':mode==='binding-unknown'?'unconfirmed':'none'
+   return Response.json({state:'my_project',actorId:currentActor,sourceId:50,sourceHead:source.headSha,topic:'labourchain',match,...(match==='unique'?{target}:{})})
+  }
   assert.equal(method,'POST');const p=JSON.parse(init.body)
   if(u.pathname==='/api/repos'){actions.push('ordinary');assert.equal(p.confirmed,true);return Response.json({state:'created',repository},{status:201})}
   assert.equal(u.pathname,'/api/topic-projects')
@@ -1085,6 +1110,9 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   const login=view.host.querySelector('a[href^="/api/github-login?"]')
   assert.equal(new URL(login.href).searchParams.get('return_to'),path);assert.deepEqual(actions,[])
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
+  for(const [bindingMode,message] of [['bound',/你已拥有参赛项目/],['binding-conflict',/已有多个参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
+   await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
+  }
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
   window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
@@ -1165,9 +1193,15 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    assert.equal(view.host.querySelector('input[type=checkbox]'),null)
    assert.equal(readWriteCheck(createScope),null);assert.equal(readWriteCheck(joinScope),null)
   }
+  await reset();mode='success';await open();await fill()
+  const originalSameEvent={...joinScope,targetId:78,targetRepo:'other-project'}
+  const pendingSameEvent={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
+  putWriteCheck(originalSameEvent,pendingSameEvent)
+  await submit();await expectLoaded(view.host,/上次参与结果尚未确认/,'same activity recovery gate')
+  assert.deepEqual(actions,[]);assert.deepEqual(readWriteCheck(originalSameEvent),pendingSameEvent);assert.equal(readWriteCheck(createScope),null)
   for(const variant of ['preview-actor-changed','preview-unauthenticated','preview-installation-required','partial-actor-changed','partial-installation-required','join-actor-changed','join-installation-required']){
    await reset();mode=variant;await open();await fill()
-   const independent={...joinScope,targetId:78,targetRepo:'other-project'}
+   const independent={...joinScope,repo:'other-event',sourceId:51,targetId:78,targetRepo:'other-project'}
    const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
    putWriteCheck(independent,original)
    const before=sessionReads
@@ -1194,7 +1228,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   const proto=Object.getPrototypeOf(window.sessionStorage),set=proto.setItem
   for(const variant of ['success','partial','partial-actor-changed','partial-installation-required']){
    await reset();mode=variant;await open();await fill()
-   const independent={...joinScope,targetId:78,targetRepo:'other-project'}
+   const independent={...joinScope,repo:'other-event',sourceId:51,targetId:78,targetRepo:'other-project'}
    const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
    putWriteCheck(independent,original)
    const before=sessionReads

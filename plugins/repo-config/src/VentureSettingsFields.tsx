@@ -5,6 +5,7 @@ import {changeDraftImage,draftImages,type VentureSettingsDraft} from './venture-
 import type {VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {validVentureDisplayName} from '../../repo-home/src/venture-domain.mjs'
 import VentureImageFields from './VentureImageFields'
+import VentureDescriptionField from './VentureDescriptionField'
 import styles from './ConfigPage.module.css'
 
 function MemberAvatar({member}:{member:Member}){
@@ -26,9 +27,7 @@ export default function VentureSettingsFields({draft,source,owner,repo,disabled,
    {!hideProfile&&<>
    <label className={styles.formField} htmlFor="venture-display-name">项目名称（必填）<input id="venture-display-name" required value={draft['display-name']??repo} disabled={disabled} onChange={e=>onChange({...draft,'display-name':e.target.value})}/></label>
    {!validVentureDisplayName(draft['display-name']??repo)&&<p role="alert">项目名称必须为1–100字且不能包含控制字符。</p>}
-   <label className={styles.formField} htmlFor="venture-description">项目简介<textarea id="venture-description" value={draft.description??''} disabled={disabled} rows={4} onChange={e=>{const description=e.target.value;onChange({...draft,description})}}/></label>
-   <p className={styles.fieldHint}>{Array.from(draft.description??'').length}/350</p>
-   {Array.from(draft.description??'').length>350&&<p role="alert">项目简介最多350字。</p>}
+   <VentureDescriptionField id="venture-description" value={draft.description??''} original={source.description??''} disabled={disabled} onChange={description=>onChange({...draft,description})}/>
    <VentureImageFields images={draftImages(draft)} owner={owner} repo={repo} disabled={disabled} onChange={(field,value)=>onChange(changeDraftImage(draft,field,value))}/>
    </>}
    <button type="button" disabled={disabled} aria-expanded={sourceOpen} onClick={()=>setSourceOpen(v=>!v)}>更换动态发布位置</button>

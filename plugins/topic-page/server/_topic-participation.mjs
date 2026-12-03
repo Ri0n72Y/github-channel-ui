@@ -132,58 +132,69 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     return installation.id
   }
   function pageList(installation,token,page){return personalRepositoryPage(get,installation,token,page)}
-  // A read-only projection of the same authorized personal repository window.
-  // Do not deduplicate away uncertainty or infer missing topics from Search.
-  async function myProject(actor,token,p,signal){
-    const snapshot=await store.snapshot(p.owner,p.repo)
-    const source=snapshot.repository
-    if(snapshot.configState!=='ready'||!topicName(snapshot.config?.topic)||
-      source.id!==Number(p.sourceId)||snapshot.headSha!==p.sourceHead||
-      snapshot.config.topic!==p.expectedTopic||!store.isCurrent(p.owner,p.repo,snapshot))
-      deny('活动信息已变化，请重新读取',409,'source_changed')
-    const result=(match,target)=>reply({state:'my_project',actorId:actor.id,sourceId:source.id,
-      sourceHead:snapshot.headSha,topic:snapshot.config.topic,match,...(target?{target}:{})})
-    signal.throwIfAborted()
-    const {installation}=await personalRepositoryEvidence(actor,fetcher)
-    const ids=new Set(),names=new Set(),matches=[]
+  // One complete, bounded personal Installation window supplies both the display
+  // match and the write preflight. Never infer absence from a partial page or Search.
+  async function scanBindings(actor,token,installation,s,signal){
+    const source=s.repository,ids=new Set(),names=new Set(),matches=[],items=[]
+    const unknown=()=>({match:'unconfirmed',items})
     let total
     for(let page=1;page<=5;page++){
-      signal.throwIfAborted()
-      const list=await personalRepositoryPage((path,credential)=>get(path,credential,signal),installation.id,token,page)
-      signal.throwIfAborted()
+      signal?.throwIfAborted()
+      const list=await personalRepositoryPage((path,credential)=>get(path,credential,signal),installation,token,page)
+      signal?.throwIfAborted()
       if(total===undefined)total=list.total_count
-      if(total!==list.total_count||total>500)return result('unconfirmed')
+      if(total!==list.total_count||total>500)return unknown()
       for(const item of list.repositories){
-        if(!validId(item?.id)||ids.has(item.id)||typeof item.private!=='boolean')return result('unconfirmed')
+        if(!validId(item?.id)||ids.has(item.id)||typeof item.private!=='boolean')return unknown()
         ids.add(item.id)
         if(item.private===true)continue
         if(!validId(item.owner?.id)||!['User','Organization'].includes(item.owner?.type)||
-          typeof item.owner?.login!=='string'||!item.owner.login)return result('unconfirmed')
+          typeof item.owner?.login!=='string'||!item.owner.login)return unknown()
         const sameLogin=item.owner.login.toLowerCase()===actor.login.toLowerCase()
-        if(item.owner.id!==actor.id){if(sameLogin)return result('unconfirmed');continue}
-        if(item.owner.type!=='User'||!sameLogin||typeof item.disabled!=='boolean')return result('unconfirmed')
+        if(item.owner.id!==actor.id){if(sameLogin)return unknown();continue}
+        if(item.owner.type!=='User'||!sameLogin||typeof item.disabled!=='boolean')return unknown()
         if(item.disabled)continue
         const target=personalPublicProject(item,actor)
-        if(!target||item.html_url!==target.html_url)return result('unconfirmed')
+        if(!target||item.html_url!==target.html_url)return unknown()
         const name=target.full_name.toLowerCase()
-        if(names.has(name))return result('unconfirmed')
+        if(names.has(name))return unknown()
         names.add(name)
         const sourceIdMatches=target.id===source.id,sourceNameMatches=name===source.full_name.toLowerCase()
-        if(sourceIdMatches!==sourceNameMatches)return result('unconfirmed')
+        if(sourceIdMatches!==sourceNameMatches)return unknown()
         if(sourceIdMatches)continue
+        items.push(item)
         if(!Array.isArray(item.topics)||item.topics.length>20||!item.topics.every(topicName)||
-          new Set(item.topics).size!==item.topics.length)return result('unconfirmed')
-        if(item.topics.includes(snapshot.config.topic)){
-          if(!resourcePath(target.owner,target.repo))return result('unconfirmed')
+          new Set(item.topics).size!==item.topics.length)return unknown()
+        if(item.topics.includes(s.config.topic)){
+          if(!resourcePath(target.owner,target.repo))return unknown()
           matches.push(project(item))
         }
       }
       if(page*100>=total){
-        if(ids.size!==total||!store.isCurrent(p.owner,p.repo,snapshot))return result('unconfirmed')
-        return matches.length===1?result('unique',matches[0]):result(matches.length?'multiple':'none')
+        if(ids.size!==total)return unknown()
+        return {match:matches.length===1?'unique':matches.length?'multiple':'none',target:matches.length===1?matches[0]:undefined,items}
       }
     }
-    return result('unconfirmed')
+    return unknown()
+  }
+  function requireUnbound(scan){
+    if(scan.match==='none')return
+    if(scan.match==='unique')deny('你已拥有参加此活动的项目，请打开我的项目。',409,'already_participating')
+    if(scan.match==='multiple')deny('当前账号已有多个参赛项目，请联系活动管理者核查。',409,'participation_conflict')
+    deny('无法确认完整参赛项目，暂不能新增参与。',409,'participation_unconfirmed')
+  }
+  async function myProject(actor,token,p,signal){
+    const snapshot=await store.snapshot(p.owner,p.repo),source=snapshot.repository
+    if(snapshot.configState!=='ready'||!topicName(snapshot.config?.topic)||
+      source.id!==Number(p.sourceId)||snapshot.headSha!==p.sourceHead||
+      snapshot.config.topic!==p.expectedTopic||!store.isCurrent(p.owner,p.repo,snapshot))
+      deny('活动信息已变化，请重新读取',409,'source_changed')
+    signal.throwIfAborted()
+    const {installation}=await personalRepositoryEvidence(actor,fetcher)
+    const scan=await scanBindings(actor,token,installation.id,snapshot,signal)
+    const current=store.isCurrent(p.owner,p.repo,snapshot)
+    return reply({state:'my_project',actorId:actor.id,sourceId:source.id,sourceHead:snapshot.headSha,topic:snapshot.config.topic,
+      match:current?scan.match:'unconfirmed',...(current&&scan.match==='unique'?{target:scan.target}:{})})
   }
   async function target(actor,token,installation,p,source){
     const path=repoPath(p.targetOwner,p.targetRepo)
@@ -204,14 +215,9 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     }
     if(resolved.repositoryId!==data.id||resolved.installationId!==installation)
       deny('项目授权已变化',403,'target_ineligible')
-    let visible=false
-    for(let page=1;page<=5;page++){
-      const list=await pageList(installation,token,page)
-      if(list.repositories.some(item=>identity(item,actor,p.targetOwner,p.targetRepo,p.targetId))){visible=true;break}
-      if(page*100>=list.total_count)break
-    }
-    if(!visible)deny('无法确认此项目在当前授权范围内',403,'target_ineligible')
-    return project(data)
+    const scan=await scanBindings(actor,token,installation,source)
+    if(!scan.items.some(item=>identity(item,actor,p.targetOwner,p.targetRepo,p.targetId)))deny('无法确认此项目在当前授权范围内',403,'target_ineligible')
+    return {chosen:project(data),scan}
   }
   async function readTopics(path,token){const {data,response}=await get(path+'/topics?per_page=100&page=1',token);return parseTopics(data,response)}
   async function fresh(p){
@@ -219,12 +225,13 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     if(!s.config||!topicName(s.config.topic)||!validId(s.repository.id))deny('活动参与条件无法确认',409,'source_changed')
     return s
   }
-  async function associate(s,chosen,actor,token,proof,onIssue,onReject,observed){
+  async function associate(s,chosen,actor,token,proof,onIssue,onReject,observed,scan){
     const path=repoPath(chosen.owner,chosen.repo),names=observed??await readTopics(path,token)
     if(names.includes(s.config.topic))return reply(receipt(s,chosen,'already_associated',names))
     if(!registered(s,chosen))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
     if(names.length>=20)deny('项目已有20个主题，无法添加',409,'topic_limit')
     if(proof.topics!==hash(ordered(names)))deny('项目主题已变化，请重新核实并确认',409,'topics_changed')
+    requireUnbound(scan)
       const expected=[...names,s.config.topic]
       onIssue()
       const response=await gh(path+'/topics',token,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({names:expected})})
@@ -285,7 +292,8 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         if(!expected||referer!==config.origin+expected)deny('活动创建页面已变化',403)
       }else if(referer){
         const ref=new URL(referer)
-        if(ref.origin!==config.origin||ref.pathname.replace(/\/$/,'').toLowerCase()!==('/topic/'+p.owner+'/'+p.repo).toLowerCase())deny('活动页面已变化',403)
+        const creationEntry=view==='participation_my_project'&&topicCreationPath(p.expectedTopic,p.owner,p.repo)
+        if(ref.origin!==config.origin||ref.pathname.replace(/\/$/,'').toLowerCase()!==('/topic/'+p.owner+'/'+p.repo).toLowerCase()&&(!creationEntry||referer!==config.origin+creationEntry))deny('活动页面已变化',403)
       }
       const session=readSession(request)
       if(!session?.token)deny('请先登录 GitHub',401,'unauthenticated')
@@ -312,6 +320,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         if(!registered(s,{full_name:targetName}))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
         const binding={actor:actor.id,session:fingerprint(token),source:stamp,targetName,description:hash(p.description)}
         if(view==='preview_create_topic'){
+          requireUnbound(await scanBindings(actor,token,installation,s,request.signal))
           return reply({state:'create_ready',sourceId:s.repository.id,sourceHead:s.headSha,topic:s.config.topic,targetName,
             proof:seal({...binding,exp:clock()+TTL},'topic-create',config.key)})
         }
@@ -319,6 +328,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         if(!proof||!Number.isSafeInteger(proof.exp)||proof.exp<=clock()||!Object.entries(binding).every(([key,value])=>same(proof[key],value)))
           deny('确认已过期或不匹配，请重新选择',403,'invalid_proof')
         if(view==='create_topic_repository'){
+          requireUnbound(await scanBindings(actor,token,installation,s,request.signal))
           // After the real 201, keep the creation receipt even if the independent association preflight fails.
           issued=true
           const response=await createVerifiedPersonalRepository(actor,token,p,gh)
@@ -333,9 +343,9 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
             const currentActor=await readPersonalActor(token,fetcher)
             if(currentActor.id!==actor.id||currentActor.login.toLowerCase()!==actor.login.toLowerCase())deny('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
             const grant=await personal(currentActor)
-            const chosen=await target(currentActor,token,grant,{targetOwner:repository.owner.login,targetRepo:repository.name,targetId:repository.id},current)
+            const {chosen,scan}=await target(currentActor,token,grant,{targetOwner:repository.owner.login,targetRepo:repository.name,targetId:repository.id},current)
             const names=await readTopics(repoPath(chosen.owner,chosen.repo),token)
-            if(!names.includes(s.config.topic)&&names.length>=20)deny('项目已有20个主题，无法添加',409,'topic_limit')
+            if(!names.includes(s.config.topic)){requireUnbound(scan);if(names.length>=20)deny('项目已有20个主题，无法添加',409,'topic_limit')}
             return reply({...created,association:{state:'ready',sourceId:s.repository.id,topic:s.config.topic,names,
               proof:seal({...binding,targetId:repository.id,topics:hash(ordered(names)),exp:proof.exp},'topic-create-join',config.key)}},201)
           }catch(error){
@@ -346,8 +356,8 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           }
         }
         if(proof.targetId!==p.targetId)deny('新建项目身份不匹配',403,'invalid_proof')
-        const chosen=await target(actor,token,installation,{targetOwner:actor.login,targetRepo:p.name,targetId:p.targetId},s)
-        return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false})
+        const {chosen,scan}=await target(actor,token,installation,{targetOwner:actor.login,targetRepo:p.name,targetId:p.targetId},s)
+        return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false},undefined,scan)
       }
       if(view==='participation_candidates'){
         if(p.page!==undefined&&!/^[1-5]$/.test(p.page))deny('项目分页超出范围',400)
@@ -370,17 +380,18 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       }
       const s=await fresh(p),stamp=sourceStamp(s)
       if(proof&&!same(proof.source,stamp))deny('活动信息已更新，请重新确认',409,'source_changed')
-      const chosen=await target(actor,token,installation,p,s),path=repoPath(chosen.owner,chosen.repo)
+      const {chosen,scan}=await target(actor,token,installation,p,s),path=repoPath(chosen.owner,chosen.repo)
       const names=await readTopics(path,token)
       if(names.includes(s.config.topic))return reply(receipt(s,chosen,'already_associated',names))
       if(!registered(s,chosen))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
       if(names.length>=20)deny('项目已有20个主题，无法添加',409,'topic_limit')
       if(view==='participation_preview'){
+        requireUnbound(scan)
         return reply({...receipt(s,chosen,'ready',names),sourceHead:s.headSha,proof:seal({actor:actor.id,session:fingerprint(token),source:stamp,
           target:{id:chosen.id,name:chosen.full_name.toLowerCase()},topics:hash(ordered(names)),exp:clock()+TTL},'topic-participation',config.key)})
       }
       if(proof.topics!==hash(ordered(names)))deny('项目主题已变化，请重新核实并确认',409,'topics_changed')
-      return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false},names)
+      return await associate(s,chosen,actor,token,proof,()=>{issued=true},()=>{issued=false},names,scan)
     }catch(error){
       if(issued)return reply({state:'unknown',error:'参与结果待确认。请先核查项目主题，避免重复提交。',outcomeUnknown:true},502)
       const failure=safeRejection(error)

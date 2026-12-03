@@ -11,6 +11,7 @@ import {displayBranchKey} from '../../repo-home/src/service'
 import {parseTopicCreationPath,resourcePath} from '../../repo-issues/src/target.mjs'
 import {readmeFields} from '../../topic-page/src/domain.mjs'
 import type {TopicSnapshot} from '../../topic-page/src/service'
+import type {ParticipationMatch} from '../../topic-page/src/participation-service'
 import {activitySessionInvalidated,creationFailureText,type ActivityIntent} from './activity-creation-service'
 import {topicParticipationScopes} from '../../shared/src/write-check'
 import {ExternalIcon,PublicIcon,RefreshIcon,CheckIcon,PlusIcon} from '../../shared/src/Presentation'
@@ -29,6 +30,7 @@ function CreationEntry({api,fixture=false}:Props){
   const invalidActivity=!!(location.search||location.hash)&&!activityRoute
   const activityKey=activityRoute?activityPath:''
   const [source,setSource]=useState<TopicSnapshot|null>(null),[sourceError,setSourceError]=useState(''),[sourceRevision,setSourceRevision]=useState(0)
+  const [binding,setBinding]=useState<{actor:number;source:TopicSnapshot;value:ParticipationMatch}|null>(null)
   const [activityResult,setActivityResult]=useState<{receipt:CreationReceipt;message:string}|null>(null)
   const [completed,setCompleted]=useState<{receipt:CreationReceipt;entry:string;associated:boolean}|null>(null)
   const [phase,setPhase]=useState('')
@@ -52,7 +54,7 @@ function CreationEntry({api,fixture=false}:Props){
     lastActor.current=null
     flight.current?.abort();flight.current=null;checkFlight.current?.abort();checkFlight.current=null
     setPending(false);setChecking(false);setName('');setDescription('');setNameError('');setError('')
-    setPermissionBlocked(false);setRecords([]);setStorageError('');setDiagnostic(null);setActivityResult(null);setCompleted(null);setPhase('')
+    setPermissionBlocked(false);setRecords([]);setStorageError('');setDiagnostic(null);setActivityResult(null);setCompleted(null);setPhase('');setBinding(null)
   })
   useEffect(()=>{
     if(!activityKey||!activityRoute)return
@@ -102,6 +104,13 @@ function CreationEntry({api,fixture=false}:Props){
   const dirty=Boolean(name||description)
   const user=session.user,target=user&&creationPath(user.login,name)
   const canUseApp=user?.installation==='installed'
+  useEffect(()=>{
+    if(!activityRoute||!source?.config||!source.repository.id||!user||!canUseApp)return
+    const controller=new AbortController();setBinding(null)
+    void api.activity.binding(activityRoute,user.id,{sourceId:source.repository.id,sourceHead:source.headSha,topic:source.config.topic},controller.signal).then(value=>{if(!controller.signal.aborted&&session.current.current===user&&sourceCurrent.current===source)setBinding({actor:user.id,source,value})}).catch(()=>{if(!controller.signal.aborted&&session.current.current===user&&sourceCurrent.current===source)setBinding({actor:user.id,source,value:{match:'unconfirmed'}})})
+    return()=>controller.abort()
+  },[api,activityKey,source,user,canUseApp])
+  const participation=user&&binding?.actor===user.id&&binding.source===source?binding.value:null
   const Panel=canUseApp?'form':'div'
   const matching=records.find(item=>item.scope.repo.toLowerCase()===name.toLowerCase())
   const targetLabel=user?user.login+'/'+name:''
@@ -110,8 +119,8 @@ function CreationEntry({api,fixture=false}:Props){
   const completeTitle=useRef<HTMLElement>(null)
   useEffect(()=>{if(complete)completeTitle.current?.focus()},[complete?.receipt.id,complete?.entry])
   const locked=Boolean(matching||confirmedHere||activityResult||complete)
-  const activityReady=!!activityRoute&&!!source&&source.config?.topic===activityRoute.topic
-  const verifiedActivityPath=activityReady&&activityRoute?resourcePath(activityRoute.owner,activityRoute.repo,'topic'):null
+  const activityReady=!!activityRoute&&!!source&&source.config?.topic===activityRoute.topic&&participation?.match==='none'
+  const verifiedActivityPath=source?.config?.topic===activityRoute?.topic&&activityRoute?resourcePath(activityRoute.owner,activityRoute.repo,'topic'):null
   const returnPath=verifiedActivityPath||'/'
   const returnLabel=activityRoute?(verifiedActivityPath?'返回活动':'返回首页'):'打开项目'
   function cancel(){
@@ -168,7 +177,7 @@ function CreationEntry({api,fixture=false}:Props){
   }
   async function submitActivity(user:CreationUser){
     const route=activityRoute,snapshot=sourceCurrent.current
-    if(!route||!snapshot?.config||!snapshot.repository.id||snapshot.config.topic!==route.topic||checkFlight.current||flight.current)return
+    if(!activityReady||!route||!snapshot?.config||!snapshot.repository.id||snapshot.config.topic!==route.topic||checkFlight.current||flight.current)return
     const intent:ActivityIntent={owner:route.owner,repo:route.repo,expectedTopic:route.topic,sourceId:snapshot.repository.id,sourceHead:snapshot.headSha,actorId:user.id,expectedLogin:user.login,name,description}
     const scope=scopeFor(user,name),abort=new AbortController()
     flight.current=abort;setPending(true);setPhase('核验活动参与条件')
@@ -176,6 +185,7 @@ function CreationEntry({api,fixture=false}:Props){
     let started=false,receipt:CreationReceipt|null=null
     try{
       if(readWriteCheck(scope)){loadRecords(user);return}
+      if(topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.topic===route.topic&&readWriteCheck(s)?.state==='pending')){setError('上次参与结果尚未确认，请返回活动核查原操作。');return}
       const proof=await api.activity.preview(intent,abort.signal)
       if(!current())return
       if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并参与活动「'+readmeFields(snapshot.readme).title+'」？'))return
@@ -194,17 +204,17 @@ function CreationEntry({api,fixture=false}:Props){
       }
       loadRecords(user)
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
-      setActivityResult({receipt,message:'项目已创建，暂未加入活动。请返回活动选择已有项目。'})
+      setActivityResult({receipt,message:'项目已创建，暂未加入活动。请打开已创建项目或联系活动管理者核查。'})
       if(created.association.state!=='ready'){
         if(activitySessionInvalidated(created.association.failure)){session.refresh();return}
-        if(created.association.failure)setActivityResult({receipt,message:'项目已创建，暂未加入活动。'+creationFailureText(created.association.failure)+' 请返回活动选择已有项目。'})
+        if(created.association.failure)setActivityResult({receipt,message:'项目已创建，暂未加入活动。'+creationFailureText(created.association.failure)+' 请打开已创建项目或联系活动管理者核查。'})
         return
       }
       if(!current())return
       const topicScope:WriteCheckScope={actor:user.id,owner:route.owner,repo:route.repo,kind:'topic-participation',fixture,sourceId:intent.sourceId,targetId:receipt.id,topic:route.topic,targetOwner:receipt.owner.login,targetRepo:receipt.name}
       const original={state:'pending' as const,source:receipt.html_url,priorTopics:created.association.names}
       try{
-        const pending=topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.sourceId===intent.sourceId&&s.targetId===receipt!.id&&s.topic===route.topic&&readWriteCheck(s)?.state==='pending')
+        const pending=topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.sourceId===intent.sourceId&&s.topic===route.topic&&readWriteCheck(s)?.state==='pending')
         if(pending){setActivityResult({receipt,message:'项目已创建；暂时无法确认是否已加入活动，请返回活动核查。'});return}
         beginWriteCheck(topicScope,original)
       }catch{setActivityResult({receipt,message:'项目已创建；无法保存核查记录，尚未发送参与请求。'});return}
@@ -225,7 +235,7 @@ function CreationEntry({api,fixture=false}:Props){
             // all shared session consumers; the proven creation and other locks survive.
             session.refresh();return
           }
-          setActivityResult({receipt,message:'项目已创建，暂未加入活动。' +creationFailureText(e)+' 请返回活动重新选择已有项目。'})
+          setActivityResult({receipt,message:'项目已创建，暂未加入活动。' +creationFailureText(e)+' 请打开已创建项目或联系活动管理者核查。'})
         }else setActivityResult({receipt,message:'项目已创建，暂时无法确认是否已加入活动，请返回活动核查原操作。'})
       }
     }catch(e){
@@ -289,11 +299,16 @@ function CreationEntry({api,fixture=false}:Props){
         </div>
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
+        {activityRoute&&source&&canUseApp&&!complete&&!activityResult&&<>{!participation&&<p role="status">正在核验参赛项目…</p>}
+          {participation?.match==='unique'&&<p role="status">你已拥有参赛项目。 <Link to={resourcePath(participation.target.owner,participation.target.repo)!}>打开我的项目</Link></p>}
+          {participation?.match==='multiple'&&<p role="alert">已有多个参赛项目，请联系活动管理者核查。</p>}
+          {participation?.match==='unconfirmed'&&<p role="alert">暂时无法核验参赛项目。 <button type="button" onClick={()=>setSourceRevision(n=>n+1)}>重新核验</button></p>}
+        </>}
         {complete&&<section role="status" aria-label="创建成功" className={styles.notice+' '+styles.confirmed}>
           <strong ref={completeTitle} tabIndex={-1}><CheckIcon/> {complete.associated?'项目已创建并成功关联主题':'项目已创建'}</strong><p>{complete.receipt.full_name}</p>
           <div className={styles.row+' '+styles.successActions}><Link className={styles.primary} to={complete.receipt.path} state={{creationHandoff:true,creationReceiptShown:true}}>打开项目</Link><a href={complete.receipt.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
         </section>}
-        {!complete&&activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link><button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('')}}>创建其他项目</button></div>}</section>}
+        {!complete&&activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link>{!activityRoute&&<button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('')}}>创建其他项目</button>}</div>}</section>}
         {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}
         {confirmedHere&&<section role="status" className={styles.notice+' '+styles.confirmed}>
           <strong>项目已创建：{confirmedHere.full_name}</strong>

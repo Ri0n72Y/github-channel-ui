@@ -7,7 +7,7 @@ import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import {ProblemNotice,ProblemDiagnostic,problemDetails,readProblem,writeProblem,type Problem} from '../../shared/src/RequestProblem'
 import {requestState,requestFailure} from '../../shared/src/browser-http'
 import {loginHref} from '../../github-access/src/access'
-import {parseVentureConfig,type VentureConfig} from '../../repo-home/src/venture-domain.mjs'
+import {parseVentureConfig,validVentureDescriptionChange,type VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {readSettingsDraft,prepareSettingsDraft,draftChannels,draftImages,changedSettings,type VentureSettingsDraft} from './venture-settings-draft'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
 import type {VentureWriteKind,WriteCheck} from '../../shared/src/write-check'
@@ -78,7 +78,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const anyLock=configKinds.some(k=>locked(writes.records[k]))
   const effective=parseVentureConfig(snapshot?.configText??null,owner,repo)
   let prepared:ReturnType<typeof prepareSettingsDraft>|null=null,validationError=''
-  if(draft)try{prepared=prepareSettingsDraft(draft,owner,repo)}catch(e){validationError=message(e)}
+  if(draft)try{const next=prepareSettingsDraft(draft,owner,repo);if(!validVentureDescriptionChange(next.config.description,effective.state==='ready'?effective.config.description:undefined))throw Error('请用一句话介绍你的项目，最多350字，不能换行');prepared=next}catch(e){validationError=message(e)}
   const changedGroups=effective.state==='ready'&&prepared?changedSettings(effective.config,prepared.config):[]
   const changed=!!draft&&(effective.state!=='ready'||!prepared||changedGroups.length>0)
   const currentReadbackKey=context?readbackKey(context.actorId,context.branch):null
