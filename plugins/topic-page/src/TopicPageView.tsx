@@ -15,7 +15,7 @@ import styles from './topic-page.module.css'
 
 export type TopicPageViewProps = {
   participation?:ParticipationApi; settingsPath?:string; navigationActor?:number|null; navigationRevision?:string; navigationAllowed?:boolean;
-  readmeEditor?:ReactNode; configFileDirty?:boolean;
+  readmeEditor?:ReactNode; configFileDirty?:boolean; onDiscardConfigDraft?:()=>void;
   configOnly?:boolean; owner: string; repo: string; snapshot: TopicSnapshot | null;
   projects: TopicRepository[]; loading: boolean;
   error: TopicPageError | null; windowExhausted: boolean;
@@ -47,7 +47,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
   const editor=props.configAllowed && props.snapshot && <TopicConfigEditor
         snapshot={props.snapshot} draft={props.draft ?? props.snapshot.configText ?? NEW_TOPIC_DRAFT}
         authenticated={props.authenticated === true} appAllowed={props.appAllowed===true} appMessage={props.appMessage} allowed={props.configAllowed===true} checking={props.configChecking===true} onCheck={props.onConfigCheck??(()=>{})}
-        pending={props.configPending === true||props.configFileDirty===true} uncertain={props.configUncertain === true}
+        pending={props.configPending === true} fileEditing={props.configFileDirty===true} uncertain={props.configUncertain === true}
         awaitingMerge={props.configAwaitingMerge === true}
         onRecheck={props.onConfigRecheck ?? (()=>{})}
         error={props.configError ?? ''} result={props.configResult ?? null} receipt={props.configReceipt}
@@ -68,6 +68,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       </section>
       {props.configFileDirty&&<p role="status">请先保存或放弃详细介绍草稿。</p>}
       {editor}
+      {props.configAllowed&&props.onDiscardConfigDraft&&<button type="button" disabled={props.configPending||props.configFileDirty} onClick={props.onDiscardConfigDraft}>放弃未保存的设置修改</button>}
       {props.readmeEditor}
     </section>
   }

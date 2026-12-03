@@ -353,9 +353,16 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied',sourceError=false,noCover=false,inherited=false
  const reads=[]
- const personalReads=[]
+ const personalReads=[],fileWrites=[]
+ let readmeSha='d'.repeat(40)
  const makeApi=()=>createTopicPageApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/repo-config'&&init.method==='POST'){
+   const body=JSON.parse(init.body);fileWrites.push(body)
+   assert.equal(body.action,'save_readme');assert.equal(body.actorId,actor);assert.equal(body.expectedRepoId,50);assert.equal(body.expectedHeadSha,snapshot.headSha);assert.equal(body.expectedFileSha,readmeSha);assert.equal(body.branch,'main');assert.equal(body.confirmed,true)
+   snapshot.readme=body.content;readmeSha='e'.repeat(40);snapshot.headSha='f'.repeat(40)
+   return Response.json({state:'file_committed',path:'README.md',branch:'main',headSha:snapshot.headSha,commitSha:snapshot.headSha,fileSha:readmeSha})
+  }
   assert.equal(init.method||'GET','GET');reads.push(u.pathname)
   if(u.pathname==='/api/github-session'){
    const body=sessionWire(!!actor,actor)
@@ -365,7 +372,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
   if(u.pathname==='/api/repo-config'){
    assert.equal(u.searchParams.get('view'),'readme');assert.equal(Number(u.searchParams.get('actorId')),actor)
-   return Response.json({state:'readme_file',actorId:actor,repositoryId:50,branch:'main',headSha:snapshot.headSha,protectedBranch:false,canSaveProfile:false,canSaveFiles:true,readme:{state:'ready',sha:'d'.repeat(40),text:snapshot.readme}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+   return Response.json({state:'readme_file',actorId:actor,repositoryId:50,branch:'main',headSha:snapshot.headSha,protectedBranch:false,canSaveProfile:false,canSaveFiles:true,readme:{state:'ready',sha:readmeSha,text:snapshot.readme}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
   }
   if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n',...(inherited&&u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:banner}}:{})}:snapshot)
   if(u.pathname==='/api/topic-projects'){
@@ -476,6 +483,13 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(reads.filter(p=>p==='/api/repo-config').length,0)
   await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='编辑活动详细介绍').click());await expectLoaded(view.host,/保存详细介绍/,'activity README editor')
   assert.equal(reads.filter(p=>p==='/api/repo-config').length,1);assert.equal(view.host.querySelector('#profile-readme').value,snapshot.readme.replace(/\r\n/g,'\n'));assert.equal(view.host.querySelector('#profile-display-name'),null)
+  const originalConfig=snapshot.configText,originalConfigSha=snapshot.configSha
+  await act(async()=>{const input=view.host.querySelector('#profile-readme');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'# Activity\n\nUpdated event introduction');input.dispatchEvent(new Event('input',{bubbles:true}))})
+  assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存设置').disabled)
+  const previousConfirm=window.confirm;window.confirm=()=>true
+  try{await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='保存详细介绍').click());await expectLoaded(view.host,/检查活动管理权限/,'activity introduction committed and refreshed')}finally{window.confirm=previousConfirm}
+  assert.equal(fileWrites.length,1);assert.equal(fileWrites[0].content,'# Activity\r\n\r\nUpdated event introduction');assert.equal(snapshot.configText,originalConfig);assert.equal(snapshot.configSha,originalConfigSha)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/文件已保存/,'independent activity file receipt')
   await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from authorized settings')
   assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor()
   // Fresh settings entries must have a real destination, independent of history or permission.

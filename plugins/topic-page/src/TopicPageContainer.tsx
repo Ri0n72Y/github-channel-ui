@@ -5,7 +5,7 @@ import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stable
 import { uncertainWriteResult,requestState } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { validTopicRepository, loadInstalledTopicBatch } from './domain.mjs'
-import { reconcileTopicDraft, sameTopicConfigBase, topicFormSubmission, topicForm, topicSourceForm, NEW_TOPIC_DRAFT, type TopicConfigDraft, type TopicConfigBase } from './topic-config-draft'
+import { reconcileTopicDraft, sameTopicConfigBase, topicFormSubmission, topicSourceForm, NEW_TOPIC_DRAFT, type TopicConfigDraft, type TopicConfigBase } from './topic-config-draft'
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
@@ -471,6 +471,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
     settingsPath={settingsPath??undefined} configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}
     configPending={savingConfig||readmeWrites.pending} configFileDirty={readmeDirty}
+    onDiscardConfigDraft={draftDirty.current?()=>{if(canManage&&!savingConfig&&!readmeWrites.pending&&window.confirm('放弃未保存的活动设置修改？')){draftDirty.current=false;setDraft(sourceText.current)}}:undefined}
     readmeEditor={configOnly&&api.getProfileFiles&&api.writeProfileFile&&api.checkProfileFile?<ProfileFilesEditor api={api} owner={owner} repo={repo} writes={readmeWrites} readmeOnly enabled={readmeAllowed} expectedActor={actorId??undefined} expectedRepositoryId={readmeSourceId} interactionDirty={draftDirty.current} interactionLoading={savingConfig||state.loading} interactionHead={state.snapshot?.headSha} onDirty={setReadmeDirty} onSaved={()=>setRevision(n=>n+1)} autoOpen={false}/>:undefined} configPermissionError={ledgerError.config||configPermissionError} configError={ledgerError.config||configError} configResult={configResult}
     configReceipt={configReceipt} writeCheckError={ledgerError.report|| (authenticated&&!actorId?'当前会话缺少已验证的稳定 GitHub 身份，暂不能提交。':'')}
     configUncertain={configUncertain}
