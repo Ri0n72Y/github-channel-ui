@@ -227,10 +227,20 @@
 .page * {box-sizing:border-box;min-width:0}
 .headCard,.projectCard {border:1px solid var(--lc-stroke);background:var(--lc-surface);
   border-radius:14px;box-shadow:var(--lc-shadow)}
-.headCard {display:flex;align-items:stretch;margin-bottom:14px;gap:0;overflow:hidden}
-.headCard > .headImage {display:block;width:40%;min-width:0;flex:0 0 40%;max-height:160px;
-  object-fit:contain;align-self:center;background:var(--lc-surface-input)}
-.headCopy {flex:1;min-width:0;padding:12px 16px}
+.headCard {margin-bottom:14px;overflow:hidden;container-type:inline-size;container-name:topic-head}
+.headLayout {display:flex;align-items:flex-start;gap:0}
+.headLayout > .headImage {display:block;width:57%;min-width:0;flex:0 0 57%;height:auto;align-self:flex-start}
+.headCopy {flex:1;min-width:0;padding:16px 20px;align-self:center}
+.headLayout[data-cover-shape='wide'] {flex-direction:column}
+.headLayout[data-cover-shape='wide'] > .headImage {width:100%;flex:none}
+.headLayout[data-cover-shape='wide'] > .headCopy {width:100%}
+.headLayout[data-cover-shape='portrait'] > .headImage {width:auto;height:auto;max-width:40%;max-height:min(65vh,560px);flex:0 1 auto;align-self:center}
+@container topic-head (max-width:860px){
+  .headLayout {flex-direction:column}
+  .headLayout > .headImage {width:100%;flex:none}
+  .headLayout > .headCopy {width:100%}
+  .headLayout[data-cover-shape='portrait'] > .headImage {max-width:100%;flex:none}
+}
 .headCopy h1 {font-size:clamp(26px,2.6vw,32px);line-height:1.15;margin:3px 0 5px}
 .description {line-height:1.45;margin:4px 0;font-size:14px;color:var(--lc-text-secondary);overflow-wrap:anywhere}
 .description[data-collapsed='true'] {max-height:4.35em;overflow:hidden}
@@ -276,7 +286,13 @@ a.cardSource:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px
   color:var(--lc-text-muted);font-size:12px}
 .cardMeta {display:flex;justify-content:space-between;gap:6px;color:var(--lc-text-muted);font-size:11px;margin:5px 0 0;line-height:1.3}
 @media(max-width:1000px){.page{padding-inline:20px}}
-@media(max-width:700px){.page{padding-inline:14px}.headCard{display:block}.headCard>.headImage{width:100%;max-height:160px}
+@media(max-width:900px){
+  .headLayout {flex-direction:column}
+  .headLayout > .headImage {width:100%;flex:none}
+  .headLayout > .headCopy {width:100%}
+  .headLayout[data-cover-shape='portrait'] > .headImage {max-width:100%;flex:none}
+}
+@media(max-width:700px){.page{padding-inline:14px}
   .headCopy{padding:12px 14px}.headActions{gap:2px 10px}}
 @media(prefers-reduced-motion:reduce){.projectCard{transition:none}}
 
