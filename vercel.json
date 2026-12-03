@@ -68,6 +68,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "fix/topic-capability-sha-20261203": false,
       "fix/ui-copy-svg-20261203": false,
       "fix/repo-home-owner-ux-20261121": false,
       "ci-governance-budget-20261118": false,

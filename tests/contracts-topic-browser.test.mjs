@@ -137,8 +137,34 @@ test('browser API revalidates configured cover and ignores standalone legacy URL
     .getSnapshot(route,signal()),{status:502,stage:'config'})
 })
 
-test('Topic Config verifies the actual write outcome and invalidates only the committed source caches',async()=>{
+test('Topic Config verifies capability and actual write outcome and invalidates only the committed source caches',async()=>{
  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const ready={state:'ready',target:'sample/repo',branch:'main',headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',fileSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',mode:'commit',canSave:true}
+ let capability=ready,capabilityStatus=200,capabilityReads=0
+ const capabilityApi=createTopicPageApi(observeHttp(async(address,init={})=>{
+  const u=new URL(address,'https://local.test');capabilityReads++
+  assert.equal(u.pathname,'/api/topic-config');assert.equal(init.method||'GET','GET')
+  assert.equal(init.credentials,'same-origin');assert.equal(init.cache,'no-store')
+  assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
+  assert.equal(u.searchParams.get('capability'),'1');assert.equal(u.searchParams.get('actorId'),'42')
+  return Response.json(capability,{status:capabilityStatus})
+ }))
+ const check=()=>capabilityApi.getConfigCapability(route,signal(),42)
+ for(const value of [ready,{...ready,fileSha:null,mode:'pr'},{...ready,headSha:ready.headSha.toUpperCase(),fileSha:ready.fileSha.toUpperCase()}]){
+  capability=value;const {state,...expected}=value;const before=capabilityReads
+  assert.deepEqual(await check(),expected);assert.equal(capabilityReads,before+1)
+ }
+ for(const field of ['headSha','fileSha']){
+  for(const invalid of ['g'.repeat(40),String.fromCharCode(92).repeat(40),'a'.repeat(39),'a'.repeat(41),42]){
+   capability={...ready,[field]:invalid};const before=capabilityReads
+   await assert.rejects(check(),{status:502});assert.equal(capabilityReads,before+1)
+  }
+ }
+ for(const patch of [{headSha:null},{fileSha:undefined},{target:'sample/other'},{canSave:false},{branch:''},{mode:'unknown'}]){
+  capability={...ready,...patch};const before=capabilityReads
+  await assert.rejects(check(),{status:502});assert.equal(capabilityReads,before+1)
+ }
+ capabilityStatus=403;capability={error:'permission denied'};await assert.rejects(check(),{status:403})
  const sample=sourceSnapshot(),other={owner:'sample',repo:'other'}
  const otherSnapshot={...sample,repository:{owner:'sample',name:'other',full_name:'sample/other',
   html_url:'https://github.com/sample/other'}}
