@@ -307,4 +307,8 @@
 .uploadDialog::backdrop{background:rgb(0 0 0 / 58%)}
 .uploadDialog p{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;line-height:1.5}
 @container (min-width:560px){.imageLayout{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}}
-@media(max-width:600px){.fieldActions>.primaryAction,.imageUpload>.primaryAction,.imageControls>button{width:100%}.fieldActions>.primaryAction{flex:1 1 100%}}
+@media(max-width:600px){
+ .fieldActions>.primaryAction,.imageControls>button{width:100%}
+ .profileFiles .imageUpload>button.primaryAction{width:100%;margin:0;justify-self:stretch}
+ .fieldActions>.primaryAction{flex:1 1 100%}
+}

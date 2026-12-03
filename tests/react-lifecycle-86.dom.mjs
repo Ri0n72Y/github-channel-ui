@@ -1,5 +1,6 @@
 import test, { before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 
@@ -4217,16 +4218,29 @@ test('Profile and README saves are independent and an uncertain README remains l
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
  let repositoryDescription='Existing introduction',descriptionUnknown=false
- const posts=[]
+ let imagePost=null,profileRead=null,coverSha=null
+ const checks=[],posts=[]
  const api=createRepoConfigApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
   if(url.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
   assert.equal(url.pathname,'/api/repo-config')
   if(init.method!=='POST'){
-   if(view==='profile')return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,repositoryDescription,canSaveDescription:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,{state:'missing',sha:null}]))},{headers:installedHeaders})
+   if(view==='profile'){
+    if(profileRead)await profileRead(init.signal)
+    return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:false,canSaveProfile:true,canSaveFiles:true,repositoryDescription,canSaveDescription:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,path==='cover.jpg'&&coverSha?{state:'ready',sha:coverSha}:{state:'missing',sha:null}]))},{headers:installedHeaders})
+   }
+   if(view==='profile_check'){
+    checks.push(Object.fromEntries(url.searchParams))
+    return Response.json({state:'file_check',actorId:actor,repositoryId:50,path:url.searchParams.get('path'),headSha:head,currentMatches:false},{headers:installedHeaders})
+   }
    return Response.json({state:'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:true,canSaveConfig:false}},{headers:installedHeaders})
   }
   const body=JSON.parse(init.body);posts.push(body)
+  if(body.action==='upload_profile_image'){
+   assert.equal(url.searchParams.get('upload'),'profile_image')
+   assert.ok(imagePost,'unexpected image POST')
+   return imagePost(body,init.signal)
+  }
   if(body.action==='save_description'){
    assert.equal(body.expectedDescription,repositoryDescription);repositoryDescription=body.description
    if(descriptionUnknown)throw Error('lost response')
@@ -4335,6 +4349,178 @@ test('Profile and README saves are independent and an uncertain README remains l
   assert.doesNotMatch(app.host.textContent,/仓库简介写入结果未知/)
   actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await until(()=>app.host.textContent.includes('仓库简介写入结果未知')&&button('保存项目介绍'))
   assert.ok(button('保存项目介绍').disabled);assert.equal(readWriteCheck(descriptionScope).state,'pending');assert.equal(posts.length,3)
+
+  // Exercise the same registered route after a clean actor change. Only the
+  // browser file/decode/dialog ports, HTTP responses and long deadline timers
+  // are controlled; the bytes are ordinary text, not an image sample.
+  actor=126;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  posts.length=0
+  const bytes=new TextEncoder().encode('upload lifecycle fixture, not an image')
+  const expectedDigest=createHash('sha256').update(bytes).digest('hex')
+  const coverScope=()=>({actor,owner:'sample',repo:'repo',kind:'venture-cover',fixture:false})
+  const oldCreateURL=URL.createObjectURL,oldRevokeURL=URL.revokeObjectURL
+  const oldSetTimeout=window.setTimeout,oldClearTimeout=window.clearTimeout,oldNow=Date.now
+  const deadlines=new Map()
+  let timerId=-1,offset=0,sequence=0
+  const currentDialog=()=>app.host.querySelector('dialog')
+  const coverValue=()=>field('venture-image-cover').value
+  const picker=()=>field('profile-image-pick-cover')
+  const heading=()=>field('venture-image-cover-heading')
+  const assertPending=(expectedHead,expectedFile)=>{
+   const record=readWriteCheck(coverScope())
+   assert.equal(record?.state,'pending')
+   assert.deepEqual(record.fileEvidence,{repositoryId:50,branch:'main',path:'cover.jpg',expectedHeadSha:expectedHead,expectedFileSha:expectedFile,digest:expectedDigest})
+  }
+  const validReceipt=(commit,fileSha)=>({state:'file_committed',path:'cover.jpg',branch:'main',headSha:commit,commitSha:commit,fileSha,url:'https://raw.githubusercontent.com/sample/repo/'+commit+'/cover.jpg'})
+  function assertUpload(body,expectedHead,expectedFile){
+   assert.equal(body.actorId,actor);assert.equal(body.expectedRepoId,50);assert.equal(body.branch,'main')
+   assert.equal(body.slot,'cover');assert.equal(body.format,'jpg');assert.equal(body.expectedHeadSha,expectedHead)
+   assert.equal(body.expectedFileSha,expectedFile);assert.equal(body.expectedDigest,expectedDigest)
+   assert.equal(body.replace,expectedFile!==null)
+   assertPending(expectedHead,expectedFile)
+  }
+  async function selectFile(read=async()=>bytes.buffer){
+   const dialog=currentDialog(),file=field('profile-image-file-cover')
+   dialog.showModal=()=>dialog.setAttribute('open','')
+   dialog.close=()=>dialog.removeAttribute('open')
+   Object.defineProperty(file,'files',{configurable:true,value:[{name:'cover.jpg',type:'image/jpeg',size:bytes.length,arrayBuffer:read}]})
+   try{await act(async()=>file.dispatchEvent(new Event('change',{bubbles:true})))}finally{delete file.files}
+   const image=app.host.querySelector('img[alt="本地待上传图片预览"]')
+   assert.ok(image)
+   assert.equal(app.host.querySelectorAll('img[alt*="预览"]').length,1)
+   Object.defineProperties(image,{naturalWidth:{value:32},naturalHeight:{value:32}})
+   await act(async()=>image.dispatchEvent(new Event('load')))
+   const upload=button('上传封面');assert.ok(upload&&!upload.disabled)
+   upload.focus()
+   return upload
+  }
+  async function expireDeadline(){
+   assert.equal(deadlines.size,1)
+   const [[id,entry]]=deadlines
+   offset+=entry.delay+1;deadlines.delete(id)
+   await act(async()=>entry.callback())
+  }
+  async function refreshFiles(){
+   profileRead=null
+   await click('重新读取资料文件')
+   await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+  }
+  try{
+   URL.createObjectURL=()=> 'blob:https://local.test/lifecycle-'+(++sequence)
+   URL.revokeObjectURL=()=>{}
+   Date.now=()=>oldNow()+offset
+   window.setTimeout=(callback,delay,...args)=>{
+    if(delay>1000){const id=timerId--;deadlines.set(id,{callback:()=>callback(...args),delay});return id}
+    return oldSetTimeout.call(window,callback,delay,...args)
+   }
+   window.clearTimeout=id=>{if(!deadlines.delete(id)&&id>=0)oldClearTimeout.call(window,id)}
+
+   // A deadline before the POST must never create a durable write lock.
+   const neverRead=deferred()
+   const readTimeoutButton=await selectFile(()=>neverRead.promise)
+   await act(async()=>readTimeoutButton.click())
+   assert.equal(currentDialog().open,true)
+   await expireDeadline()
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('读取图片超时'))
+   assert.equal(posts.length,0);assert.equal(readWriteCheck(coverScope()),null)
+   await until(()=>document.activeElement===readTimeoutButton)
+   await act(async()=>neverRead.resolve(bytes.buffer))
+   await flush();assert.equal(posts.length,0);assert.equal(readWriteCheck(coverScope()),null)
+   await click('取消选择')
+
+   // A successful single POST must keep the whole-page gate until the
+   // independent readback resolves; its URL is only an unsaved profile draft.
+   const firstHead=head,firstCommit='1'.repeat(40),firstFile='2'.repeat(40)
+   const post=deferred(),readback=deferred()
+   let readbackStarted=0
+   imagePost=(body,signal)=>{assertUpload(body,firstHead,null);assert.equal(signal.aborted,false);return post.promise}
+   const upload=await selectFile(),otherSave=button('保存项目介绍')
+   await act(async()=>upload.click());await until(()=>posts.length===1)
+   assert.equal(currentDialog().open,true);assertPending(firstHead,null)
+   head=firstCommit;coverSha=firstFile
+   profileRead=async()=>{readbackStarted++;await readback.promise}
+   await act(async()=>post.resolve(Response.json(validReceipt(firstCommit,firstFile))))
+   await until(()=>readbackStarted>0)
+   assert.equal(currentDialog().open,true);assert.equal(readWriteCheck(coverScope()).state,'confirmed')
+   assert.equal(coverValue(),validReceipt(firstCommit,firstFile).url)
+   assert.equal(button('保存项目资料').disabled,true)
+   await act(async()=>{upload.click();otherSave.click();button('保存项目资料').click()})
+   assert.equal(posts.length,1);assert.equal(currentDialog().open,true)
+   profileRead=null;await act(async()=>readback.resolve())
+   await until(()=>!currentDialog().open&&!button('保存项目资料').disabled)
+   assert.equal(coverValue(),validReceipt(firstCommit,firstFile).url)
+   assert.equal(profileText.includes(coverValue()),false);assert.equal(posts.length,1)
+   assert.match(app.host.textContent,/图片已上传，保存项目资料后生效/)
+   await until(()=>document.activeElement===picker()||document.activeElement===heading())
+   assert.equal(deadlines.size,0)
+
+   // A definitive rejection clears this exact write lock, leaves the
+   // previous draft intact, and does not retry on release.
+   imagePost=body=>{assertUpload(body,firstCommit,firstFile);return Response.json({state:'rejected',error:'controlled rejection',outcomeUnknown:false},{status:403})}
+   await selectFile();await click('上传封面')
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('controlled rejection'))
+   assert.equal(posts.length,2);assert.equal(readWriteCheck(coverScope()),null)
+   assert.equal(coverValue(),validReceipt(firstCommit,firstFile).url)
+   assert.equal(button('保存项目资料').disabled,true)
+   await refreshFiles();await click('取消选择')
+
+   // POST timeout retains the original evidence; even a late valid reply
+   // after abort cannot fill the draft or initiate another mutation.
+   const late=deferred();let postSignal
+   imagePost=(body,signal)=>{assertUpload(body,firstCommit,firstFile);postSignal=signal;return late.promise}
+   const previousValue=coverValue(),lateReceipt=validReceipt('3'.repeat(40),'4'.repeat(40))
+   await selectFile();await click('上传封面');await until(()=>posts.length===3)
+   assertPending(firstCommit,firstFile);assert.equal(currentDialog().open,true)
+   await expireDeadline()
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('图片上传超时'))
+   assert.equal(postSignal.aborted,true);assertPending(firstCommit,firstFile)
+   assert.equal(coverValue(),previousValue)
+   assert.ok(button('上传封面').disabled)
+   await until(()=>document.activeElement===heading())
+   await act(async()=>late.resolve(Response.json(lateReceipt)));await flush()
+   assert.equal(coverValue(),previousValue);assert.equal(posts.length,3);assertPending(firstCommit,firstFile)
+   const check=()=>button('核查文件结果')
+   assert.ok(check()&&!check().disabled);await click('核查文件结果')
+   await until(()=>app.host.textContent.includes('当前文件与原提交内容不同或不存在'))
+   assert.equal(checks.length,1);assert.equal(checks[0].actorId,'126');assert.equal(checks[0].repositoryId,'50');assert.equal(checks[0].path,'cover.jpg');assert.equal(checks[0].digest,expectedDigest)
+   assertPending(firstCommit,firstFile);assert.equal(posts.length,3)
+
+   // A different actor can independently obtain a trustworthy file receipt.
+   // Failure of the necessary readback retains the receipt and stale gate.
+   const unknownScope=coverScope()
+   actor=127;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+   await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+   assert.equal(readWriteCheck(unknownScope).state,'pending');assert.equal(readWriteCheck(coverScope()),null)
+   const unknownReply=deferred()
+   imagePost=body=>{assertUpload(body,firstCommit,firstFile);return unknownReply.promise}
+   await selectFile();await click('上传封面');await until(()=>posts.length===4)
+   await act(async()=>unknownReply.resolve(Response.json({state:'file_unknown',path:'cover.jpg',branch:'main',outcomeUnknown:true,error:'controlled unknown'})))
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('封面：写入结果待核查'))
+   assertPending(firstCommit,firstFile);assert.equal(coverValue(),'');assert.equal(posts.length,4)
+   assert.ok(button('上传封面').disabled)
+
+   actor=128;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+   await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+   const lastCommit='5'.repeat(40),lastFile='6'.repeat(40)
+   imagePost=body=>{
+    assertUpload(body,firstCommit,firstFile)
+    head=lastCommit;coverSha=lastFile
+    profileRead=async()=>{throw Error('controlled readback failure')}
+    return Response.json(validReceipt(lastCommit,lastFile))
+   }
+   await selectFile();await click('上传封面')
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('文件版本或权限已变化'))
+   assert.equal(posts.length,5);assert.equal(readWriteCheck(coverScope()).state,'confirmed')
+   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/commit/'+lastCommit+'"]'))
+   assert.equal(coverValue(),validReceipt(lastCommit,lastFile).url)
+   assert.equal(profileText.includes(coverValue()),false)
+   assert.ok(button('保存项目资料').disabled);assert.equal(deadlines.size,0)
+  }finally{
+   imagePost=null;profileRead=null
+   URL.createObjectURL=oldCreateURL;URL.revokeObjectURL=oldRevokeURL
+   window.setTimeout=oldSetTimeout;window.clearTimeout=oldClearTimeout;Date.now=oldNow
+  }
  }finally{await app.close()}
 })
 
