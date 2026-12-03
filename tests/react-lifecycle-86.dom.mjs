@@ -468,6 +468,54 @@ test('Config combined form save retains all fields; definitive rejection and mai
   assert.deepEqual(j.posts().map(x=>x.body),Array(3).fill({action:'save_config',owner:'sample',repo:'repo',branch:'main',actorId:123,confirmed:true,content:body.content,expectedHeadSha:'a'.repeat(40),expectedFileSha:'b'.repeat(40)}))
   j.verify()
  }finally{window.confirm=confirm;await app.close()}
+
+ window.sessionStorage.clear()
+ const missing='version: 1\nupdates: 12\nteam: []\n'
+ const blankPlan={createLabels:[],removeIssueLabels:[],impact:{definitions:0,issues:0,removals:0},hasChanges:false,requiresConfirmation:false}
+ let current={...configSnapshot(missing),plan:blankPlan},readOverride=null,submitted,saves=0
+ const sha=n=>n.repeat(40),preview='d'.repeat(64)
+ const readback=await configJourney({read:()=>readOverride?readOverride():Response.json(current),write:entry=>{
+  if(entry.body.action==='sync_labels')return Response.json({state:'ready',createdLabels:[],removedAssociations:[{number:12,label:'channel:obsolete'}]})
+  submitted=entry.body.content;saves++
+  return Response.json({state:'sync_pending',commitSha:sha(saves===1?'e':'9'),fileSha:sha(saves===1?'f':'8')})
+ }})
+ const host=readback.app.host,button=label=>buttonWith(host,label),refresh=async()=>{await act(async()=>button('重新读取当前设置').click());await flush()}
+ const success=()=>[...host.querySelectorAll('[role="status"]')].some(x=>x.textContent.includes('设置已保存'))
+ try{
+  assert.match(host.textContent,/尚未设置讨论频道/)
+  await act(async()=>input(host.querySelector('#venture-description'),'profile only'))
+  const first=deferred();readOverride=()=>first.promise
+  await act(async()=>button('保存设置').click());await flush()
+  assert.equal(readback.posts().length,1)
+  assert.equal(parseVentureConfig(submitted,'sample','repo').config.namespaces?.channel,undefined)
+  assert.equal(success(),false);assert.equal(button('应用频道变更'),undefined)
+  current={...current,headSha:sha('e'),fileSha:sha('f'),configText:submitted}
+  readOverride=null;first.resolve(Response.json(current));await flush()
+  assert.equal(success(),true);assert.equal(readback.posts().length,1)
+  await act(async()=>button('设置频道').click())
+  await act(async()=>input(host.querySelector('#venture-description'),'profile and empty channels'))
+  const second=deferred();readOverride=()=>second.promise
+  await act(async()=>button('保存设置').click());await flush()
+  assert.equal(readback.posts().length,2)
+  assert.deepEqual(parseVentureConfig(submitted,'sample','repo').config.namespaces.channel,[])
+  assert.equal(success(),false);assert.equal(button('应用频道变更'),undefined)
+  second.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
+  assert.match(host.textContent,/GitHub temporarily unavailable/);assert.equal(success(),false)
+  readOverride=null;current={...configSnapshot(current.configText),headSha:sha('e'),fileSha:sha('f')}
+  await refresh()
+  assert.equal(success(),false);assert.ok(button('应用频道变更').disabled);assert.ok(button('启用频道 review').disabled)
+  assert.equal(readback.posts().length,2)
+  current={...configSnapshot(submitted),headSha:sha('9'),fileSha:sha('8'),snapshotId:preview,
+   plan:{createLabels:[],removeIssueLabels:[{number:12,labels:['channel:obsolete']}],impact:{definitions:0,issues:1,removals:1},hasChanges:true,requiresConfirmation:true}}
+  await refresh()
+  assert.equal(success(),true);assert.ok(button('应用频道变更').disabled);assert.equal(readback.posts().length,2)
+  await act(async()=>host.querySelector('input[type="checkbox"]').click())
+  assert.equal(button('应用频道变更').disabled,false)
+  window.confirm=()=>false;await act(async()=>button('应用频道变更').click());assert.equal(readback.posts().length,2)
+  window.confirm=()=>true;await act(async()=>button('应用频道变更').click());await flush()
+  assert.deepEqual(readback.posts()[2].body,{action:'sync_labels',owner:'sample',repo:'repo',actorId:123,branch:'main',expectedHeadSha:sha('9'),expectedFileSha:sha('8'),confirmed:true,previewId:preview,confirmRemovals:true})
+  assert.equal(readback.posts().length,3);readback.verify()
+ }finally{window.confirm=confirm;await readback.app.close()}
 })
 
 async function memberJourney(write){
@@ -2538,16 +2586,26 @@ test('missing repository evidence cannot authorize an already logged-in discussi
 })
 
 test('unconfirmed Config does not expose management configuration even with affirmative capability',async()=>{
- const snapshot=configSnapshot()
- const j=await configJourney({accessHeaders:{'X-LabourChain-Repository-Access':'unconfirmed'},
-   read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
- try{
-  assert.match(j.app.host.textContent,/当前账号未确认管理权限/)
-  assert.equal(j.app.host.querySelector('#repo-config-source'),null)
-  assert.equal(buttonWith(j.app.host,'保存设置'),undefined)
-  assert.equal(buttonWith(j.app.host,'应用频道变更'),undefined)
-  assert.deepEqual(j.posts(),[])
- }finally{await j.app.close()}
+ const original=configSnapshot('version: 1\nupdates: 12\nteam:\n  - id: stable\n    name: Alice\nnamespaces:\n  channel: [todo]\n')
+ for(const mode of ['unconfirmed','no-save','wrong-actor','missing-file']){
+  const snapshot={...original,capability:{...original.capability,
+   ...(mode==='no-save'?{canSaveConfig:false}:{}),
+   ...(mode==='wrong-actor'?{user:{id:124,login:'other'}}:{})},
+   ...(mode==='missing-file'?{fileSha:null}:{})}
+  const j=await configJourney({accessHeaders:mode==='unconfirmed'?{'X-LabourChain-Repository-Access':'unconfirmed'}:installedHeaders,
+    read:()=>Response.json(snapshot),write:()=>{throw Error('unexpected write')}})
+  try{
+   if(mode==='unconfirmed')assert.match(j.app.host.textContent,/当前账号未确认管理权限/)
+   for(const selector of ['#venture-description','#venture-image-banner','#venture-image-cover','a[href="/sample/repo/members/register"]'])assert.equal(j.app.host.querySelector(selector),null,mode+': '+selector)
+   for(const label of ['编辑成员 Alice','移除成员 Alice','更换动态发布位置','添加频道','移除频道 todo','设置频道','保存设置'])assert.equal(buttonWith(j.app.host,label),undefined,mode+': '+label)
+   assert.equal([...j.app.host.querySelectorAll('label')].some(l=>l.textContent.includes('新频道名称')),false)
+   const create=buttonWith(j.app.host,'启用频道 review'),sync=buttonWith(j.app.host,'应用频道变更')
+   if(mode==='no-save'){assert.ok(create&&!create.disabled);assert.ok(sync&&sync.disabled)}
+   else if(mode==='missing-file'){assert.ok(create&&create.disabled);assert.ok(sync&&sync.disabled)}
+   else {assert.equal(create,undefined);assert.equal(sync,undefined)}
+   assert.deepEqual(j.posts(),[])
+  }finally{await j.app.close()}
+ }
 })
 
 test('project home keeps public data while conflicting read evidence blocks interaction and member permission checks',async()=>{
@@ -3099,6 +3157,8 @@ test('Venture original-operation no-number check preserves lock until independen
   assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.action,'check_initialize')
   assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',operation,defaultBranch:'main'})
+  const query='https://github.com/sample/repo/issues?q='+encodeURIComponent('is:issue '+operation)
+  assert.ok(j.app.host.querySelector('a[href="'+query+'"]'))
   window.confirm=()=>false;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click())
   assert.ok(readWriteCheck(scope));assert.equal(j.posts().length,1)
   window.confirm=()=>true;await act(async()=>buttonWith(j.app.host,'人工核查后解除原操作锁').click());await flush()

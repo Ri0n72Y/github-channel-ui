@@ -60,9 +60,9 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   if(draft)try{prepared=prepareSettingsDraft(draft,owner,repo)}catch(e){validationError=message(e)}
   const changedGroups=effective.state==='ready'&&prepared?changedSettings(effective.config,prepared.config):[]
   const changed=!!draft&&(effective.state!=='ready'||!prepared||changedGroups.length>0)
-  const saved=!!lastSave.current&&lastSave.current.actor===writes.actor&&effective.state==='ready'&&!loading&&!!snapshot&&(!lastSave.current.fileSha||lastSave.current.fileSha===snapshot.fileSha)&&changedSettings(lastSave.current.config,effective.config).length===0
+  const saved=!!lastSave.current&&lastSave.current.actor===writes.actor&&effective.state==='ready'&&!loading&&!!snapshot&&!!context?.expectedFileSha&&(!lastSave.current.fileSha||lastSave.current.fileSha===snapshot.fileSha)&&changedSettings(lastSave.current.config,effective.config).length===0
   const downgrade=effective.state==='ready'&&effective.config.version===2&&draft?.version===1
-  const formAllowed=effective.state==='ready'&&snapshot?.state!=='invalid_config'&&cap?.canSaveConfig===true&&!!draft
+  const formAllowed=effective.state==='ready'&&snapshot?.state!=='invalid_config'&&cap?.canSaveConfig===true&&!!context?.expectedFileSha&&!!draft
   const formDisabled=blocked||anyLock||!formAllowed||downgrade
   function changeDraft(next:VentureSettingsDraft){
     if(formDisabled)return
@@ -71,7 +71,8 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   const channels=draft?draftChannels(draft):undefined
   const plan=snapshot?.plan
   const canSave=formAllowed&&!formDisabled&&changed&&!!prepared&&snapshot?.configText!=null
-  const canSync=snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
+  const channelReadbackReady=(!lastSave.current||saved)&&!!context?.expectedFileSha
+  const canSync=channelReadbackReady&&snapshot?.state!=='invalid_config'&&effective.state==='ready'&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&!!plan?.hasChanges&&(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&(!plan.requiresConfirmation||confirmed)
   function reload(discard=false){
     if(writes.pending||loading)return
     if(!writes.canUseApp){writes.refresh();return}
@@ -126,7 +127,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     if(!canRelease||!window.confirm('已在 GitHub 人工核查原操作，仍存在迟到创建 Issue 的风险。确认仅解除本次核查锁？此操作不会创建 Issue。'))return
     if(writes.clear('venture-init')){setChecked(null);setResult(null);reload()}
   }
-  const canCreateOnly=(name:string)=>!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&cap?.canCreateLabels===true&&!!plan?.createLabels.some(label=>label.name===name)
+  const canCreateOnly=(name:string)=>channelReadbackReady&&!blocked&&!anyLock&&!changed&&!!snapshot?.snapshotId&&cap?.canCreateLabels===true&&!!plan?.createLabels.some(label=>label.name===name)
   function stageChannel(){
     const name=channelName.trim().toLowerCase()
     if(formDisabled||!draft||! /^[a-z0-9][a-z0-9._-]{0,91}$/.test(name)||(channels??[]).includes(name))return
@@ -163,6 +164,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       if(!writes.persist(job,record)){setSnapshot(s=>s?{...s,capability:undefined}:s);return}
       setResult(next)
       if(kind==='venture-config'&&record.state==='confirmed'&&prepared)lastSave.current={actor:context.actorId,config:prepared.config,fileSha:next.fileSha}
+      if(kind==='venture-channel-sync')lastSave.current=null
       if(next.state==='partial_failure'){setSnapshot(s=>s?{...s,capability:undefined}:s)}
       else if(next.state!=='awaiting_pr_merge'){dirty.current=false;setRevision(n=>n+1)}
     }catch(e){
@@ -184,6 +186,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     {error&&<p role="alert">{error}</p>}{writes.error&&<p role="alert">{writes.error}</p>}
     {kinds.map(kind=>{const record=writes.records[kind];return record&&record.state!=='confirmed'&&<div key={kind}><p>{kind==='venture-init'?'开通项目互动':kind==='venture-config'?'保存设置':'应用频道变更'}：{record.state==='pending'?'写入结果未知，请先核查':kind==='venture-init'?'开通申请已提交，合并后生效':'修改已提交，等待合并后生效'} {record.source&&<a href={record.source} target="_blank" rel="noreferrer">查看上次修改</a>}</p>
     {record.operation&&record.issueNumber&&<p><a href={github+'/issues/'+record.issueNumber} target="_blank" rel="noreferrer">查看原动态发布位置</a></p>}
+    {kind==='venture-init'&&record.state==='pending'&&writes.canUseApp&&record.operation&&!record.issueNumber&&<p><a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a></p>}
     {kind==='venture-init'&&record.state==='pending'&&!writes.canUseApp&&<p>原默认分支：{record.defaultBranch} · <a href={github+'/issues?q='+encodeURIComponent('is:issue '+record.operation)} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a>{!record.issueNumber&&api.checkOriginalInitialization&&<button type="button" disabled={writes.checking||writes.pending||!!writes.error} onClick={()=>void checkStoredInitialization()}>核查原初始化</button>}。核查不会创建 Issue 或解除原操作锁；恢复初始化仍需安装 APP。</p>}
     {locked(record)&&!(kind==='venture-init'&&record.state==='pending')&&<button disabled={writes.pending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查实际结果及 PR 状态，确认解除锁定？')&&writes.clear(kind))reload()}}>已核查，解除锁定并重新读取</button>}</div>})}
     {result&&<div role="status"><p>{saved?'设置已保存':result.state==='operation_found'?'已找到原动态发布位置，请确认继续开通':result.state==='operation_not_found'?'本次完整核查未找到原操作，不能确认从未创建':result.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':result.state==='partial_failure'?(result.issueNumber?'项目动态发布位置已建立，开通尚未完成':'操作尚未全部完成，请核查'):result.state==='sync_pending'?'设置已提交，请核对频道变更':result.state==='ready'?'操作已确认，请核对重新读取的设置':'操作已提交，请重新读取确认'}{result.error?'：'+result.error:''}{result.prUrl&&<a href={result.prUrl} target="_blank" rel="noreferrer"> 查看修改</a>}{result.issueUrl&&<a href={result.issueUrl} target="_blank" rel="noreferrer"> 查看动态发布位置</a>}</p>{result.failed?.map((failure,index)=><p key={index}>{failure.name?.replace(/^channel:/,'')??failure.label?.replace(/^channel:/,'')??(failure.number?'讨论 #'+failure.number:'操作失败')}：{failure.error}{failure.retryAfter?' 请至少等待 '+failure.retryAfter+' 秒后重试。':''}</p>)}</div>}
@@ -196,7 +199,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       {init?.state==='pending'&&<p role="status">{init.issueNumber?'项目动态发布位置已建立，开通尚未完成。':'创建结果尚未确认，请核查原操作。'}</p>}
       {!imported&&cap?.canInitialize===true&&(!anyLock||init?.state==='pending')&&<button disabled={blocked||importLoading} onClick={()=>void previewImport()}>{importLoading?'正在读取…':init?.state==='pending'?'读取开通核查资料':'开通项目互动'}</button>}
       {imported?.importPreview&&<><p>将保留 {imported.importPreview.data.team.length} 位成员，{imported.importPreview.data.namespaces?.channel===undefined?'未设置讨论频道':imported.importPreview.data.namespaces.channel.length?'频道：'+imported.importPreview.data.namespaces.channel.map(x=>x.replace(/^channel:/i,'')).join('、'):'无频道'}。</p><button type="button" disabled={writes.pending} onClick={()=>{setImported(null);setChecked(null)}}>取消</button>
-      {init?.state==='pending'?<><label>已核查的原动态讨论编号（留空时核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>{setIssue(e.target.value);setChecked(null)}} placeholder={init.issueNumber?.toString()}/></label>{!init.issueNumber&&!issue.trim()?<button disabled={!canCheck} onClick={()=>void checkOriginal()}>核查原初始化</button>:<button disabled={blocked||originalBranch!==context?.branch} onClick={()=>void execute('venture-init',true)}>继续开通项目互动</button>}{canRelease&&<p><a href={github+'/issues'} target="_blank" rel="noreferrer">在 GitHub 人工核查原操作</a><button onClick={releaseMissing}>人工核查后解除原操作锁</button></p>}{originalBranch!==context?.branch&&<p>原操作默认分支无法核验；保留核查锁，请在 GitHub 人工核查。</p>}</>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认开通</button>}</>}
+      {init?.state==='pending'?<><label>已核查的原动态讨论编号（留空时核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>{setIssue(e.target.value);setChecked(null)}} placeholder={init.issueNumber?.toString()}/></label>{!init.issueNumber&&!issue.trim()?<button disabled={!canCheck} onClick={()=>void checkOriginal()}>核查原初始化</button>:<button disabled={blocked||originalBranch!==context?.branch} onClick={()=>void execute('venture-init',true)}>继续开通项目互动</button>}{canRelease&&<p><button onClick={releaseMissing}>人工核查后解除原操作锁</button></p>}{originalBranch!==context?.branch&&<p>原操作默认分支无法核验；保留核查锁，请在 GitHub 人工核查。</p>}</>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}>确认开通</button>}</>}
     </>}
     </section>
     {formAllowed&&effective.state==='ready'&&draft&&<VentureSettingsFields draft={draft} source={effective.config} owner={owner} repo={repo} disabled={formDisabled} changed={changed} onChange={changeDraft}/>}
@@ -207,7 +210,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         <label className={styles.formField}>新频道名称<input value={channelName} onChange={e=>setChannelName(e.target.value)} disabled={formDisabled}/></label><button disabled={formDisabled||! /^[a-z0-9][a-z0-9._-]{0,91}$/.test(channelName.trim().toLowerCase())||(channels??[]).includes(channelName.trim().toLowerCase())} onClick={stageChannel}>添加频道</button>
       </>}
       {!plan?<p role="status">暂时无法确认频道变更，请重新读取。</p>:plan.hasChanges&&<div className={styles.planGroup}>
-        <p>{changed?'请先保存设置，实际生效后再应用频道变更。':'部分频道变更尚未应用。'}</p>
+        <p>{changed?'请先保存设置，实际生效后再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
         {plan.createLabels.map(label=>cap?.canCreateLabels===true&&<button key={label.name} disabled={!canCreateOnly(label.name)} onClick={()=>void execute('venture-channel-sync',false,label.name)}>启用频道 {label.name.slice(8)}</button>)}
         {plan.requiresConfirmation&&cap?.canRemoveLabels===true&&<><details className={styles.secondaryDetails}><summary>查看受影响的讨论</summary><p>将从 {plan.impact.issues} 条讨论中移除 {plan.impact.removals} 项频道关联，讨论内容及其他频道不会删除。</p><ul>{plan.removeIssueLabels.map(x=><li key={x.number}><a href={github+'/issues/'+x.number} target="_blank" rel="noreferrer">讨论 #{x.number}</a>：{x.labels.map(label=>label.replace(/^channel:/,'')).join('、')}</li>)}</ul></details><label className={styles.confirm}><input type="checkbox" checked={confirmed} disabled={blocked||anyLock||changed} onChange={e=>setConfirmed(e.target.checked)}/>确认移除上述频道关联</label></>}
         {(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&<button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}>应用频道变更</button>}
