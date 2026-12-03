@@ -1095,7 +1095,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  let view
  const open=async(p=path)=>{
   view=await mounted(h(MemoryRouter,{initialEntries:[p]},h(Entry)))
-  if(p===path){await expectLoaded(view.host,['source-failed','source-changed'].includes(mode)?/活动信息待核验/:/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
+  if(p===path&&mode!=='bound'){await expectLoaded(view.host,['source-failed','source-changed'].includes(mode)?/活动信息待核验/:/Controlled Activity/,'source');if(currentActor)await expectLoaded(view.host,/@member/,'actor')}
  }
  const fill=async()=>act(async()=>{
   const field=view.host.querySelector('#repository-name')
@@ -1110,7 +1110,9 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   const login=view.host.querySelector('a[href^="/api/github-login?"]')
   assert.equal(new URL(login.href).searchParams.get('return_to'),path);assert.deepEqual(actions,[])
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
-  for(const [bindingMode,message] of [['bound',/你已拥有参赛项目/],['binding-conflict',/已有多个参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
+  await reset();mode='bound';await open();await expectLoaded(view.host,/Activity project README/,'bound direct route redirects')
+  assert.equal(view.host.querySelector('#repository-name'),null);assert.deepEqual(actions,[])
+  for(const [bindingMode,message] of [['binding-conflict',/暂时无法核验参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
    await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
   }
   await reset();mode='success';await open();await fill()

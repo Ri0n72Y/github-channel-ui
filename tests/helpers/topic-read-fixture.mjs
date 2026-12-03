@@ -9,7 +9,7 @@ export function topicReadFixture({owner='sample',repo='repo',head=HEAD,config='t
   cover=null,venture=null,privateRepo=false,search=()=>({total_count:0,incomplete_results:false,items:[]}),
   intercept=()=>undefined}={}){
   const calls=[],root='/repos/'+owner+'/'+repo
-  const files={'README.md':readme,...(config===null?{}:{'topics.config.yaml':config}),
+  const files={...(readme===null?{}:{'README.md':readme}),...(config===null?{}:{'topics.config.yaml':config}),
     ...(cover===null?{}:{'cover.jpg':cover}),...(venture===null?{}:{'venture.config.yaml':venture})}
   const blob=(path,value)=>({path,type:'blob',mode:'100644',size:Buffer.byteLength(value),sha:blobSha(value)})
   const entries=Object.entries(files).map(([path,value])=>blob(path,value))

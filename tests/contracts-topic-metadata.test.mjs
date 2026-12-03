@@ -45,6 +45,17 @@ test('private source repository cannot expose Topic metadata',async()=>{
   const privateRepo=fixture({private:true})
   const invalid=await createTopicPageEndpoint({fetcher:privateRepo.fetcher}).fetch(new Request(url('topic-page')))
   assert.equal(invalid.status,404)
+  // A complete root tree proving absence permits the activity; a listed blob
+  // whose raw GET fails must still propagate that actual error.
+  const missing=topicReadFixture({readme:null,projects:null})
+  const result=await createTopicPageEndpoint({fetcher:missing.fetcher}).fetch(new Request(url('topic-page')))
+  assert.equal(result.status,200);assert.equal((await result.json()).readme,'')
+  assert.equal(missing.calls.some(c=>c.path.endsWith('/README.md')),false)
+  for(const status of [403,404,503]){
+    const failed=topicReadFixture({intercept:u=>u.hostname==='raw.githubusercontent.com'&&u.pathname.endsWith('/README.md')?new Response('',{status}):undefined})
+    const response=await createTopicPageEndpoint({fetcher:failed.fetcher}).fetch(new Request(url('topic-page')))
+    assert.equal(response.status,status===503?502:status)
+  }
 })
 
 test('#31 Topic API POST is rejected and source target validation occurs before GitHub', async () => {
