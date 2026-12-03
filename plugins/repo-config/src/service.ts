@@ -1,3 +1,4 @@
+import {createProfileApi,type ProfileApi} from './profile-service'
 import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
 import {topicPageApi} from '../../topic-page/src/service'
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
@@ -76,7 +77,7 @@ import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, re
 export type ConfigViewKind='venture'|'import'|'capability'
 export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null}
 export type ModuleSummary=ReadEvidence&{branch:string;modules:Record<'venture'|'labourchain'|'topic',({implemented:boolean;state:string}&ReadFailureDetails)>}
-export interface RepoConfigApi {
+export interface RepoConfigApi extends Partial<ProfileApi> {
   readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind,actor?:number)=>Promise<ConfigSnapshot>
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal,actor?:number)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
@@ -427,7 +428,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
     try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
     catch(error){invalidate();throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
-  return Object.freeze({get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
+  return Object.freeze({...createProfileApi(request,invalidateTopicSource),get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
     save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
       mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
     sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>

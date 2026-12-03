@@ -158,3 +158,25 @@ export function appendVentureMember(text,input,id,owner,repo){
   if(parsed.state!=='ready')fail('Venture 配置未就绪')
   return serializeVentureConfig({...parsed.config,team:[...parsed.config.team,{...input,id}]},owner,repo)
 }
+
+export function prepareVentureProfilePatch(text,fields,owner,repo){
+  validateVentureProfile({version:2,kind:'profile',...fields},owner,repo)
+  if(!shape(fields,['display-name','description','banner','cover']))fail('无效项目资料字段')
+  const doc=parseVentureDocument(text,owner,repo)
+  if(doc.state==='invalid_config')fail('损坏的配置不得覆盖')
+  if(doc.state!=='ready'){
+    const next={version:2,kind:'profile',...fields}
+    if(doc.state==='profile_only'&&['display-name','description','banner','cover'].every(k=>doc.config[k]===next[k]))return {text,document:doc,unchanged:true}
+    return {text:serializeVentureProfile(next,owner,repo),document:doc}
+  }
+  const next={...doc.config}
+  const oldImages=ventureImages(doc.config)
+  const sameImages=oldImages.banner===fields.banner&&oldImages.cover===fields.cover
+  delete next['display-name'];delete next.description;delete next.banner;delete next.cover
+  next['display-name']=fields['display-name']
+  if(fields.description!==undefined)next.description=fields.description
+  if(doc.config.version===1&&sameImages){if(fields.banner!==undefined)next.cover=fields.banner}
+  else{next.version=2;if(fields.banner!==undefined)next.banner=fields.banner;if(fields.cover!==undefined)next.cover=fields.cover}
+  const unchanged=doc.config['display-name']===fields['display-name']&&doc.config.description===fields.description&&sameImages
+  return {text:unchanged?text:serializeVentureConfig(next,owner,repo),document:doc,unchanged}
+}

@@ -48,6 +48,13 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
     const scope:WriteCheckScope={actor:identity.current,owner,repo,kind,fixture}
     try{
       const current=readWriteCheck(scope)
+      if(['venture-init','venture-config','venture-member'].includes(kind)){
+        for(const related of ['venture-init','venture-config','venture-member'] as const){
+          if(related===kind)continue
+          const other=readWriteCheck({...scope,kind:related})
+          if(other&&other.state!=='confirmed')throw Error('同一项目配置仍有待核查的提交，请先处理原操作')
+        }
+      }
       if(resume){
         if(current?.state!=='pending'||kind!=='venture-init'||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch||current.issueNumber!==initial.issueNumber)throw Error('原初始化核查记录不可用')
       }else if(current&&current.state!=='confirmed')throw Error('上次提交仍需在 GitHub 核查')

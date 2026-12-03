@@ -10,7 +10,7 @@ import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
 import { parseVentureConfig, parseVentureDocument, serializeVentureConfig, previewVentureImport, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
 import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
-import {profileView,writeProfileFile,readProfileRoot,readProfileFile} from './_profile-files.mjs'
+import {profileView,writeProfileFile,readProfileRoot,readProfileFile,checkProfileFile} from './_profile-files.mjs'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
 
 const GH = 'https://api.github.com'
@@ -643,16 +643,18 @@ export function createVentureConfigHandler(deps={}){
         if(query.has('branch'))deny('配置只使用实际默认分支',400,'invalid_target')
         const {owner,repo}=paramsFor(request),view=query.get('view')||'summary'
         const args={owner,repo,fetcher,resolve}
-        if(!['summary','venture','import','capability','profile'].includes(view))deny('未知配置入口')
+        if(!['summary','venture','import','capability','profile','profile_check'].includes(view))deny('未知配置入口')
         let session
         try{session=sessionFn(request)}catch{}
         if(!session?.token)deny('请先登录后管理项目设置',401,'unauthenticated')
         const privateArgs={...args,token:session.token}
         const actor=await inspectActor(privateArgs)
         if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
-        if(view==='profile'){
-          if(deps.publication||query.getAll('actorId').length!==1||Number(query.get('actorId'))!==actor.user.id||[...query.keys()].some(k=>!['owner','repo','view','actorId','__lc_route'].includes(k)||query.getAll(k).length!==1))deny('资料请求身份无效',403,'actor_changed')
-          return reply(await profileView(privateArgs,actor,{get:githubRequest,target:targetState,rules:readBranchRules}),200,{repositoryAccess:'installed'})
+        if(view==='profile'||view==='profile_check'){
+          const allowed=['owner','repo','view','actorId','__lc_route',...(view==='profile_check'?['repositoryId','path','digest','commitSha']:[])]
+          if(deps.publication||query.getAll('actorId').length!==1||query.get('actorId')!==String(actor.user.id)||[...query.keys()].some(k=>!allowed.includes(k)||query.getAll(k).length!==1))deny('资料请求身份无效',403,'actor_changed')
+          const result=view==='profile'?await profileView(privateArgs,actor,{get:githubRequest,target:targetState,rules:readBranchRules}):await checkProfileFile(privateArgs,actor,query,{get:githubRequest,target:targetState})
+          return reply(result,200,{repositoryAccess:'installed'})
         }
         const access=await accessFactory({owner,repo,permissions:['contents','issues']})
         if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')

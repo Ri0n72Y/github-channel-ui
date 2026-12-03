@@ -4,6 +4,8 @@ export const VENTURE_LIMIT:number
 type VentureFields={'display-name'?:string;description?:string;updates:number;team:Member[];namespaces?:{channel?:string[]}}
 export type VentureConfig=VentureFields&({version:1;cover?:string;banner?:never}|{version:2;banner?:string;cover?:string})
 export type VentureProfile={version:2;kind:'profile';'display-name':string;description?:string;banner?:string;cover?:string}
+export type VentureProfileFields=Omit<VentureProfile,'version'|'kind'>
+export function prepareVentureProfilePatch(text:string|null,fields:VentureProfileFields,owner:string,repo:string):{text:string;document:VentureConfigParsed|VentureProfileParsed;unchanged?:boolean}
 export type VentureProfileParsed={state:'profile_only';config:VentureProfile}
 export function validateVentureProfile(data:unknown,owner:string,repo:string):VentureProfileParsed
 export function parseVentureDocument(text:string|null,owner:string,repo:string):VentureConfigParsed|VentureProfileParsed
