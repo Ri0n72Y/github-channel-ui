@@ -868,7 +868,7 @@ test('registered configuration routes keep real parent links and local read reco
   await expectLoaded(view.host,/功能模块/,'return from Venture')
   await act(async()=>view.host.querySelector('a[aria-label="查看活动设置"]').click())
   await expectLoaded(view.host,/controlled Topic read failure/,'Topic controlled error')
-  check('活动设置',['/sample/repo','/sample/repo/config'])
+  check('活动设置',['/topic/sample/repo'])
   const retry=view.host.querySelector('button[aria-label="重新读取活动配置"]')
   assert.equal(retry.closest('section').getAttribute('aria-label'),'活动权限核验')
   await act(async()=>retry.click())
@@ -885,16 +885,22 @@ test('registered configuration routes keep real parent links and local read reco
     const collision=await mounted(h(MemoryRouter,{initialEntries:[project+'/config/'+kind]},h(App,{ui:runtime.ui})))
     try{
      await expectLoaded(collision.host,loaded,owner+' '+kind)
-     check(current,[project],collision.host)
      const nav=crumbs(collision.host)[0]
      const unavailable=[...nav.querySelectorAll('span')].find(node=>node.textContent==='项目设置（站内路径不可用）')
-     assert.ok(unavailable,'colliding ordinary parent must be explicitly unavailable')
-     assert.equal(unavailable.closest('a'),null)
+     if(kind==='topic'){
+      check(current,['/topic'+project],collision.host)
+      assert.equal(nav.querySelector('a').textContent,'活动主页')
+      assert.equal(unavailable,undefined)
+     }else{
+      check(current,[project],collision.host)
+      assert.ok(unavailable,'colliding ordinary parent must be explicitly unavailable')
+      assert.equal(unavailable.closest('a'),null)
+      const readsBefore=topicReads
+      await act(async()=>unavailable.click())
+      check(current,[project],collision.host)
+      assert.equal(topicReads,readsBefore,'unavailable parent must not read another Topic')
+     }
      assert.equal(nav.querySelector('a[href="'+project+'/config"]'),null)
-     const readsBefore=topicReads
-     await act(async()=>unavailable.click())
-     check(current,[project],collision.host)
-     assert.equal(topicReads,readsBefore,'unavailable parent must not read another Topic')
      assert.equal(searches,0)
      assert.equal(writes,0)
     }finally{await collision.close()}
