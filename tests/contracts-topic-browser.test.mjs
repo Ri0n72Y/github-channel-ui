@@ -269,3 +269,29 @@ test('participation browser transport accepts only exact receipt and definite re
  response=Response.json(receipt)
  assert.deepEqual(await api.join(route,42,preview,signal()),receipt)
 })
+
+test('base to display upgrades once without changing config fields or replaying source on each viewer',async()=>{
+  const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+  const sample=sourceSnapshot(),calls=[]
+  const inherited='https://images.example/banner.png'
+  const api=createTopicPageApi(async url=>{
+    const u=new URL(url,'https://local.test');calls.push(u)
+    return Response.json({...sample,...(u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:inherited}}:{})})
+  })
+  const base=await api.getSnapshot(route,signal())
+  assert.equal(base.effectiveBanner,undefined)
+  const display=await Promise.all([api.getSnapshot(route,signal(),false,true),api.getSnapshot(route,signal(),false,true)])
+  for(const value of display){
+    assert.deepEqual(value.effectiveBanner,{state:'configured',source:'venture',url:inherited})
+    assert.equal(value.config.cover,undefined)
+    assert.equal(value.coverUrl,null)
+  }
+  assert.equal(calls.length,2)
+  assert.equal(calls[1].searchParams.get('view'),'display')
+  assert.equal(await api.getSnapshot(route,signal()),base)
+  await api.getSnapshot(route,signal(),false,true)
+  assert.equal(calls.length,2)
+  api.invalidateSource(route)
+  await api.getSnapshot(route,signal(),false,true)
+  assert.equal(calls.length,3)
+})

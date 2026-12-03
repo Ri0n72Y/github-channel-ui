@@ -6,11 +6,11 @@ export const json=(data,status=200,headers={})=>Response.json(data,{status,heade
 export function topicReadFixture({owner='sample',repo='repo',head=HEAD,config='topic: labourchain\n',
   readme='# Real Title\nDescription one\nDescription two\nemail: hi@example.org\ndatetime: Friday',
   projects={'valid.yaml':'repository: Member/Project\n','broken.yml':'unrecognized: broken\n'},
-  cover=null,privateRepo=false,search=()=>({total_count:0,incomplete_results:false,items:[]}),
+  cover=null,venture=null,privateRepo=false,search=()=>({total_count:0,incomplete_results:false,items:[]}),
   intercept=()=>undefined}={}){
   const calls=[],root='/repos/'+owner+'/'+repo
   const files={'README.md':readme,...(config===null?{}:{'topics.config.yaml':config}),
-    ...(cover===null?{}:{'cover.jpg':cover})}
+    ...(cover===null?{}:{'cover.jpg':cover}),...(venture===null?{}:{'venture.config.yaml':venture})}
   const blob=(path,value)=>({path,type:'blob',mode:'100644',size:Buffer.byteLength(value),sha:blobSha(value)})
   const entries=Object.entries(files).map(([path,value])=>blob(path,value))
   if(projects!==null)entries.push({path:'projects',type:'tree',mode:'040000',sha:PROJECT_TREE})

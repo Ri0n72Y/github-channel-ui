@@ -207,3 +207,47 @@ test('#83 configured cover only, no arbitrary server image request or legacy fal
     assert.equal(m.calls.filter(c=>c.path==='/search/repositories').length,0)
   }
 })
+
+test('display-only Venture fallback shares the source generation and never reads the portrait',async()=>{
+  const banner='https://images.example/banner.png',own='https://images.example/topic.png'
+  const v1='version: 1\nupdates: 12\nteam: []\ncover: '+banner+'\n'
+  const v2='version: 2\nupdates: 12\nteam: []\nbanner: '+banner+'\ncover: https://images.example/portrait.png\n'
+  for(const [config,venture,expected,extra] of [
+    ['topic: labourchain\ncover: '+own+'\n',v1,{state:'configured',source:'topic',url:own},0],
+    ['topic: labourchain\n',null,{state:'missing'},0],
+    ['topic: labourchain\n',v1,{state:'configured',source:'venture',url:banner},1],
+    ['topic: labourchain\n',v2,{state:'configured',source:'venture',url:banner},1],
+    ['topic: labourchain\n',v2.replace('banner: '+banner+'\n',''),{state:'missing'},1],
+    ['topic: labourchain\n','invalid',{state:'unavailable'},1],
+    [null,v1,{state:'configured',source:'venture',url:banner},1]
+  ]){
+    const m=topicReadFixture({config,venture,projects:null}),e=endpoints(m)
+    const first=await get(e.meta,source)
+    assert.equal(first.status,200)
+    assert.equal((await first.json()).effectiveBanner,undefined)
+    const baseline=counts(m.calls)
+    const [a,b]=await Promise.all([get(e.meta,source+'&view=display'),get(e.meta,source+'&view=display')])
+    for(const res of [a,b]){
+      assert.equal(res.status,200)
+      const body=await res.json()
+      assert.deepEqual(body.effectiveBanner,expected)
+      assert.equal(body.config?.cover??null,expected.source==='topic'?own:null)
+    }
+    assert.deepEqual(counts(m.calls),[baseline[0],baseline[1]+extra,baseline[2]])
+    await get(e.meta,source+'&view=display')
+    assert.deepEqual(counts(m.calls),[baseline[0],baseline[1]+extra,baseline[2]])
+    assert.equal((await (await get(e.meta,source)).json()).effectiveBanner,undefined)
+    e.store.invalidate('sample','repo')
+    assert.equal((await get(e.meta,source+'&view=display')).status,200)
+    assert.equal(counts(m.calls)[1],2*(baseline[1]+extra))
+  }
+  for(const status of [404,429]){
+    const m=topicReadFixture({venture:v1,projects:null,intercept:u=>u.pathname.endsWith('/venture.config.yaml')?new Response('',{status}):undefined})
+    const e=endpoints(m),res=await get(e.meta,source+'&view=display')
+    assert.equal(res.status,200)
+    const body=await res.json()
+    assert.equal(body.effectiveBanner.state,'unavailable')
+    assert.equal(body.effectiveBanner.status,status)
+    assert.equal(body.configState,'ready')
+  }
+})

@@ -1,3 +1,4 @@
+import {blobSha} from './helpers/topic-read-fixture.mjs'
 import { productionRequest } from './helpers/production-request.mjs'
 import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
@@ -76,7 +77,9 @@ function fakeGitHub(options = {}) {
     if (path === '/repos/collective/ledger/readme' && method === 'GET')
       return options.readmeResponse?.clone()||reply(404)
     if(path==='/repos/collective/ledger/contents/venture.config.yaml'&&method==='GET')return options.ventureResponse?.clone()||reply(200,ventureFile())
-    if(path==='/repos/collective/ledger/contents/topics.config.yaml'&&method==='GET')return reply(404)
+    if(path==='/repos/collective/ledger/contents/topics.config.yaml'&&method==='GET')return options.topicResponse?.clone()||reply(404)
+    if(path==='/repos/collective/ledger/git/trees/'+'d'.repeat(40)&&method==='GET')return options.treeResponse?.clone()||reply(404)
+    if(path==='/repos/collective/ledger/contents/README.md'&&method==='GET')return options.rootReadmeResponse?.clone()||reply(404)
     if (path === '/repos/collective/ledger/contents/team-member.json' && method === 'GET')
       return reply(404)
     if (path === '/repos/collective/ledger/contents/labourchain.config.yaml' && method === 'GET')
@@ -547,4 +550,40 @@ test('home stops not-yet-started public project reads after a concurrent display
   assert.equal(body.venture.retryAfter,'60')
   assert.ok(!mock.calls.some(c=>c.path===prefix+'/readme'||c.path.startsWith(prefix+'/contents/')||c.path.startsWith(prefix+'/issues')))
  })
+})
+
+test('home activity proof stays on the default HEAD and adds at most three same-credential reads',async()=>{
+  const head='a'.repeat(40),tree='d'.repeat(40),banner='https://images.example/activity.png'
+  const topic='topic: labourchain\ncover: '+banner+'\n',readme='# Activity'
+  const file=(path,text)=>({type:'file',path,encoding:'base64',size:Buffer.byteLength(text),sha:blobSha(text),content:Buffer.from(text).toString('base64')})
+  const entry=(path,text)=>({path,type:'blob',mode:'100644',size:Buffer.byteLength(text),sha:blobSha(text)})
+  const branchResponse=reply(200,{name:'main',commit:{sha:head,commit:{tree:{sha:tree}}}})
+  const valid=[entry('topics.config.yaml',topic),entry('README.md',readme)]
+  for(const [branch,entries,topicResponse,expected,extra] of [
+    ['main',[],reply(404),'missing',1],
+    ['main',[valid[0]],reply(404),'invalid',1],
+    ['main',valid,reply(200,file('topics.config.yaml',topic)),'available',2],
+    ['feature',valid,reply(200,file('topics.config.yaml',topic)),'available',3],
+    ['main',valid,reply(429,{}, {'Retry-After':'60'}),'unknown',2],
+    ['main',valid,reply(200,file('topics.config.yaml','wrong content')),'unknown',2],
+  ]){
+    const mock=fakeGitHub({missingInstallation:true,branchResponse,ventureResponse:reply(404),
+      readmeResponse:reply(200,file('README.md',readme)),rootReadmeResponse:reply(200,file('README.md',readme)),topicResponse,
+      treeResponse:reply(200,{sha:tree,truncated:false,tree:entries})})
+    await visitor(mock,async()=>{
+      const response=await get(repoHome,'/api/repo-home'+target+'&branch='+branch)
+      assert.equal(response.status,200)
+      const body=await response.json()
+      assert.equal(body.venture.state,'config_missing')
+      assert.equal(body.activity.state,expected)
+      if(expected==='available'){
+        assert.equal(body.activity.headSha,head);assert.equal(body.activity.repositoryId,50)
+        assert.equal(body.effectiveBanner.source,'topic');assert.equal(body.effectiveBanner.url,banner)
+      }else assert.notEqual(body.effectiveBanner.state,'configured')
+      const optional=mock.calls.filter(c=>c.path.includes('/git/trees/')||c.path.endsWith('/contents/topics.config.yaml')||c.path.endsWith('/contents/README.md'))
+      assert.equal(optional.length,extra)
+      assert.ok(optional.every(c=>c.method==='GET'&&!c.auth))
+      assert.ok(mock.calls.every(c=>c.method==='GET'))
+    })
+  }
 })
