@@ -278,14 +278,15 @@ test('Config registered route isolates draft and late write result between repos
 })
 test('Topic registered settings route clears old draft and aborts previous metadata on repository change',async()=>{
   const {createRepoConfigPlugin}=await vite.ssrLoadModule('/plugins/repo-config/src/index.tsx')
+  let betaMode='ready'
   const snapshot=repo=>({repository:{owner:'sample',name:repo,full_name:'sample/'+repo,html_url:'https://github.com/sample/'+repo},
-    readme:'# '+repo+' activity',coverUrl:null,config:{topic:repo,whitelist:false},configState:'ready',
-    configText:'topic: '+repo+'\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
+    readme:'# '+repo+' activity',coverUrl:null,config:repo==='beta'&&betaMode==='missing'?null:{topic:repo,whitelist:repo==='alpha'},configState:repo==='beta'&&betaMode==='missing'?'missing':'ready',
+    configText:repo==='beta'&&betaMode==='missing'?null:'topic: '+repo+'\n'+(repo==='alpha'?'':'whitelist: false\n')+(repo==='beta'&&betaMode==='invalid'?'unknown: value\n':''),headSha:'a'.repeat(40),configSha:repo==='beta'&&['missing','null-sha'].includes(betaMode)?null:repo==='beta'&&betaMode==='invalid-sha'?'g'.repeat(40):'b'.repeat(40),
     defaultBranch:'main',allowedRepositories:[]})
   let resolveOld,oldSignal
   const pending=new Promise(resolve=>{resolveOld=resolve})
   const api={reportAvailable:false,getSession:async()=>true,getAppSession:async()=>appSession(true),getSessionActor:async()=>appSession(true),
-    getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),mode:'commit',canSave:true}),
+    getConfigCapability:async route=>({target:'sample/'+route.repo,branch:'main',headSha:'a'.repeat(40),fileSha:snapshot(route.repo).configSha,mode:'commit',canSave:true}),
     getSnapshot(route,signal,refresh){
       assert.equal(route.owner,'sample')
       if(route.repo==='alpha'&&refresh){oldSignal=signal;return pending}
@@ -299,11 +300,12 @@ test('Topic registered settings route clears old draft and aborts previous metad
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/topic']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/检查活动管理权限/,'alpha loaded')
     const authorize=async()=>{await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click())}
-    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
     await authorize()
-    const field=view.host.querySelector('textarea')
+    const field=view.host.querySelector('#topic-config-topic')
+    assert.equal(view.host.querySelector('[role="switch"]').checked,true);assert.equal(view.host.querySelector('textarea'),null)
     await act(async()=>{
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'topic: local-alpha\n')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'local-alpha')
       field.dispatchEvent(new Event('input',{bubbles:true}))
     })
     await act(async()=>view.host.querySelector('[aria-label="重新读取活动配置"]').click())
@@ -311,14 +313,25 @@ test('Topic registered settings route clears old draft and aborts previous metad
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/检查活动管理权限/,'beta loaded')
     assert.equal(oldSignal.aborted,true)
-    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
     assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
     await act(async()=>resolveOld(snapshot('alpha')))
     assert.doesNotMatch(view.host.textContent,/local-alpha/)
-    assert.equal(view.host.querySelector('textarea'),null)
+    assert.equal(view.host.querySelector('#topic-config-topic'),null)
     assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
     await authorize()
-    assert.equal(view.host.querySelector('textarea').value,snapshot('beta').configText)
+    assert.equal(view.host.querySelector('#topic-config-topic').value,'beta')
+    assert.equal(view.host.querySelector('[role="switch"]').checked,false)
+    const refresh=async()=>{await act(async()=>view.host.querySelector('[aria-label="重新读取活动配置"]').click());await expectLoaded(view.host,/检查活动管理权限/,'refreshed settings');await authorize()}
+    betaMode='missing';await refresh()
+    assert.equal(view.host.querySelector('[role="switch"]').checked,true)
+    assert.equal(view.host.querySelector('#topic-config-cover').value,'')
+    for(const invalid of ['invalid','null-sha','invalid-sha']){
+      betaMode=invalid;await refresh()
+      assert.equal(view.host.querySelector('#topic-config-topic'),null)
+      assert.ok([...view.host.querySelectorAll('button')].find(b=>b.textContent==='确认提交配置').disabled)
+      assert.match(view.host.textContent,/现有配置无法编辑/)
+    }
   }finally{await view?.close();await runtime.dispose()}
 })
 
@@ -329,7 +342,7 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  const media='https://example.test/intro.png'
  const snapshot={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity\r\n**First** soft\r\nline  \r\nhard break\r\n\r\n\r\n- [safe](https://example.test/details)\r\n- [unsafe](javascript:alert)\r\n![picture]('+media+')\r\nemail: team@example.test',
-  coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\n',
+  coverUrl:null,config:{topic:'activity',whitelist:false},configState:'ready',configText:'topic: activity\nwhitelist: false\n',
   headSha:'eff24933566442b13db33ea82b5292a0736bbb1b',configSha:'b8d969c44a31d3af37c2d6a3f5615c9639ae66cf',defaultBranch:'main',allowedRepositories:[]}
  let checks=0,actor=null,installation='unknown',capability='denied'
  const api=createTopicPageApi(async(address,init={})=>{
@@ -353,8 +366,16 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
  })
  const runtime=await pluginRuntime([createTopicPagePlugin(api),createRepoConfigPlugin(undefined,{topicApi:api})])
  const view=await mounted(h(MemoryRouter,{initialEntries:['/topic/sample/repo']},h(App,{ui:runtime.ui})))
+ const noEditor=()=>{
+  assert.equal(view.host.querySelector('#topic-config-topic'),null)
+  assert.equal(view.host.querySelector('#topic-config-cover'),null)
+  assert.equal(view.host.querySelector('[role="switch"]'),null)
+  assert.ok(![...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'))
+  assert.equal(view.host.querySelector('textarea'),null)
+  assert.equal(view.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
+ }
  try{
-  await expectLoaded(view.host,/暂无项目/,'public introduction')
+  await expectLoaded(view.host,/暂无项目/,'public introduction');noEditor()
   assert.equal(checks,0)
   assert.doesNotMatch(view.host.textContent,/活动配置预览|活动管理 · 项目配置|检查活动管理权限|展示符合活动条件/)
   const intro=view.host.querySelector('[aria-label="活动简介"]')
@@ -387,18 +408,18 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(checks,0)
   const gear=()=>view.host.querySelector('a[aria-label="活动设置"]')
   const change=async()=>{await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))}
-  actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null)
-  installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null)
+  actor=1;installation='not_installed';await change();assert.equal(checks,0);assert.equal(gear(),null);noEditor()
+  installation='installed';await change();assert.equal(checks,1);assert.equal(gear(),null);noEditor()
   for(const mismatch of [{target:'sample/other'},{branch:'other'},{headSha:'1a'.repeat(20)},{fileSha:null},{canSave:false}]){
-   const before=checks;capability=mismatch;await change();assert.equal(checks,before+1);assert.equal(gear(),null)
+   const before=checks;capability=mismatch;await change();assert.equal(checks,before+1);assert.equal(gear(),null);noEditor()
   }
   capability='allowed';await change();assert.equal(checks,7);assert.equal(gear().getAttribute('href'),'/sample/repo/config/topic')
-  assert.equal(view.host.querySelector('textarea'),null)
-  actor=null;installation='unknown';await change();assert.equal(gear(),null);assert.equal(checks,7)
-  actor=1;installation='installed';await change();assert.equal(checks,8)
+  noEditor()
+  actor=null;installation='unknown';await change();assert.equal(gear(),null);noEditor();assert.equal(checks,7)
+  actor=1;installation='installed';await change();assert.equal(checks,8);noEditor()
   await act(async()=>gear().click());await expectLoaded(view.host,/活动设置/,'gear settings navigation')
-  assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);assert.equal(view.host.querySelector('textarea'),null)
-  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/Topic 配置/,'explicit settings capability');assert.equal(checks,9)
+  assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/活动配置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,'');assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='确认提交配置'));assert.equal(view.host.querySelector('textarea'),null)
  }finally{await view.close();await runtime.dispose()}
 })
 

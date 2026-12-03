@@ -1503,9 +1503,10 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
  const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
  const baseline={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
   readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
-  configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
+  configText:'# 活动配置\n\ntopic: labourchain\n  # 登记项目说明\nwhitelist: false\n# 横幅说明\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),
   defaultBranch:'main',allowedRepositories:[]}
- const draft='topic: edited-topic\nwhitelist: false\n'
+ const image='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png'
+ const draft='# 活动配置\n\ntopic: edited-topic\n  # 登记项目说明\nwhitelist: true\n# 横幅说明\ncover: '+image+'\n'
  let nextRead=()=>Promise.resolve(baseline),writes=0,current=baseline
  const refreshes=[]
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
@@ -1541,15 +1542,27 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   throw Error('Unexpected Topic HTTP request: '+address)
  }))
  const app=await mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{owner:'sample',repo:'repo',api,configOnly:true})
- const field=()=>app.host.querySelector('#topic-config-yaml')
+ const field=()=>app.host.querySelector('#topic-config-topic')
  const button=text=>[...app.host.querySelectorAll('button')].find(b=>b.textContent===text)
  const save=()=>button('确认提交配置')
  const recheck=()=>button('重新检查默认分支配置')
  const authorize=async()=>{await act(async()=>button('检查活动管理权限').click());await flush()}
  try{
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,baseline.configText)
-  await act(async()=>input(field(),draft))
+  assert.equal(field().value,'labourchain')
+  assert.equal(app.host.querySelector('[role="switch"]').checked,false);assert.equal(save().disabled,true)
+  await act(async()=>save().click());assert.equal(writes,0)
+  const cover=app.host.querySelector('#topic-config-cover')
+  await act(async()=>input(cover,'https://example.test/unsafe.png'));assert.equal(save().disabled,true);assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
+  await act(async()=>input(cover,image));assert.equal(app.host.querySelector('img[alt="活动横幅预览"]'),null)
+  await act(async()=>button('预览横幅').click());assert.equal(app.host.querySelector('img[alt="活动横幅预览"]').getAttribute('src'),image)
+  await act(async()=>button('清除横幅').click());assert.equal(cover.value,'');assert.equal(save().disabled,true)
+  const toggle=app.host.querySelector('[role="switch"]')
+  await act(async()=>toggle.click());assert.equal(toggle.checked,true);assert.equal(save().disabled,false)
+  await act(async()=>toggle.click());assert.equal(toggle.checked,false);assert.equal(save().disabled,true)
+  await act(async()=>input(field(),''));assert.equal(save().disabled,true)
+  await act(async()=>input(field(),'edited-topic'))
+  await act(async()=>toggle.click());await act(async()=>input(cover,image))
   await act(async()=>save().click())
   await flush()
   assert.equal(writes,1)
@@ -1562,7 +1575,7 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   same.resolve(baseline)
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,draft)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
   assert.ok(save().disabled)
   await act(async()=>save().click())
   assert.equal(writes,1)
@@ -1575,14 +1588,14 @@ test('Topic pending config PR survives failed or unchanged rechecks and unlocks 
   await act(async()=>app.host.querySelector('button[aria-label="重新读取活动配置"]').click())
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,draft)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
   assert.ok(save().disabled)
   nextRead=()=>Promise.resolve({...baseline,headSha:'c'.repeat(40),configSha:'d'.repeat(40),
    configText:'topic: remote-topic\nwhitelist: false\n',config:{topic:'remote-topic',whitelist:false}})
   await act(async()=>recheck().click())
   await flush()
   assert.equal(field(),null);await authorize()
-  assert.equal(field().value,draft)
+  assert.equal(field().value,'edited-topic');assert.equal(app.host.querySelector('[role="switch"]').checked,true);assert.equal(app.host.querySelector('#topic-config-cover').value,image)
   assert.equal(save().disabled,false)
   assert.equal(writes,1)
  }finally{await app.close()}
@@ -2782,9 +2795,10 @@ test('L01 Channel entry uses current admin permission and preserves readable dis
 test('L01 Topic management requires explicit exact capability and rejects stale session results',async()=>{
  const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const image='https://raw.githubusercontent.com/sample/repo/'+'a'.repeat(40)+'/banner.png'
  const baseline={repository:{owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},
-  readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',
-  configText:'topic: labourchain\nwhitelist: false\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'development',allowedRepositories:[]}
+  readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false,cover:image},configState:'ready',
+  configText:'# 活动主题\ntopic: labourchain\nwhitelist: false\n# 横幅备注\ncover: '+image+'\n# 文件尾注\n',headSha:'a'.repeat(40),configSha:'b'.repeat(40),defaultBranch:'development',allowedRepositories:[]}
  const yes={state:'ready',target:'sample/repo',branch:'development',headSha:baseline.headSha,fileSha:baseline.configSha,mode:'commit',canSave:true}
  let actor='alice',capability='denied',pending=null,checks=0,writes=0,reads=0,current=baseline
  const api=createTopicPageApi(async(address,init={})=>{
@@ -2797,11 +2811,11 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
    if(pending)return pending.promise
    return capability==='denied'?Response.json({error:'permission denied'},{status:403}):Response.json(capability==='wrong'?{...yes,branch:'main'}:{...yes,branch:current.defaultBranch,headSha:current.headSha,fileSha:current.configSha})
   }
-  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;return Response.json({error:'permission revoked'},{status:403})}
+  if(u.pathname==='/api/topic-config'&&method==='POST'){writes++;assert.equal(JSON.parse(init.body).content,'# 活动主题\ntopic: changed\nwhitelist: false\n# 横幅备注\n# 文件尾注\n');return Response.json({error:'permission revoked'},{status:403})}
   throw Error('Unexpected '+address)
  })
  const app=await mount('/sample/repo/config/topic','/:owner/:repo/config/topic',Topic,{api,configOnly:true})
- const field=()=>app.host.querySelector('#topic-config-yaml')
+ const field=()=>app.host.querySelector('#topic-config-topic')
  const check=async()=>{await act(async()=>buttonWith(app.host,'检查活动管理权限').click());await flush()}
  try{
   assert.equal(field(),null);assert.equal(checks,0)
@@ -2812,7 +2826,9 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
   await act(async()=>pending.resolve(Response.json(yes)));await flush();pending=null
   assert.equal(field(),null);assert.equal(writes,0)
   capability='yes';await check();assert.ok(field())
-  await act(async()=>input(field(),'topic: changed\n'))
+  assert.equal(app.host.querySelector('#topic-config-cover').value,image)
+  await act(async()=>buttonWith(app.host,'清除横幅').click());assert.equal(app.host.querySelector('#topic-config-cover').value,'')
+  await act(async()=>input(field(),'changed'))
   await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
   assert.equal(field(),null);assert.match(app.host.textContent,/permission revoked/)
   assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
@@ -2831,10 +2847,10 @@ test('L01 Topic management requires explicit exact capability and rejects stale 
   assert.equal(field(),null)
   assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
   await check()
-  assert.equal(checks,beforeCheck+2);assert.equal(field().value,'topic: changed\n')
+  assert.equal(checks,beforeCheck+2);assert.equal(field().value,'changed')
   assert.doesNotMatch(app.host.textContent,/请重新读取后核验/)
   actor='alice';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.equal(field(),null);assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null);await check();assert.doesNotMatch(field().value,/topic: changed/)
+  assert.equal(field(),null);assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null);await check();assert.doesNotMatch(field().value,/changed/)
   assert.equal(writes,1)
  }finally{await app.close()}
 })
@@ -2907,10 +2923,10 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
  const authorize=async()=>{await act(async()=>buttonWith(app.host,'检查活动管理权限').click());await flush()}
  try{
   await authorize()
-  await act(async()=>input(app.host.querySelector('#topic-config-yaml'),'topic: private-draft\n'))
+  await act(async()=>input(app.host.querySelector('#topic-config-topic'),'private-draft'))
   await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
   assert.equal(writes,1)
-  assert.equal(app.host.querySelector('#topic-config-yaml'),null)
+  assert.equal(app.host.querySelector('#topic-config-topic'),null)
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
   await authorize();assert.match(app.host.textContent,/permission denied/)
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'))
@@ -2921,7 +2937,8 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   await authorize();assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'));assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
   await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
   assert.equal(writes,1);await authorize()
-  assert.equal(buttonWith(app.host,'确认提交配置').disabled,false)
+  assert.equal(buttonWith(app.host,'确认提交配置').disabled,true)
+  await act(async()=>input(app.host.querySelector('#topic-config-topic'),'new-draft'));assert.equal(buttonWith(app.host,'确认提交配置').disabled,false)
   await app.close();app=null;actor=8;login='renamed';app=await mountTopic()
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/tree/maintenance"]'),null)
   const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
@@ -2932,15 +2949,15 @@ test('L01 Topic partial failure revokes capability and persists scoped reconcili
   ]){
    configResponse=response
    await authorize()
-   await act(async()=>input(app.host.querySelector('#topic-config-yaml'),'topic: retained-draft\n'))
+   await act(async()=>input(app.host.querySelector('#topic-config-topic'),'retained-draft'))
    const before=writes
    await act(async()=>buttonWith(app.host,'确认提交配置').click());await flush()
    assert.equal(writes,before+1)
    assert.equal(app.host.querySelector('a[href^="https://github.com/sample/other/"]'),null)
-   assert.equal(app.host.querySelector('#topic-config-yaml'),null)
+   assert.equal(app.host.querySelector('#topic-config-topic'),null)
    assert.equal(app.host.querySelector('[aria-label="Topic YAML 只读预览"]'),null)
    await authorize();assert.match(app.host.textContent,/来源无法确认/)
-   assert.match(app.host.querySelector('#topic-config-yaml').value,/retained-draft/)
+   assert.match(app.host.querySelector('#topic-config-topic').value,/retained-draft/)
    assert.deepEqual(readWriteCheck(scope),{state:'pending'})
    await act(async()=>buttonWith(app.host,'我已在 GitHub 核查，允许再次提交').click());await flush()
    assert.equal(writes,before+1)
