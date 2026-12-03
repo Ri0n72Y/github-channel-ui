@@ -1,4 +1,4 @@
-import { browserRequest,record,requestFailure,requestStatus,readRateLimitDetails,type RequestFailure,type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest,record,requestFailure,requestStatus,requestState,readRateLimitDetails,type RequestFailure,type RequestFn } from '../../shared/src/browser-http'
 import { createTopicPageApi } from '../../topic-page/src/service'
 import { parseReceipt,definitiveRejection,type ParticipationReceipt } from '../../topic-page/src/participation-service'
 import { parseCreationReceipt,type CreationActor,type CreationReceipt } from './domain.mjs'
@@ -16,11 +16,20 @@ export function creationFailureText(error:unknown):string{
     numeric(detail.rateLimitReset)?Math.ceil(Number(detail.rateLimitReset)-Date.now()/1000):0)
   return message+(seconds>0?' 请至少等待 '+seconds+' 秒后手动重试。':' 当前请求受限，请稍后手动重试。')
 }
+/** Session invalidation requires an explicit, status-consistent identity rejection. */
+export function activitySessionInvalidated(error:unknown):boolean{
+  if(!(error instanceof Error)||!('outcomeUnknown' in error)||error.outcomeUnknown!==false)return false
+  const state=requestState(error),status=requestStatus(error)
+  return state==='actor_changed'&&status===403||state==='unauthenticated'&&status===401||
+    (state==='account_installation_required'||state==='account_installation_suspended')&&status===403||
+    state==='account_installation_unknown'&&[401,403].includes(status)
+}
 function previewFailure(response:Response,p:Record<string,unknown>|null){
-  const message=typeof p?.error==='string'&&p.error.trim()?p.error:
+  const trusted=definitiveRejection(p,response.status)
+  const message=trusted&&typeof p?.error==='string'?p.error:
     response.status===429?'GitHub 请求已限流。':response.status===422?'活动配置或登记条件无效，请联系活动管理者。':
     response.status===401?'请重新登录 GitHub。':response.status===403?'无法核实活动参与权限，请检查账号和 APP 授权。':'活动创建预检响应无效。'
-  return requestFailure(message,response.status,{state:typeof p?.state==='string'?p.state:response.status===429?'rate_limited':undefined,
+  return requestFailure(message,response.status,{state:trusted&&typeof p?.state==='string'?p.state:response.status===429?'rate_limited':undefined,
     outcomeUnknown:false,...readRateLimitDetails(response)})
 }
 function associationFailure(value:unknown):RequestFailure|undefined{

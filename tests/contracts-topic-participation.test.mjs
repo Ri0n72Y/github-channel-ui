@@ -38,6 +38,8 @@ function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'
         if(state.createMode==='unknown')throw Error('controlled create transport loss')
         if(state.createMode==='bad201')return json({id:77},201)
         if(state.createMode==='revoked')state.grant='read'
+        if(state.createMode==='post-create-actor')state.actor={...account,id:43,login:'other'}
+        if(state.createMode==='post-create-installation')state.personalStatus=404
         if(state.createMode==='post-create-rate')state.mode='raw-rate'
         if(state.createMode==='rate')return json({},429,{'Retry-After':'23'})
         return json({...project,html_url:'https://github.com/member/project',visibility:'public',has_issues:true,default_branch:'develop'},201)
@@ -234,11 +236,23 @@ test('activity creation real 201 and stable target proof precede independent ful
  assert.equal(s.state.creates.length,1)
 })
 test('activity creation rejection, unknown 201 or post-create grant revocation never authorize Topic write',async()=>{
- for(const [mode,status,state] of [['conflict',422,'name_conflict'],['unknown',502,'unknown'],['bad201',502,'unknown'],['revoked',201,'created'],['post-create-rate',201,'created'],['rate',429,'rate_limited']]){
+ for(const [mode,status,state] of [['conflict',422,'name_conflict'],['unknown',502,'unknown'],['bad201',502,'unknown'],['revoked',201,'created'],['post-create-rate',201,'created'],['post-create-actor',201,'created'],['post-create-installation',201,'created'],['rate',429,'rate_limited']]){
   const s=setup(),proof=await activityPreview(s);s.state.createMode=mode
   const result=await activityPost(s,'create_topic_repository',{proof,confirmed:true});assert.equal(result.status,status,await result.clone().text())
   const data=await result.json();assert.equal(data.state,state);assert.equal(s.state.creates.length,1);assert.deepEqual(s.state.puts,[])
-  if(status===201){assert.equal(data.repository.id,77);assert.equal(data.association.state,'not_ready');assert.equal(data.association.reason.outcomeUnknown,false);assert.match(data.association.reason.error,mode==='revoked'?/暂不支持为项目添加主题/:/Raw CDN 已限流/);assert.equal(data.association.reason.status,mode==='revoked'?403:429);if(mode==='post-create-rate'){assert.equal(data.association.reason.retryAfter,'19');assert.equal(result.headers.get('Retry-After'),'19')}}
+  if(status===201){
+   assert.equal(data.repository.id,77);assert.equal(data.association.state,'not_ready')
+   const [reasonState,message]=({
+    revoked:['administration_required',/暂不支持为项目添加主题/],
+    'post-create-rate':['rate_limited',/Raw CDN 已限流/],
+    'post-create-actor':['actor_changed',/账号已变化/],
+    'post-create-installation':['account_installation_required',/安装 APP/]
+   })[mode]
+   assert.equal(data.association.reason.state,reasonState);assert.match(data.association.reason.error,message)
+   assert.equal(data.association.reason.outcomeUnknown,false);assert.equal(data.association.reason.status,mode==='post-create-rate'?429:403)
+   assert.equal(data.association.proof,undefined)
+   if(mode==='post-create-rate'){assert.equal(data.association.reason.retryAfter,'19');assert.equal(result.headers.get('Retry-After'),'19')}
+  }
   else{assert.equal(data.outcomeUnknown,!['conflict','rate'].includes(mode));assert.equal(data.association,undefined);if(mode==='rate')assert.equal(result.headers.get('Retry-After'),'23')}
  }
 })

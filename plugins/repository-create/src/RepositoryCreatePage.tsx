@@ -11,7 +11,7 @@ import {displayBranchKey} from '../../repo-home/src/service'
 import {parseTopicCreationPath,resourcePath} from '../../repo-issues/src/target.mjs'
 import {readmeFields} from '../../topic-page/src/domain.mjs'
 import type {TopicSnapshot} from '../../topic-page/src/service'
-import {creationFailureText,type ActivityIntent} from './activity-creation-service'
+import {activitySessionInvalidated,creationFailureText,type ActivityIntent} from './activity-creation-service'
 import {topicParticipationScopes} from '../../shared/src/write-check'
 import {ExternalIcon,PublicIcon,RefreshIcon,CheckIcon,PlusIcon} from '../../shared/src/Presentation'
 import styles from './repository-create.module.css'
@@ -181,6 +181,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
       setActivityResult({receipt,message:'仓库已创建，主题尚未关联。请返回活动选择已有项目，重新核验后确认参与。'})
       if(created.association.state!=='ready'){
+        if(activitySessionInvalidated(created.association.failure)){session.refresh();return}
         if(created.association.failure)setActivityResult({receipt,message:'仓库已创建，主题关联未完成。'+creationFailureText(created.association.failure)+' 请返回活动选择已有项目。'})
         return
       }
@@ -203,8 +204,7 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(!current())return
         if(definitiveCreationRejection(e)){
           try{clearWriteCheck(topicScope)}catch{setStorageError(WRITE_CHECK_ERROR)}
-          const state=requestState(e)
-          if(requestStatus(e)!==429&&(state==='actor_changed'||state==='unauthenticated'||state.startsWith('account_installation_')&&[401,403].includes(requestStatus(e)))){
+          if(activitySessionInvalidated(e)){
             // The server has definitively rejected this association. Invalidate
             // all shared session consumers; the proven creation and other locks survive.
             session.refresh();return
@@ -219,10 +219,10 @@ export default function RepositoryCreatePage({api,fixture=false}:{api:Repository
         if(definitiveCreationRejection(e)){try{clearWriteCheck(scope)}catch{setStorageError(WRITE_CHECK_ERROR)}}
         loadRecords(user)
       }
-      const state=requestState(e),status=requestStatus(e),definitive=!started||definitiveCreationRejection(e)
+      const state=requestState(e),definitive=!started||definitiveCreationRejection(e)
       if(definitive&&state==='name_conflict'){setNameError(creationFailureText(e));nameRef.current?.focus()}
       else setError(definitive?creationFailureText(e):'创建结果尚未确认，请先核查目标仓库。')
-      if(definitive&&status!==429&&(state==='actor_changed'||state==='unauthenticated'||state.startsWith('account_installation_')&&[401,403].includes(status)))session.refresh()
+      if(activitySessionInvalidated(e))session.refresh()
     }finally{if(flight.current===abort){flight.current=null;setPending(false);setPhase('')}}
   }
   function owns(scope:WriteCheckScope){

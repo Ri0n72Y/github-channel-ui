@@ -929,6 +929,13 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    if(mode==='grant')return Response.json({state:'administration_required',error:'当前暂不支持为项目添加主题',outcomeUnknown:false},{status:403})
    if(mode==='invalid-config'||mode==='preview-rate')return actualPreviewFailure(p)
    if(mode==='non-json-rate')return new Response('upstream unavailable',{status:429,headers:{'Retry-After':'16'}})
+   if(mode==='preview-wrong-status')return Response.json({state:'actor_changed',error:'临时故障',outcomeUnknown:false},{status:502})
+   if(mode==='preview-missing-field')return Response.json({state:'actor_changed',error:'临时故障'},{status:403})
+   if(mode==='preview-extra-field')return Response.json({state:'unauthenticated',error:'临时故障',outcomeUnknown:false,extra:true},{status:401})
+   if(mode==='preview-unknown-outcome')return Response.json({state:'account_installation_required',error:'临时故障',outcomeUnknown:true},{status:403})
+   if(mode==='preview-actor-changed'){currentActor=43;currentLogin='other';return Response.json({state:'actor_changed',error:'当前账号已变化',outcomeUnknown:false},{status:403})}
+   if(mode==='preview-unauthenticated'){currentActor=0;return Response.json({state:'unauthenticated',error:'请先登录',outcomeUnknown:false},{status:401})}
+   if(mode==='preview-installation-required'){installation='not_installed';return Response.json({state:'account_installation_required',error:'安装已撤销',outcomeUnknown:false},{status:403})}
    return Response.json({state:'create_ready',sourceId:50,sourceHead:source.headSha,topic:'labourchain',targetName:'member/demo',proof:'creation-proof'})
   }
   if(p.action==='create_topic_repository'){
@@ -938,6 +945,12 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    if(mode==='conflict')return Response.json({state:'name_conflict',error:'name conflict',outcomeUnknown:false},{status:422})
     if(mode==='create-rate')return Response.json({state:'account_installation_unknown',error:'GitHub 核验已限流',outcomeUnknown:false},{status:429,headers:{'Retry-After':'18'}})
     if(mode==='create-unknown-rate')return new Response('untrusted',{status:429})
+    if(mode==='partial-actor-changed'||mode==='partial-installation-required'){
+     const actorChanged=mode==='partial-actor-changed'
+     if(actorChanged){currentActor=43;currentLogin='other'}else installation='not_installed'
+     return Response.json({state:'created',repository,association:{state:'not_ready',reason:{state:actorChanged?'actor_changed':'account_installation_required',error:actorChanged?'当前账号已变化':'安装已撤销',outcomeUnknown:false,status:403}}},{status:201})
+    }
+    if(mode==='partial-invalid-reason')return Response.json({state:'created',repository,association:{state:'not_ready',reason:{state:'actor_changed',error:'临时故障',outcomeUnknown:false,status:502}}},{status:201})
    return Response.json({state:'created',repository,association:mode==='partial'?{state:'not_ready',reason:{state:'rate_limited',error:'Raw CDN 已限流',outcomeUnknown:false,status:429,retryAfter:'19'}}:{state:'ready',sourceId:50,topic:'labourchain',names:['existing'],proof:'join-proof'}},{status:201})
   }
   assert.equal(p.action,'join_created_repository');assert.equal(p.proof,'join-proof');assert.equal(p.targetId,77)
@@ -998,6 +1011,11 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     ['invalid-config',/活动配置无效/,['preview_create_topic'],undefined,undefined],
     ['preview-rate',/15 秒/,['preview_create_topic'],undefined,undefined],
     ['non-json-rate',/16 秒/,['preview_create_topic'],undefined,undefined],
+    ['preview-wrong-status',/活动创建预检响应无效/,['preview_create_topic'],undefined,undefined],
+    ['preview-missing-field',/无法核实活动参与权限/,['preview_create_topic'],undefined,undefined],
+    ['preview-extra-field',/请重新登录 GitHub/,['preview_create_topic'],undefined,undefined],
+    ['preview-unknown-outcome',/无法核实活动参与权限/,['preview_create_topic'],undefined,undefined],
+    ['partial-invalid-reason',/主题尚未关联/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
     ['create-rate',/18 秒/,['preview_create_topic','create_topic_repository'],undefined,undefined],
     ['create-unknown-rate',/创建结果尚未确认/,['preview_create_topic','create_topic_repository'],'pending',undefined],
     ['partial',/19 秒/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
@@ -1020,7 +1038,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    assert.equal(view.host.querySelector('input[type=checkbox]'),null)
    assert.equal(readWriteCheck(createScope),null);assert.equal(readWriteCheck(joinScope),null)
   }
-  for(const variant of ['join-actor-changed','join-installation-required']){
+  for(const variant of ['preview-actor-changed','preview-unauthenticated','preview-installation-required','partial-actor-changed','partial-installation-required','join-actor-changed','join-installation-required']){
    await reset();mode=variant;await open();await fill()
    const independent={...joinScope,targetId:78,targetRepo:'other-project'}
    const original={state:'pending',source:'https://github.com/member/other-project',priorTopics:['existing']}
@@ -1031,18 +1049,19 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    window.addEventListener('labourchain:session-change',onChange)
    try{
     await submit()
-    await expectLoaded(view.host,variant==='join-actor-changed'?/@other/:/个人 GitHub 账号尚未安装 APP/,'shared revalidation after definite join denial')
+    const preview=variant.startsWith('preview-'),partial=variant.startsWith('partial-'),changed=variant.endsWith('actor-changed'),anonymous=variant==='preview-unauthenticated'
+    await expectLoaded(view.host,changed?/@other/:anonymous?/登录 GitHub/:/个人 GitHub 账号尚未安装 APP/,'shared revalidation after definite identity denial')
     assert.equal(events,1);assert.ok(sessionReads>before)
-    assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
-    assert.equal(confirmations,1);assert.equal(readWriteCheck(createScope).state,'confirmed')
+    assert.deepEqual(actions,preview?['preview_create_topic']:partial?['preview_create_topic','create_topic_repository']:['preview_create_topic','create_topic_repository','join_created_repository'])
+    assert.equal(confirmations,preview?0:1);assert.equal(readWriteCheck(createScope)?.state,preview?undefined:'confirmed')
     assert.equal(readWriteCheck(joinScope),null);assert.deepEqual(readWriteCheck(independent),original)
     assert.doesNotMatch(view.host.textContent,/仓库已创建，主题关联未完成|主题已关联/)
     assert.equal(view.host.querySelector('a[href="/member/demo"]')?.closest('section')?.textContent.includes('仓库已创建，主题关联未完成')??false,false)
-    if(variant==='join-actor-changed'){
+    if(changed||anonymous){
      assert.doesNotMatch(view.host.textContent,/@member|member\/demo/)
      assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
     }
-    if(variant==='join-installation-required')assert.equal(view.host.querySelector('button[type=submit]'),null)
+    if(variant.endsWith('installation-required')||anonymous)assert.equal(view.host.querySelector('button[type=submit]'),null)
    }finally{window.removeEventListener('labourchain:session-change',onChange)}
   }
   await reset();mode='success';await open();await fill()
