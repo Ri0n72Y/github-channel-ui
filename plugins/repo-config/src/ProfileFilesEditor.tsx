@@ -48,6 +48,7 @@ function readmeEdit(previous:string,value:string){
 }
 export default function ProfileFilesEditor({api,owner,repo,writes,interactionDirty,interactionLoading,interactionHead,onDirty,onSaved,autoOpen,readmeOnly=false,enabled=true,expectedActor,expectedRepositoryId}:{api:Partial<ProfileApi>;owner:string;repo:string;writes:Writes;interactionDirty:boolean;interactionLoading:boolean;interactionHead?:string;onDirty:(dirty:boolean)=>void;onSaved:()=>void;autoOpen:boolean;readmeOnly?:boolean;enabled?:boolean;expectedActor?:number;expectedRepositoryId?:number}){
  const [readmePreview,setReadmePreview]=useState(false)
+ const [imageError,setImageError]=useState<{slot:'cover'|'banner';message:string}|null>(null)
  const [open,setOpen]=useState(autoOpen),[editor,setEditor]=useState<Editor|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
  const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,{actor:number;result:ProfileResult}>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
  const read=useRef<AbortController|null>(null),check=useRef<AbortController|null>(null),prepare=useRef(false)
@@ -94,7 +95,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   finally{if(read.current===controller){read.current=null;setLoading(false)}}
  }
  useEffect(()=>{
-  read.current?.abort();check.current?.abort();setLoading(false);setError('');setRecovery(null);setPicked(null);setReadmePreview(false)
+  read.current?.abort();check.current?.abort();setLoading(false);setError('');setRecovery(null);setPicked(null);setReadmePreview(false);setImageError(null)
   if(!enabled||!open||!writes.canUseApp||writes.actor===null||readmeOnly&&writes.actor!==expectedActor)return
   void load(writes.actor,'session')
   return ()=>{read.current?.abort();check.current?.abort()}
@@ -157,12 +158,12 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   setEditor(old=>{if(!old?.profile)return old;const profile={...old.profile};if((key==='cover'||key==='banner')&&!value)delete profile[key];else profile[key]=value;return {...old,profile}})
  }
  function choose(slot:'cover'|'banner',file?:File){
-  setPicked(null);setError('')
+  setPicked(null);setError('');setImageError(null)
   if(!file)return
   const format=/\.jpe?g$/i.test(file.name)?'jpg':/\.webp$/i.test(file.name)?'webp':null
-  if(!format||file.size<1||file.size>1048576||file.type&&file.type!==(format==='jpg'?'image/jpeg':'image/webp')){setError('仅支持不超过1MiB的 JPG 或静态有损 WebP 图片');return}
+  if(!format||file.size<1||file.size>1048576||file.type&&file.type!==(format==='jpg'?'image/jpeg':'image/webp')){setImageError({slot,message:'仅支持不超过1MiB的 JPG 或静态有损 WebP 图片'});return}
   if(!active||blocked)return
-  try{setPicked({file,slot,format,url:URL.createObjectURL(file),decoded:false,base:draftBase(active.snapshot,slot+'.'+format)})}catch{setError('无法预览所选图片')}
+  try{setPicked({file,slot,format,url:URL.createObjectURL(file),decoded:false,base:draftBase(active.snapshot,slot+'.'+format)})}catch{setImageError({slot,message:'无法预览所选图片'})}
  }
  async function upload(){
   if(!picked?.decoded||!pickedCurrent||blocked||!active||!active.snapshot.canSaveFiles||prepare.current)return
@@ -234,9 +235,10 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  function imageUpload(slot:'cover'|'banner'){
   const kind=slot==='cover'?'venture-cover':'venture-banner'
       return <div className={styles.imageUpload}><label>{slot==='cover'?'选择项目封面':'选择项目横幅'}<input type="file" accept=".jpg,.jpeg,.webp,image/jpeg,image/webp" disabled={blocked||!active?.snapshot.canSaveFiles||lock(writes,slot==='cover'?'venture-cover':'venture-banner')} onChange={e=>choose(slot,e.target.files?.[0])}/></label>
-    {picked?.slot===slot&&<><p>{picked.file.name}（{picked.file.size} 字节）</p><img className={styles.imagePreview} src={picked.url} alt="本地图片预览" onLoad={e=>{const {naturalWidth:w,naturalHeight:h}=e.currentTarget;if(!w||!h||w>4096||h>4096||w*h>16000000){setPicked(null);setError('图片尺寸超出限制');return}setPicked(old=>old?.url===picked.url?{...old,decoded:true}:old)}} onError={()=>{setPicked(null);setError('图片无法解码')}}/>
+    {picked?.slot===slot&&<><p>{picked.file.name}（{picked.file.size} 字节）</p><img className={styles.imagePreview} src={picked.url} alt="本地图片预览" onLoad={e=>{const {naturalWidth:w,naturalHeight:h}=e.currentTarget;if(!w||!h||w>4096||h>4096||w*h>16000000){setPicked(null);setImageError({slot,message:'图片尺寸超出限制'});return}setPicked(old=>old?.url===picked.url?{...old,decoded:true}:old)}} onError={()=>{setPicked(null);setImageError({slot,message:'图片无法解码'})}}/>
     {!pickedCurrent&&<p role="status">图片目标版本已变化，请重新选择图片后核对替换目标。</p>}
     <button type="button" disabled={blocked||!active?.snapshot.canSaveFiles||!pickedCurrent||!picked.decoded||shaFor(active!.snapshot,slot+'.'+picked.format)===undefined||lock(writes,slot==='cover'?'venture-cover':'venture-banner')} onClick={()=>void upload()}>上传并提交{slot==='cover'?'封面':'横幅'}</button><button type="button" onClick={()=>setPicked(null)}>取消选择</button></>}
+    {imageError?.slot===slot&&<p role="alert">{imageError.message}</p>}
     <p className={styles.fieldHint}>JPG 或静态有损 WebP，最多1MiB。上传后保存项目资料才会引用图片。</p>{recoveryFor(kind)}{receiptFor(slot)}</div>
  }
  if(!enabled)return null
@@ -276,7 +278,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     {recoveryFor('venture-readme')}{receiptFor('README.md')}
    </section>
    {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload}
-    bannerNotice={picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.'))}/>
+    bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.'))}/>
    {active.profile&&<>
     {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
     <button type="button" disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}>保存项目资料</button>

@@ -735,6 +735,10 @@ test('independent profile and README writes preserve interaction configuration a
  }
  checkWrites(older,[['PUT',BASE+'/contents/venture.config.yaml']])
  const mock=fixedMock({appPermissions:{contents:'write'}})
+ const handler=createRepoConfigHandler({fetcher:mock.fetcher})
+ const narrow=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=readme&actorId=7',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+ assert.equal(narrow.status,200);const file=await narrow.json();assert.equal(file.state,'readme_file');assert.equal(file.readme.text,'# Existing\r\n');assert.equal(file.canSaveFiles,true);assert.equal(file.config,undefined);assert.equal(file.images,undefined)
+ assert.ok(!mock.calls.some(c=>c.path.includes('/contents/venture.config.yaml')))
  const profile={'display-name':'New name',description:''}
  const expected=prepareVentureProfilePatch(CONFIG,profile,OWNER,REPO).text
  const payload=fixedPayload(mock,'save_profile','venture.config.yaml',expected,{profile})

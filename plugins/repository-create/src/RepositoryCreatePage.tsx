@@ -185,6 +185,7 @@ function CreationEntry({api,fixture=false}:Props){
     let started=false,receipt:CreationReceipt|null=null
     try{
       if(readWriteCheck(scope)){loadRecords(user);return}
+      if(topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.topic===route.topic&&readWriteCheck(s)?.state==='pending')){setError('上次参与结果尚未确认，请返回活动核查原操作。');return}
       const proof=await api.activity.preview(intent,abort.signal)
       if(!current())return
       if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并参与活动「'+readmeFields(snapshot.readme).title+'」？'))return
@@ -213,7 +214,7 @@ function CreationEntry({api,fixture=false}:Props){
       const topicScope:WriteCheckScope={actor:user.id,owner:route.owner,repo:route.repo,kind:'topic-participation',fixture,sourceId:intent.sourceId,targetId:receipt.id,topic:route.topic,targetOwner:receipt.owner.login,targetRepo:receipt.name}
       const original={state:'pending' as const,source:receipt.html_url,priorTopics:created.association.names}
       try{
-        const pending=topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.sourceId===intent.sourceId&&s.targetId===receipt!.id&&s.topic===route.topic&&readWriteCheck(s)?.state==='pending')
+        const pending=topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.sourceId===intent.sourceId&&s.topic===route.topic&&readWriteCheck(s)?.state==='pending')
         if(pending){setActivityResult({receipt,message:'项目已创建；暂时无法确认是否已加入活动，请返回活动核查。'});return}
         beginWriteCheck(topicScope,original)
       }catch{setActivityResult({receipt,message:'项目已创建；无法保存核查记录，尚未发送参与请求。'});return}

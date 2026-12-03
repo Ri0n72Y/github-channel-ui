@@ -5,7 +5,7 @@ import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, stable
 import { uncertainWriteResult,requestState } from '../../shared/src/browser-http'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { validTopicRepository, loadInstalledTopicBatch } from './domain.mjs'
-import { reconcileTopicDraft, sameTopicConfigBase, topicFormSubmission, NEW_TOPIC_DRAFT, type TopicConfigDraft, type TopicConfigBase } from './topic-config-draft'
+import { reconcileTopicDraft, sameTopicConfigBase, topicFormSubmission, topicForm, topicSourceForm, NEW_TOPIC_DRAFT, type TopicConfigDraft, type TopicConfigBase } from './topic-config-draft'
 import type { TopicPageApi, TopicRoute, TopicPageError, TopicRepository,
   TopicSnapshot, TopicConfigResult, TopicConfigCapability } from './service'
 import TopicPageView from './TopicPageView'
@@ -465,7 +465,8 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     onLoadMore={() => { void loadMore() }}
     draft={draft} onDraftChange={next => {
       if(readmeDirty||readmeWrites.pending)return
-      draftDirty.current=true
+      const current=state.snapshot?topicSourceForm(state.snapshot):null
+      draftDirty.current=!current||JSON.stringify(next)!==JSON.stringify(current)
       setDraft(next)
     }} authenticated={authenticated} appAllowed={canUseApp} appMessage={appMessage}
     settingsPath={settingsPath??undefined} configAllowed={canManage} configChecking={checkingCapability} onConfigCheck={()=>{void checkConfigCapability()}}

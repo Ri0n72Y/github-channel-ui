@@ -363,6 +363,10 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
    return Response.json(body)
   }
   assert.equal(u.searchParams.get('owner'),'sample');assert.equal(u.searchParams.get('repo'),'repo')
+  if(u.pathname==='/api/repo-config'){
+   assert.equal(u.searchParams.get('view'),'readme');assert.equal(Number(u.searchParams.get('actorId')),actor)
+   return Response.json({state:'readme_file',actorId:actor,repositoryId:50,branch:'main',headSha:snapshot.headSha,protectedBranch:false,canSaveProfile:false,canSaveFiles:true,readme:{state:'ready',sha:'d'.repeat(40),text:snapshot.readme}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+  }
   if(u.pathname==='/api/topic-page')return sourceError?Response.json({error:'受控活动读取失败',stage:'config'},{status:422}):Response.json(noCover?{...snapshot,coverUrl:null,config:{topic:'activity',whitelist:false},configText:'topic: activity\nwhitelist: false\n',...(inherited&&u.searchParams.get('view')==='display'?{effectiveBanner:{state:'configured',source:'venture',url:banner}}:{})}:snapshot)
   if(u.pathname==='/api/topic-projects'){
    if(u.searchParams.get('view')==='participation_my_project'){
@@ -469,6 +473,9 @@ test('public Topic introduction uses measured overflow, safe Markdown and no imp
   assert.equal(view.host.querySelector('h1').textContent,'活动设置');assert.equal(checks,8);noEditor()
   assert.equal(back().getAttribute('href'),'/topic/sample/repo')
   await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='检查活动管理权限').click());await expectLoaded(view.host,/保存设置/,'explicit settings capability');assert.equal(checks,9);assert.equal(view.host.querySelector('#topic-config-topic').value,'activity');assert.equal(view.host.querySelector('#topic-config-cover').value,banner);assert.equal(view.host.querySelector('[role="switch"]').checked,false);assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='保存设置'));assert.equal(view.host.querySelector('textarea'),null)
+  assert.equal(reads.filter(p=>p==='/api/repo-config').length,0)
+  await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='编辑活动详细介绍').click());await expectLoaded(view.host,/保存详细介绍/,'activity README editor')
+  assert.equal(reads.filter(p=>p==='/api/repo-config').length,1);assert.equal(view.host.querySelector('#profile-readme').value,snapshot.readme.replace(/\r\n/g,'\n'));assert.equal(view.host.querySelector('#profile-display-name'),null)
   await act(async()=>back().click());await expectLoaded(view.host,/暂无项目/,'return from authorized settings')
   assert.equal(view.host.querySelector('h1').textContent,'Activity');noEditor()
   // Fresh settings entries must have a real destination, independent of history or permission.
@@ -1089,6 +1096,9 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   const login=view.host.querySelector('a[href^="/api/github-login?"]')
   assert.equal(new URL(login.href).searchParams.get('return_to'),path);assert.deepEqual(actions,[])
   await reset();await open(path+'&extra=1');assert.match(view.host.textContent,/活动创建地址无效/);assert.equal(view.host.querySelector('button[type=submit]'),null)
+  for(const [bindingMode,message] of [['bound',/你已拥有参赛项目/],['binding-conflict',/已有多个参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
+   await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
+  }
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
   window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
