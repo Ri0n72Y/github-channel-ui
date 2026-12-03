@@ -385,10 +385,27 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   const delay=deferred();nextRead=()=>delay.promise
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
   assert.equal(save(),undefined)
-  delay.resolve(Response.json({error:'GitHub temporarily unavailable'},{status:503}));await flush()
+  delay.resolve(Response.json({state:'account_installation_required',error:'GitHub temporarily unavailable'},{status:503}));await flush()
   assert.match(app.host.querySelector('[role="alert"] > p').textContent,/暂时无法读取项目设置/)
+  assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,/请安装 APP/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/GitHub temporarily unavailable/)
   assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
+  // HTTP status must agree with the account-specific recovery message.
+  for(const [status,state,expected,unexpected] of [
+   [401,'account_installation_unknown',/请登录 GitHub/,/暂时无法确认个人 APP 授权/],
+   [403,'account_installation_required',/请安装 APP/,/暂时无法读取项目设置/],
+   [502,'rate_limited',/暂时无法读取项目设置/,/读取次数暂时受限/],
+  ]){
+   const diagnostic='controlled config '+status
+   nextRead=()=>Response.json({state,error:diagnostic},{status})
+   const before=j.requests.length
+   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+   assert.match(app.host.querySelector('[role="alert"] > p').textContent,expected)
+   assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,unexpected)
+   assert.ok(app.host.querySelector('[role="alert"] details:not([open])').textContent.includes(diagnostic))
+   assert.ok(retained().textContent.includes(cover));assert.equal(save(),undefined)
+   assert.equal(j.requests.length,before+1);assert.equal(j.posts().length,0)
+  }
   // An explicit re-read can return a partial rate-limited settings snapshot.
   nextRead=()=>Response.json({state:'error',status:429,error:'controlled config throttle'})
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()

@@ -8,13 +8,13 @@ export function problemDetails(error:unknown):ProblemDetails{
 }
 export function readProblem(subject:string,detail:ProblemDetails):Problem{
   const {status,state,error,retryAfter,rateLimitReset}=detail
-  const summary=status===429||state==='rate_limited'?'读取次数暂时受限，请在限制解除后重试'+subject+'。':
-    state==='account_installation_required'?'请安装 APP，授权 LabourChain 访问你的 GitHub 项目。':
-    state==='account_installation_suspended'?'个人 APP 安装已暂停，请恢复授权后重新确认权限。':
-    state==='account_installation_unknown'?'暂时无法确认个人 APP 授权，请重新确认权限。':
-    state==='actor_changed'||state==='identity_unverified'?'当前账号身份无法确认，请重新确认权限。':
+  const summary=status===429?'读取次数暂时受限，请在限制解除后重试'+subject+'。':
     status===401?'请登录 GitHub 后重新确认权限。':
-    status===403||state==='repo_access_required'?'当前权限不足，暂时无法'+subject+'。请联系项目管理者或重新确认权限。':
+    status===403&&state==='account_installation_required'?'请安装 APP，授权 LabourChain 访问你的 GitHub 项目。':
+    status===403&&state==='account_installation_suspended'?'个人 APP 安装已暂停，请恢复授权后重新确认权限。':
+    (status===403||status===502||status===503)&&state==='account_installation_unknown'?'暂时无法确认个人 APP 授权，请重新确认权限。':
+    status===403&&(state==='actor_changed'||state==='identity_unverified')?'当前账号身份无法确认，请重新确认权限。':
+    status===403?'当前权限不足，暂时无法'+subject+'。请联系项目管理者或重新确认权限。':
     status===404?'无法'+subject+'，相关资源可能不存在或无法访问。':
     status===409?'项目状态已变化，请重新读取后再操作。':
     '暂时无法'+subject+'，请稍后重试。'
@@ -23,7 +23,7 @@ export function readProblem(subject:string,detail:ProblemDetails):Problem{
 export function writeProblem(subject:string,detail:ProblemDetails,unknown:boolean):Problem{
   const {status,state,error,retryAfter,rateLimitReset}=detail
   if(unknown)return {summary:(status===429?'请求次数暂时受限。':'')+'暂时无法确认'+subject+'的结果，请先核查原操作，避免重复提交。',diagnostic:error,retryAfter,rateLimitReset}
-  if(status===429||status===401||status===403||state?.startsWith('account_installation_')||state==='actor_changed'){
+  if(status===429||status===401||status===403||((status===502||status===503)&&state==='account_installation_unknown')){
     const reason=readProblem('确认权限',detail)
     return {...reason,summary:subject+'未完成。'+reason.summary}
   }
