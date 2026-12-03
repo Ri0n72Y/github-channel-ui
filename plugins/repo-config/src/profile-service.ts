@@ -45,7 +45,7 @@ const resultPath=(action:ProfileAction):ProfilePath=>action.action==='save_profi
 function safeUrl(value:unknown,expected:string):value is string{return typeof value==='string'&&value.toLowerCase()===expected.toLowerCase()}
 function parseResult(raw:unknown,owner:string,repo:string,action:ProfileAction,e:FileWriteEvidence):ProfileResult{
  const p=responseObject(raw),path=resultPath(action)
- if(p.path!==path||path!==e.path||typeof p.state!=='string')return bad()
+ if(p.path!==path||path!==e.path||typeof p.state!=='string'||Object.keys(p).some(k=>!['state','path','branch','headSha','fileSha','commitSha','prUrl','prNumber','branchUrl','url','error','outcomeUnknown','requiresRefresh','reused'].includes(k)))return bad()
  const base='https://github.com/'+owner+'/'+repo
  const pair=validSha(p.commitSha)&&validSha(p.fileSha)
  const receipt:ProfileResult={state:p.state as ProfileResult['state'],path}
@@ -64,7 +64,7 @@ function parseResult(raw:unknown,owner:string,repo:string,action:ProfileAction,e
    if(p.state==='awaiting_pr_merge'&&(!pair||typeof p.prNumber!=='number'||!stableActor(p.prNumber)||!safeUrl(p.prUrl,base+'/pull/'+p.prNumber)||typeof p.branch!=='string'||!/^labourchain\/venture-[a-f0-9]{24}$/.test(p.branch)||!safeUrl(p.branchUrl,base+'/tree/'+p.branch)))return bad()
    if(p.state==='partial_failure'&&(p.outcomeUnknown!==true||typeof p.error!=='string'||((p.commitSha!==undefined||p.fileSha!==undefined)&&!pair)))return bad()
    if(p.branchUrl!==undefined&&!(typeof p.branchUrl==='string'&&p.branchUrl.slice(0,base.length).toLowerCase()===base.toLowerCase()&&/^\/tree\/labourchain\/venture-[a-f0-9]{24}$/.test(p.branchUrl.slice(base.length))))return bad()
-   if(typeof p.prUrl==='string')receipt.prUrl=p.prUrl
+   if(p.prUrl!==undefined){if(!stableActor(p.prNumber)||!safeUrl(p.prUrl,base+'/pull/'+p.prNumber))return bad();receipt.prUrl=p.prUrl}
    if(typeof p.branchUrl==='string')receipt.branchUrl=p.branchUrl
  }else return bad()
  return {...receipt,...(typeof p.branch==='string'?{branch:p.branch}:{}),...(validSha(p.headSha)?{headSha:p.headSha}:{}),...(validSha(p.commitSha)?{commitSha:p.commitSha}:{}),

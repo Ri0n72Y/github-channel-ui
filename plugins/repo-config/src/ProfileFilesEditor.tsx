@@ -1,7 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {parseVentureDocument,prepareVentureProfilePatch,ventureImages,type VentureProfileFields} from '../../repo-home/src/venture-domain.mjs'
 import type {useVentureWrites} from '../../shared/src/useVentureWrites'
-import {uncertainWriteResult} from '../../shared/src/browser-http'
 import type {FileWriteEvidence,VentureWriteKind} from '../../shared/src/write-check'
 import type {RepoConfigApi} from './service'
 import type {ProfileAction,ProfileFileState,ProfilePath,ProfileSnapshot,ProfileResult,ProfileCheck} from './profile-service'
@@ -9,7 +8,7 @@ import VentureImageFields from './VentureImageFields'
 import styles from './ConfigPage.module.css'
 
 type Writes=ReturnType<typeof useVentureWrites>
-type Editor={snapshot:ProfileSnapshot;profile:VentureProfileFields|null;readme:string|null;stale:boolean}
+type Editor={revision?:number;snapshot:ProfileSnapshot;profile:VentureProfileFields|null;readme:string|null;stale:boolean}
 type Picked={file:File;slot:'cover'|'banner';format:'jpg'|'webp';url:string;decoded:boolean}
 type Recovery={key:string;check:ProfileCheck}
 const kinds=['venture-config','venture-readme','venture-cover','venture-banner'] as const
@@ -62,21 +61,21 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   try{
    const snapshot=await api.getProfileFiles(owner,repo,actor,controller.signal)
    if(controller.signal.aborted||actorRef.current!==actor)return
-   const fresh=seed(snapshot,owner,repo)
+   const fresh={...seed(snapshot,owner,repo),revision:writes.revision}
    setEditor(old=>{
     const prior=previous??old
     if(mode==='discard'||!prior||prior.snapshot.actorId!==actor)return fresh
     const priorBase=seed(prior.snapshot,owner,repo),keepProfile=!same(prior.profile,priorBase.profile),keepReadme=prior.readme!==priorBase.readme
-    if(prior.snapshot.repositoryId!==snapshot.repositoryId)return {...fresh,stale:true}
+    if(prior.snapshot.repositoryId!==snapshot.repositoryId)return {...prior,revision:writes.revision,stale:true}
     if(mode==='after'&&result){
      const targetOK=snapshot.headSha===result.headSha&&shaFor(snapshot,result.path)===result.fileSha
      const otherProfileOK=result.path==='venture.config.yaml'||shaFor(snapshot,'venture.config.yaml')===shaFor(prior.snapshot,'venture.config.yaml')
      const otherReadmeOK=result.path==='README.md'||shaFor(snapshot,'README.md')===shaFor(prior.snapshot,'README.md')
-     if(!targetOK||!otherProfileOK||!otherReadmeOK)return {...prior,stale:true}
+     if(!targetOK||!otherProfileOK||!otherReadmeOK)return {...prior,revision:writes.revision,stale:true}
      return {...fresh,profile:result.path==='venture.config.yaml'?fresh.profile:keepProfile?prior.profile:fresh.profile,
        readme:result.path==='README.md'?fresh.readme:keepReadme?prior.readme:fresh.readme}
     }
-    if(prior.snapshot.headSha!==snapshot.headSha&&(keepProfile||keepReadme))return {...prior,stale:true}
+    if(prior.snapshot.headSha!==snapshot.headSha&&((keepProfile&&shaFor(prior.snapshot,'venture.config.yaml')!==shaFor(snapshot,'venture.config.yaml'))||(keepReadme&&shaFor(prior.snapshot,'README.md')!==shaFor(snapshot,'README.md'))))return {...prior,revision:writes.revision,stale:true}
     return {...fresh,profile:keepProfile?prior.profile:fresh.profile,readme:keepReadme?prior.readme:fresh.readme}
    })
   }catch(e){if(!controller.signal.aborted&&actorRef.current===actor){setError(errorText(e));setEditor(old=>old?.snapshot.actorId===actor?{...old,stale:true}:null)}}
@@ -88,7 +87,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   void load(writes.actor,'session')
   return ()=>{read.current?.abort();check.current?.abort()}
  },[open,writes.actor,writes.revision,writes.canUseApp,api,owner,repo])
- const blocked=!active||loading||preparing||writes.pending||!writes.ready||active.stale||interactionDirty||interactionLoading
+ const blocked=!active||loading||preparing||writes.pending||!writes.ready||active.revision!==writes.revision||active.stale||interactionDirty||interactionLoading
  const configLocked=['venture-init','venture-config','venture-member','venture-channel-sync'].some(kind=>lock(writes,kind as VentureWriteKind))
  const editProfile=!!active?.profile&&active.snapshot.canSaveProfile&&!blocked&&!configLocked
  const editReadme=active?.readme!==null&&active?.snapshot.canSaveFiles===true&&!blocked&&!lock(writes,'venture-readme')
@@ -118,7 +117,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     if(result.state==='file_unchanged'){if(!writes.clear(kind,job))return}
     else if(!writes.persist(job,{state:unknown?'pending':result.state==='awaiting_pr_merge'?'pending_pr':'confirmed',...(source?{source}:{}),fileEvidence:evidence}))return
     setReceipt({actor,result})
-    if(unknown||result.state==='awaiting_pr_merge'){setEditor(old=>old?{...old,stale:unknown}:old);return}
+    if(unknown||result.state==='awaiting_pr_merge'){if(unknown)await load(actor,'session');return}
     let next=prior
     if(action.action==='upload_profile_image'&&result.url&&prior.profile){
      next={...prior,profile:{...prior.profile,[action.slot]:result.url}};setEditor(next);setPicked(null)
@@ -127,7 +126,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     await load(actor,'after',result,next)
    }catch(e){
     if(writes.isCurrent(job)){
-     if(!uncertainWriteResult(e))writes.clear(kind,job)
+     if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear(kind,job)
      setError(errorText(e));setEditor(old=>old?{...old,stale:true}:old)
     }
    }finally{writes.finish(job)}
@@ -146,7 +145,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   try{setPicked({file,slot,format,url:URL.createObjectURL(file),decoded:false})}catch{setError('无法预览所选图片')}
  }
  async function upload(){
-  if(!picked?.decoded||blocked||!active||!active.snapshot.canSaveFiles)return
+  if(!picked?.decoded||blocked||!active||!active.snapshot.canSaveFiles||prepare.current)return
   const selected=picked
   try{
    const bytes=new Uint8Array(await selected.file.arrayBuffer())
@@ -181,7 +180,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     <a href={github+'/blob/main/'+e.path} target="_blank" rel="noreferrer">查看当前文件</a>
     <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>void checkOriginal(kind)}>核查文件结果</button>
     {checked&&<p>{checked.currentMatches?'当前文件与原提交内容一致':'当前文件与原提交内容不同或不存在'}。{checked.commitMatches!==undefined?(checked.commitMatches?'原提交文件内容一致。':'原提交文件内容不同。'):''}此核查不证明原请求的因果结果。</p>}
-    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){setRecovery(null);if(writes.actor!==null)void load(writes.actor,'discard')}}}>人工核查后解除文件锁</button></div>
+    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){setRecovery(null);if(writes.actor!==null)void load(writes.actor,'session')}}}>人工核查后解除文件锁</button></div>
   })}
   {!open&&<button type="button" disabled={!writes.ready||interactionDirty||interactionLoading||writes.pending} onClick={()=>setOpen(true)}>编辑项目资料与详细介绍</button>}
   {interactionDirty&&<p role="status">请先保存或放弃当前互动设置草稿。</p>}

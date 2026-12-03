@@ -5,7 +5,7 @@ import {readFailureDetails} from '../../github-access/server/_repository-access.
 
 const SHA=/^[a-f0-9]{40}$/i
 const regular=(entry,limit)=>entry?.type==='blob'&&['100644','100755'].includes(entry.mode)&&typeof entry.sha==='string'&&SHA.test(entry.sha)&&Number.isSafeInteger(entry.size)&&entry.size>=0&&entry.size<=limit
-function checkedBlob(data,entry,path){
+export function checkedBlob(data,entry,path){
   if(data?.type!=='file'||data.path!==path||data.encoding!=='base64'||data.target||data.submodule_git_url||
     data.sha!==entry.sha||data.size!==entry.size||typeof data.content!=='string')return null
   const raw=data.content.replace(/\s/g,'')

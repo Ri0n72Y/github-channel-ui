@@ -126,6 +126,14 @@ export async function writeProfileFile(args,actor,body,{get,target,rules,inspect
   if(current.bytes?.equals(bytes)||patched?.unchanged)return {state:'file_unchanged',path,branch:'main',headSha:root.head,fileSha:current.sha,...(action==='upload_profile_image'?{url:'https://raw.githubusercontent.com/'+root.fullName+'/'+root.head+'/'+path}:{})}
   if(protectedBranch){
     const result=await saveProtected({...root,configText:current.text,config:patched.document.config,state:'ready',fileSha:current.sha,headSha:root.head},patched.text)
+    if(result.state==='awaiting_pr_merge'){
+      try{
+        const expected=hash(bytes)
+        if(result.fileSha!==expected||!SHA.test(result.commitSha||''))throw Error('维护提交摘要不匹配')
+        const observed=(await get(args.fetcher,args.token,root.base+'/contents/'+path+'?ref='+result.commitSha)).data
+        if(!exactBytes(observed,path,{sha:expected,size:bytes.length}).equals(bytes))throw Error('维护提交回读不一致')
+      }catch(error){return {state:'partial_failure',path,branchUrl:result.branchUrl,prUrl:result.prUrl,prNumber:result.prNumber,error:error.message,outcomeUnknown:true,...(result.fileSha===hash(bytes)&&SHA.test(result.commitSha||'')?{fileSha:result.fileSha,commitSha:result.commitSha}:{})}}
+    }
     return {...result,path}
   }
   const fresh=await inspect(args)
@@ -162,7 +170,7 @@ export async function writeProfileFile(args,actor,body,{get,target,rules,inspect
 
 export async function checkProfileFile(args,actor,query,{get,target}){
   const path=query.get('path'),digest=query.get('digest'),commit=query.get('commitSha')
-  if(!paths.includes(path)||Number(query.get('repositoryId'))!==actor.repositoryId||!/^[a-f0-9]{64}$/.test(digest||'')||
+  if(!paths.includes(path)||query.get('repositoryId')!==String(actor.repositoryId)||!/^[a-f0-9]{64}$/.test(digest||'')||
      (commit!==null&&!SHA.test(commit)))fail('原操作核查身份或文件参数无效',400,'rejected')
   const root=await readProfileRoot(args,actor,{get,target})
   const current=await readProfileFile(args,root,path,get)

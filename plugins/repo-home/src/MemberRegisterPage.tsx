@@ -13,7 +13,7 @@ import {ProblemNotice,problemDetails,readProblem,writeProblem,type Problem} from
 import {writePermissionDenied,requestStatus} from '../../shared/src/browser-http'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
 import {definitiveVentureRejection,type RepoConfigApi} from '../../repo-config/src/service'
-const memberKinds=['venture-member'] as const
+const memberKinds=['venture-member','venture-config','venture-init'] as const
 type Fields = { name: string; githubUsername: string; role: string; bio: string; avatarUrl: string;
   links: Array<{ label: string; url: string }> }
 const initial = (): Fields => ({ name: '', githubUsername: '', role: '', bio: '', avatarUrl: '',
@@ -95,6 +95,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   })
   const record=writes.records['venture-member'],pending=writes.pending
   const writeOutcomeUnknown=record?.state==='pending'||record?.state==='pending_pr'
+  const relatedLocked=(['venture-config','venture-init'] as const).some(kind=>!!writes.records[kind]&&writes.records[kind]?.state!=='confirmed')
   const branch=capability?.branch??''
   useEffect(()=>{
     if(writes.checking)return
@@ -114,7 +115,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   },[api,owner,repo,revision,report,writes.actor,writes.checking,writes.canUseApp,writes.sessionMessage,writes.revision,projectReady,projectInstalled])
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!projectReady || !projectInstalled || !capability || !writes.ready || capability.user.id!==writes.actor || pending || result?.status === 'pending_pr' || writeOutcomeUnknown) return
+    if (!projectReady || !projectInstalled || !capability || !writes.ready || capability.user.id!==writes.actor || pending || result?.status === 'pending_pr' || writeOutcomeUnknown||relatedLocked) return
     setSubmitAttempted(true)
     const first = Object.keys(validateVisibleFields(fields))[0] as FieldKey | undefined
     if (first) {
@@ -192,6 +193,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     {error && !accessReason && (problem?<ProblemNotice problem={problem}/>:<p role="alert">{error}</p>)}
     {writes.error&&<ProblemNotice problem={{summary:'暂时无法确认账号或核查记录，不能提交。',diagnostic:writes.error}}/>}
     {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次成员提交来源</a></p>}
+    {relatedLocked&&<p role="status">同一配置文件还有待核查的提交。请先到项目设置核查原操作。</p>}
     {writeOutcomeUnknown && <div role="alert">
       <p>{record?.state==='pending_pr'?'维护 PR 已确认，等待合并后生效。请核查原 PR，禁止重复提交。':'提交结果未知，GitHub 可能已经接收请求。请先核查成员文件和维护 PR，禁止直接重复提交。'}</p>
       <button type="button" onClick={unlockUnknownWrite} disabled={pending}>
@@ -274,7 +276,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
         </fieldset>
         </details>
         <p>姓名、照片和外部链接将公开展示，请在提交前取得相关成员的同意。</p>
-        <div className={[styles.actions, styles.registerActions].join(' ')}><button type="submit" disabled={!writes.ready||pending || writeOutcomeUnknown || result?.status === 'pending_pr'}>
+        <div className={[styles.actions, styles.registerActions].join(' ')}><button type="submit" disabled={!writes.ready||pending || writeOutcomeUnknown || relatedLocked || result?.status === 'pending_pr'}>
           {pending ? '正在提交…' : '提交成员资料'}</button><Link to={base + '/members'}>取消</Link></div>
       </form></>}
 

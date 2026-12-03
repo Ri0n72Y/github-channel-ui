@@ -157,7 +157,7 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   }
 }
 function parseFeed(value:unknown,owner:string,repo:string):RepoFeedPage{
-  const data=responseObject(value),states=['ready','closed','config_missing','invalid_config','source_invalid','source_unlocked','snapshot_incomplete','sync_branch_missing']
+  const data=responseObject(value),states=['ready','closed','config_missing','profile_only','invalid_config','source_invalid','source_unlocked','snapshot_incomplete','sync_branch_missing']
   if(!states.includes(String(data.state))||data.page!==1||data.hasMore!==false||!Array.isArray(data.items)||data.items.length>1000)
     throw repoHomeError('运营动态响应无效',502)
   const raw=record(data.issue),number=raw?.number
