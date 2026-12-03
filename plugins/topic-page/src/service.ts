@@ -13,6 +13,7 @@ export type TopicRepository = {
 export type TopicSnapshot = {
   repository: { owner: string; name: string; full_name: string; html_url: string; id?:number }
   readme: string; coverUrl: string | null;
+  effectiveBanner?: {state:'configured';source:'topic'|'venture';url:string}|{state:'missing'|'unavailable'};
   config: { topic: string; whitelist: boolean; cover?: string } | null;
   configState: 'ready' | 'missing'; configText: string | null;
   configSha: string | null; headSha: string; defaultBranch: string;
@@ -35,7 +36,8 @@ export type TopicConfigCapability={target:string;branch:string;headSha:string;fi
 export interface TopicPageApi {
   readonly reportAvailable: boolean
   readonly participation?:ParticipationApi
-  getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean): Promise<TopicSnapshot>
+  getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean, display?:boolean): Promise<TopicSnapshot>
+  invalidateSource?(route:TopicRoute):void
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
   getSession(signal: AbortSignal): Promise<boolean>
   getSessionActor?(signal:AbortSignal):Promise<AppSession>
@@ -88,7 +90,7 @@ function required(value:unknown,name:string):string{
   if(typeof value!=='string')throw topicError('Topic 字段无效：'+name,502)
   return value
 }
-function parseSnapshot(value:unknown):TopicSnapshot{
+function parseSnapshot(value:unknown,display=false):TopicSnapshot{
   const snapshot=responseObject(value),repo=responseObject(snapshot.repository),
     config=snapshot.config===null?null:responseObject(snapshot.config)
   if(!['ready','missing'].includes(String(snapshot.configState))||
@@ -100,7 +102,9 @@ function parseSnapshot(value:unknown):TopicSnapshot{
     throw topicError('Topic 元数据无效',502)
   const cover = config?.cover === undefined ? null : safeTopicCoverUrl(config.cover)
   if (config?.cover !== undefined && !cover) throw topicError('Topic 封面 URL 无效',502,'config')
-  return {repository:{owner:required(repo.owner,'owner'),name:required(repo.name,'name'),
+  const projected=record(snapshot.effectiveBanner), inherited=safeTopicCoverUrl(projected?.url)
+  const effectiveBanner:TopicSnapshot['effectiveBanner']=!display?undefined:cover?{state:'configured',source:'topic',url:cover}:projected?.state==='configured'&&projected.source==='venture'&&inherited?{state:'configured',source:'venture',url:inherited}:{state:projected?.state==='missing'?'missing':'unavailable'}
+  return {...(effectiveBanner?{effectiveBanner}:{}),repository:{owner:required(repo.owner,'owner'),name:required(repo.name,'name'),
     full_name:required(repo.full_name,'full_name'),html_url:required(repo.html_url,'html_url'),...(typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0?{id:repo.id}:{})},
     readme:required(snapshot.readme,'readme'),coverUrl:cover,
     config:config?{topic:required(config.topic,'topic'),whitelist:config.whitelist as boolean,...(cover?{cover}:{})}:null,
@@ -162,19 +166,38 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   // Keep a loaded page stable across its local display slices for the source TTL.
   // The server's upstream Search TTL is shorter (120s); explicit refresh clears both.
   const pages=createTopicReadCache<TopicProjectsPage>({ttl:300000,limit:80})
-  async function getSnapshot(route:TopicRoute,signal:AbortSignal,refresh=false){
+  const displays=new WeakMap<TopicSnapshot,Promise<TopicSnapshot>>()
+  function invalidateSource(route:TopicRoute){const key=sourceKey(route);snapshots.invalidate(key);pages.invalidate(key)}
+  async function getSnapshot(route:TopicRoute,signal:AbortSignal,refresh=false,display=false){
     if(signal.aborted)throw new DOMException('Aborted','AbortError')
     const key=sourceKey(route)
-    return observe(snapshots.get(key,async()=>{
-      // A bounded request independent of any single mounted consumer.
-      const response=await read(request,'/api/topic-page?'+query(route)+(refresh?'&refresh=1':''),
+    const load=async(project:boolean,reload:boolean)=>{
+      const response=await read(request,'/api/topic-page?'+query(route)+(reload?'&refresh=1':'')+(project?'&view=display':''),
         AbortSignal.timeout(120000),'topic-source:'+key)
-      const value=parseSnapshot(response)
+      const value=parseSnapshot(response,project)
       if(value.repository.full_name.toLowerCase()!==(route.owner+'/'+route.repo).toLowerCase()||
           !/^[a-f0-9]{40}$/i.test(value.headSha))
         throw topicError('Topic 来源快照无效',502,'snapshot')
       return value
-    },refresh,()=>pages.invalidate(key)),signal)
+    }
+    const base=await observe(snapshots.get(key,()=>load(display,refresh),refresh,()=>pages.invalidate(key)),signal)
+    if(!display||base.effectiveBanner||base.config?.cover)return base
+    if(snapshots.peek(key)!==base)throw topicError('来源快照已失效，请刷新 TopicPage',409,'snapshot')
+    let pending=displays.get(base)
+    if(!pending){
+      pending=load(true,false).then(value=>{
+        if(value.headSha!==base.headSha||value.configSha!==base.configSha||value.defaultBranch!==base.defaultBranch||value.repository.id!==base.repository.id||value.configText!==base.configText)
+          throw topicError('展示来源已变化，请刷新 TopicPage',409,'snapshot')
+        return {...base,effectiveBanner:value.effectiveBanner}
+      }).catch(error=>{
+        if(error?.status===409)throw error
+        return {...base,effectiveBanner:{state:'unavailable'} as const}
+      })
+      displays.set(base,pending)
+    }
+    const value=await observe(pending,signal)
+    if(snapshots.peek(key)!==base)throw topicError('来源快照已失效，请刷新 TopicPage',409,'snapshot')
+    return value
   }
   async function getProjects(route:TopicReadRoute,page:number,signal:AbortSignal,offset=0,head?:string){
     if ('topic' in route) throw topicError('正式 Topic 查询必须指定来源仓库',400,'route')
@@ -284,9 +307,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     if(state==='pending_pr' && (data.effective!==false ||
         typeof data.prUrl!=='string')||state==='committed' && data.effective!==true)
       throw topicError('Topic Config 写入结果无法确认',502,'config-write',true)
-    if(state==='committed'){
-      snapshots.invalidate(sourceKey(route));pages.invalidate(sourceKey(route))
-    }
+    if(state==='committed'||data.outcomeUnknown===true)invalidateSource(route)
     return {state,branch:data.branch,effective:data.effective,
       ...(typeof data.prUrl==='string'?{prUrl:data.prUrl}:{}),
       ...(typeof data.branchUrl==='string'?{branchUrl:data.branchUrl}:{}),
@@ -295,6 +316,6 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
       ...(data.outcomeUnknown===true?{outcomeUnknown:true}:{})}
   }
   return Object.freeze({reportAvailable:true,participation:createParticipationApi(request),getSnapshot,getProjects,getSession,
-    getReportTarget,submitReport,saveConfig,getConfigCapability,getSessionActor})
+    getReportTarget,submitReport,saveConfig,getConfigCapability,getSessionActor,invalidateSource})
 }
 export const topicPageApi=createTopicPageApi()

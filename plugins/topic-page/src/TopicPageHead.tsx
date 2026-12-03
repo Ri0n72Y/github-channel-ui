@@ -12,7 +12,7 @@ export default function TopicPageHead({ snapshot,participation,settingsPath }: {
   const [expanded, setExpanded] = useState(false)
   const [failedUrl, setFailedUrl] = useState<string|null>(null)
   const [imageShape,setImageShape]=useState<{url:string;kind:'landscape'|'wide'|'portrait'}|null>(null)
-  const cover = safeTopicCoverUrl(snapshot.config?.cover)
+  const cover = safeTopicCoverUrl(snapshot.config?.cover)??(snapshot.effectiveBanner?.state==='configured'&&snapshot.effectiveBanner.source==='venture'?safeTopicCoverUrl(snapshot.effectiveBanner.url):null)
   const showCover = cover !== null && failedUrl !== cover
   const coverShape=showCover?(imageShape?.url===cover?imageShape.kind:'landscape'):'none'
   const descriptionRef=useRef<HTMLDivElement>(null)

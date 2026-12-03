@@ -9,12 +9,14 @@ import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, re
 export type Team = { readonly state: 'ready' | 'empty' | 'missing' | 'invalid' | 'error';
   readonly members: readonly Member[]; readonly error?: string; readonly sha?: string | null }
 export type RepoHomeData = ReadEvidence & {
-  readonly repository: { readonly full_name: string; readonly name: string;
+  readonly repository: { readonly full_name: string; readonly name: string; readonly id?:number;
     readonly description: string | null; readonly html_url: string; readonly default_branch: string }
   readonly branch: string
   readonly readme: ReadFailureDetails & { readonly state: 'ready' | 'missing' | 'branch_missing' | 'error';
     readonly content?: string; readonly path?: string }
   readonly team: Team
+  readonly activity?:ReadFailureDetails & {state:'available'|'missing'|'invalid'|'unknown'}
+  readonly effectiveBanner?:{state:'configured';source:'topic'|'venture';url:string}|{state:'missing'|'unavailable'}
   readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;description?:string;version?:1|2;banner?:string;cover?:string;updates?:number;error?:string}
 }
 export type RepoFeedIssue = { readonly id: number; readonly number: number; readonly state: string;
@@ -108,8 +110,15 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
     throw repoHomeError('README 状态无效', 502)
   }
   if(typeof repo.full_name!=='string'||repo.full_name.toLowerCase()!==(owner+'/'+name).toLowerCase())throw repoHomeError('项目身份未确认',502)
+  const identity=(item:Record<string,unknown>|null)=>!!item&&typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0&&item.repositoryId===repo.id&&typeof item.fullName==='string'&&item.fullName.toLowerCase()===String(repo.full_name).toLowerCase()&&item.branch===venture.branch&&!!venture.headSha&&item.headSha===venture.headSha
+  const a=record(body.activity),b=record(body.effectiveBanner)
+  const activity:RepoHomeData['activity']=a?{state:identity(a)&&['available','missing','invalid'].includes(String(a.state))&&(a.state!=='available'||typeof a.configSha==='string'&&/^[a-f0-9]{40}$/i.test(a.configSha))?a.state as 'available'|'missing'|'invalid':'unknown',...parseReadFailureDetails(a)}:undefined
+  const url=safeVentureCover(b?.url,owner,name)
+  const effectiveBanner:RepoHomeData['effectiveBanner']=b?identity(b)&&b.state==='configured'&&url&&((b.source==='venture'&&(venture.state!=='ready'||venture.banner===url))||(b.source==='topic'&&activity?.state==='available'&&!venture.banner))?{state:'configured',source:b.source as 'venture'|'topic',url}:{state:'unavailable'}:undefined
   return {
+    ...(activity?{activity}:{}),...(effectiveBanner?{effectiveBanner}:{}),
     repository: {
+      ...(typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0?{id:repo.id}:{}),
       full_name: requiredString(repo.full_name, 'full_name'),
       name: requiredString(repo.name, 'name'),
       description: repo.description === null ? null : requiredString(repo.description, 'description'),
@@ -187,6 +196,7 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
     const parsed=parseHome(body,owner,repo)
     noteReadRateLimit(request,scope,parsed.readme)
     if(parsed.venture)noteReadRateLimit(request,scope,parsed.venture)
+    if(parsed.activity)noteReadRateLimit(request,scope,parsed.activity)
     return withRepositoryAccess(parsed,repositoryAccess(response))
   }
   async function getReadiness(owner:string,repo:string,signal:AbortSignal){

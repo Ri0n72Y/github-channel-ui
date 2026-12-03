@@ -1,3 +1,4 @@
+import {topicPageApi} from '../../topic-page/src/service'
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import {readSessionPayload,readAppSession,type AppSession} from '../../github-access/src/access'
 import {stableActor} from '../../shared/src/write-check'
@@ -374,7 +375,7 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
   return result
 }
 function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
-export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<RepoConfigApi>{
+export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateTopicSource?:(owner:string,repo:string)=>void):Readonly<RepoConfigApi>{
   const scope=(owner:string,repo:string,actor:number)=>'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor
   async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture',actor?:number){
     const url='/api/repo-config?'+params(owner,repo,{view})
@@ -400,6 +401,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
   async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|Pick<VentureWriteContext,'actorId'|'branch'>|undefined,fields:Record<string,unknown>,signal:AbortSignal){
     if(!context||!stableActor(context.actorId)||typeof context.branch!=='string'||(!(action==='check_initialize'&&fields.reconcileOnly===true)&&(!('expectedHeadSha' in context)||!SHA.test(context.expectedHeadSha))))
       throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
+    const invalidate=()=>{if(['save_config','initialize','resume_initialize'].includes(action))invalidateTopicSource?.(owner,repo)}
     let response:Response,data:Record<string,unknown>|null
     try{
       response=await request(action==='publish_update'?'/api/repo-feed':'/api/repo-config',{
@@ -407,7 +409,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
         headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
         body:JSON.stringify({action,owner,repo,...context,confirmed:true,...fields})})
       data=record(await response.json())
-    }catch{throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
+    }catch{invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',502,{outcomeUnknown:true})}
     if(!response.ok){
       const initAction=['initialize','resume_initialize','check_initialize'].includes(action)
       const rejection:Record<string,readonly number[]>={account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],rejected:[400,401,403,404,405,409,410,413,415,422,429],preflight_failed:[502,503],unauthenticated:[401],permission_denied:[403],user_permission_missing:[403],repo_access_required:[403],actor_changed:[403],invalid_target:[400,409],stale_preview:[409],permission_check_failed:[409,502],protection_unknown:[409,502],
@@ -418,10 +420,10 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
       if(data?.outcomeUnknown===false&&typeof data.state==='string'&&Object.hasOwn(rejection,data.state)&&rejection[data.state].includes(response.status)&&typeof data.error==='string'&&data.error.trim()&&
         Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
-      throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
+      invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
     }
-    try{return parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined)}
-    catch(error){throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
+    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined);if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
+    catch(error){invalidate();throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
   return Object.freeze({get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
     save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>
@@ -438,4 +440,4 @@ export function createRepoConfigApi(request:RequestFn=browserRequest):Readonly<R
       mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
   })
 }
-export const repoConfigApi=createRepoConfigApi()
+export const repoConfigApi=createRepoConfigApi(browserRequest,(owner,repo)=>topicPageApi.invalidateSource?.({owner,repo}))
