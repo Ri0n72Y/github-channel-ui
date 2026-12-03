@@ -779,7 +779,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   mode='success';await submit();await expectLoaded(view.host,/项目已创建/,'verified receipt')
   await expectLoaded(view.host,/暂时无法打开此项目/,'independent read failure')
   assert.ok(view.host.querySelector('a[href="https://github.com/sample/demo"]'))
-  assert.match(view.host.textContent,/develop/)
+  assert.doesNotMatch(view.host.textContent,/默认分支|develop/)
   assert.deepEqual(branches,[['sample','demo','develop']])
   assert.deepEqual(readWriteCheck({...scope,actor:43}),{state:'confirmed',source:'https://github.com/sample/demo',defaultBranch:'develop'})
   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
@@ -1324,7 +1324,7 @@ test('formal installed Issue initial read rejects invalid states and restores ac
   for(const invalid of ['unexpected',undefined,null,'OPEN']){
    state=invalid;await view?.close();requests.length=0
    view=await mounted(h(MemoryRouter,{initialEntries:['/sample/repo/issues/1']},h(App,{ui:runtime.ui})))
-   await expectLoaded(view.host,/Issue 无法加载/,'invalid installed issue')
+   await expectLoaded(view.host,/暂时无法读取讨论/,'invalid installed issue')
    assert.deepEqual(business(),[initial])
    assert.doesNotMatch(view.host.textContent,/Installed combined Issue|Installed first comment/)
    assert.equal(view.host.querySelector('textarea'),null)

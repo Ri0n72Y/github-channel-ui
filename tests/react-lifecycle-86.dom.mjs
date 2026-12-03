@@ -715,7 +715,7 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
  const app=await mount('/','/',RepoPanel,{store})
  try{
   assert.deepEqual(calls.lookups,[],'initial root must not enumerate repositories')
-  assert.match(app.host.textContent,/GitHub 仓库 URL/)
+  assert.match(app.host.textContent,/GitHub 项目链接/)
   assert.ok(!app.host.textContent.includes('受控公开 Issue'))
   const field=app.host.querySelector('input[type="url"]')
   assert.ok(field)
@@ -726,7 +726,7 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
   assert.deepEqual(calls.lookups,[],'successful read must not probe Installation')
   assert.deepEqual(calls.reads,['sample/repo'])
   assert.match(app.host.textContent,/受控公开 Issue/)
-  assert.match(app.host.textContent,/可阅读公开项目/)
+  assert.doesNotMatch(app.host.textContent,/可阅读公开项目/)
   const create=app.host.querySelector('a[href="/sample/repo/issues/new"]')
   assert.equal(create,null,'anonymous users cannot see the publication link')
   assert.equal(app.host.querySelector('section form'),null)
@@ -1191,7 +1191,7 @@ test('confirmed comment and labour writes refresh only the viewed discussion pre
     assert.equal(summary().querySelector('strong').textContent,'1.5')
     assert.match(app.host.textContent,/已发表；讨论列表已重新读取/)
     await act(async()=>button('加载下一页评论').click());await flush()
-    assert.match(diagnostic().textContent,/5 \/ 5/)
+    assert.equal(diagnostic(),null)
     assert.match(summary().textContent,/已读取全部评论/)
     assert.match(app.host.textContent,/fourth page/)
    }
@@ -1229,7 +1229,7 @@ test('session change cancels a confirmed publication refresh and excludes late p
  const latePage={items:[record(302,'late old labour',9),replyComment(303,'late old comment')],hasMore:true}
  try{
   for(let i=0;i<2;i++){await act(async()=>button('加载下一页评论').click());await flush()}
-  assert.match(diagnostic().textContent,/3 \/ 3/)
+  assert.equal(diagnostic(),null)
   assert.match(summary().textContent,/已读取全部评论/)
   assert.equal(summary().querySelector('strong').textContent,'0.5')
   const originalReading=reading()
@@ -2138,7 +2138,7 @@ test('anonymous discussion is readable; confirmed reply length and empty body ar
    if(!authorized){
     assert.equal(replyArea(app),null)
     assert.equal(quoteButtons(app).length,0)
-    assert.match(app.host.textContent,/提交仍需要相应项目权限/)
+    assert.match(app.host.textContent,/登录 GitHub 后参与讨论或登记劳动/)
     assert.ok([...app.host.querySelectorAll('a')].some(a=>new URL(a.href).searchParams.get('return_to')==='/sample/repo/issues/1'))
    }else{
     await act(async()=>quoteButtons(app)[0].click())
@@ -2529,7 +2529,7 @@ test('publication rejects a late pre-logout permission read and rechecks on sess
   stale.resolve(true);await flush()
   assert.equal(page.host.querySelector('form'),null)
   current.resolve(false);await flush()
-  assert.match(page.host.textContent,/登录 GitHub 后才能发起讨论/)
+  assert.match(page.host.textContent,/登录 GitHub 后发起讨论/)
   phase='login'
   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await flush()
