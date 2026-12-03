@@ -53,7 +53,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   })
   const [authenticated, setAuthenticated] = useState(false)
   const [sessionResolved,setSessionResolved]=useState(false)
-  const covers=useTopicCovers(api,state.projects,!configOnly&&sessionResolved,authenticated)
+  const covers=useTopicCovers(api,state.projects,!configOnly&&sessionResolved&&!state.loading&&!state.error&&snapshotRevision.current===revision,authenticated)
   const [canUseApp,setCanUseApp]=useState(false)
   const [appMessage,setAppMessage]=useState('')
   const [sessionRevision, setSessionRevision] = useState(0)
