@@ -1,4 +1,4 @@
-import {useEffect,useId,useRef,useState,type ReactNode,type Ref} from 'react'
+import {useEffect,useId,useRef,useState,type ReactNode,type RefObject} from 'react'
 import {analyzeFloorMedia,insertFloorMedia,mediaProblem,type MediaNode} from '../../shared/src/floor-media.mjs'
 import {SettingsActionIcon} from '../../shared/src/Presentation'
 import styles from './RepoHome.module.css'
@@ -37,36 +37,24 @@ function applyTextEdit(raw:string,value:string){
  for(let i=0;i<raw.length;){i+=raw[i]==='\r'&&raw[i+1]==='\n'?2:1;offsets.push(i)}
  return raw.slice(0,offsets[start])+value.slice(start,nextEnd)+raw.slice(offsets[end])
 }
-export function VentureComposerBody({body,onChange,disabled,readOnly=false,id,label,placeholder,areaRef}:{body:string;onChange(value:string):void;disabled:boolean;readOnly?:boolean;id?:string;label?:string;placeholder?:string;areaRef?:Ref<HTMLTextAreaElement>}){
- const generated=useId(),fieldId=id??generated,[raw,setRaw]=useState(false),[fallback,setFallback]=useState(false)
+// Keep the stored body and the shared parser/validation contract unchanged.
+// Only Venture's publish/edit forms opt into this compact toolbar.
+export default function VentureComposerMedia({body,onChange,disabled,bodyDisabled=disabled,readOnly=false,id:bodyId,label,placeholder,areaRef,children}:{body:string;onChange(value:string):void;disabled:boolean;bodyDisabled?:boolean;readOnly?:boolean;id?:string;label?:string;placeholder?:string;areaRef?:RefObject<HTMLTextAreaElement|null>;children:ReactNode}){
+ const generated=useId(),id=generated+'-media',fieldId=bodyId??generated+'-body'
+ const [mode,setMode]=useState<Kind|null>(null),[values,setValues]=useState({image:'',video:''}),[error,setError]=useState('')
+ const [raw,setRaw]=useState(false),[fallback,setFallback]=useState(false)
+ const ownArea=useRef<HTMLTextAreaElement>(null),area=areaRef??ownArea
  const projection=bodyProjection(body),projected=!raw&&projection!==null
  const text=projected?projection.text:body
  const reserve=projected?projection.suffix.length+(projection.media&&!projection.separator?1:0):0
  function change(value:string){
-  if(disabled||readOnly)return
+  if(bodyDisabled||readOnly)return
   const edited=applyTextEdit(text,value)
   const next=projected?edited+(projection.media&&!projection.separator&&edited?'\n':'')+projection.suffix:edited
   if(next.length>20000)return
-  if(projected&&projection.media&&!bodyProjection(next)?.media){
-   // The edited text may open a code fence or otherwise change parsing of
-   // the original marker. Expose all bytes immediately for explicit repair.
-   setRaw(true);setFallback(true)
-  }
+  if(projected&&projection.media&&!bodyProjection(next)?.media){setRaw(true);setFallback(true)}
   onChange(next)
  }
- return <div className={styles.composerMedia}>
-  {label&&<label htmlFor={fieldId}>{label}</label>}
-  <textarea id={fieldId} ref={areaRef} placeholder={placeholder} value={text} maxLength={Math.max(0,20000-reserve)} disabled={disabled} readOnly={readOnly} onChange={event=>change(event.target.value)}/>
-  <div className={styles.mediaTools}>
-   {projection?<button type="button" disabled={disabled||readOnly} onClick={()=>{setRaw(value=>!value);setFallback(false)}}>{raw?'返回正文':'编辑原文'}</button>:<p role="status">当前媒体位置或格式需要原文编辑。</p>}
-  </div>
-  {fallback&&projection&&<p role="status">正文格式已变化，请在原文中核对媒体标记。</p>}
- </div>
-}
-// Keep the stored body and the shared parser/validation contract unchanged.
-// Only Venture's publish/edit forms opt into this compact toolbar.
-export default function VentureComposerMedia({body,onChange,disabled,children}:{body:string;onChange(value:string):void;disabled:boolean;children:ReactNode}){
- const id=useId(),[mode,setMode]=useState<Kind|null>(null),[values,setValues]=useState({image:'',video:''}),[error,setError]=useState('')
  const input=useRef<HTMLInputElement>(null),imageButton=useRef<HTMLButtonElement>(null),videoButton=useRef<HTMLButtonElement>(null)
  const nodes=analyzeFloorMedia(body).nodes.filter(node=>node.kind!=='unsupported')
  const trigger=(kind:Kind)=>kind==='image'?imageButton.current:videoButton.current
@@ -97,6 +85,11 @@ export default function VentureComposerMedia({body,onChange,disabled,children}:{
   if(result.body!==undefined){onChange(result.body);close(kind,true)}
  }
  return <div className={styles.composerMedia}>
+  {label&&<label htmlFor={fieldId}>{label}</label>}
+  <textarea id={fieldId} ref={area} placeholder={placeholder} value={text} maxLength={Math.max(0,20000-reserve)} disabled={bodyDisabled} readOnly={readOnly} onChange={event=>change(event.target.value)}/>
+  {!projection&&<p role="status">当前媒体位置或格式需要原文编辑，可直接编辑 Markdown。</p>}
+  {fallback&&projection&&<p role="status">正文格式已变化，请在原文中核对媒体标记。</p>}
+  {raw&&projection&&<div className={styles.composerRawActions}><button type="button" disabled={disabled||readOnly} onClick={()=>{setRaw(false);setFallback(false);area.current?.focus()}}>返回正文</button></div>}
   {nodes.length>0&&<div className={styles.mediaAttachments} aria-label="已添加的媒体">
    {nodes.map(node=><div key={node.start+':'+node.end} className={styles.mediaAttachment}>
     <SettingsActionIcon name={node.kind==='video'?'video':'image'}/><span>{node.kind==='video'?'视频':'图片'} · {shortName(node)}</span>
@@ -111,7 +104,8 @@ export default function VentureComposerMedia({body,onChange,disabled,children}:{
     <input ref={input} id={id+'-url'} type="text" inputMode="url" value={values[mode]} disabled={disabled}
      onChange={event=>{const value=event.target.value;setValues(old=>({...old,[mode]:value}));setError('')}}
      onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(mode,true)}else if(event.key==='Enter'){event.preventDefault();add(mode)}}}/>
-    <div className={styles.mediaPanelActions}><button type="button" disabled={disabled||!values[mode].trim()} onClick={()=>add(mode)}>添加{labels[mode]}链接</button><button type="button" disabled={disabled} onClick={()=>close(mode,true)}>放弃链接</button></div>
+    <div className={styles.mediaPanelActions}><button type="button" disabled={disabled||!values[mode].trim()} onClick={()=>add(mode)}>添加{labels[mode]}链接</button><button type="button" disabled={disabled} onClick={()=>close(mode,true)}>放弃链接</button>
+    {!raw&&projection?.media&&<button type="button" disabled={disabled||readOnly} onClick={()=>{setRaw(true);setFallback(false);close(mode,false);area.current?.focus()}}>编辑 Markdown</button>}</div>
     {error&&<p role="alert">{error}</p>}
    </>}
   </div>
