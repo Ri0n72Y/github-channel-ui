@@ -1,0 +1,126 @@
+import {useEffect,useId,useRef,useState,type ReactNode,type Ref} from 'react'
+import {analyzeFloorMedia,insertFloorMedia,mediaProblem,type MediaNode} from '../../shared/src/floor-media.mjs'
+import {SettingsActionIcon} from '../../shared/src/Presentation'
+import styles from './RepoHome.module.css'
+
+type Kind='image'|'video'
+const labels={image:'图片',video:'视频'} as const
+function removeNode(body:string,node:MediaNode){return body.slice(0,node.start)+body.slice(node.end)}
+function shortName(node:MediaNode){
+ try{const url=new URL(node.href??node.url??'');return url.pathname.split('/').filter(Boolean).pop()||url.hostname}catch{return '链接'}
+}
+// Project only a single valid standalone terminal attachment. Its original
+// marker, separator and trailing whitespace remain an exact suffix of the raw
+// body. Inline/mid-body, invalid or multiple markers need raw editing: hiding
+// them would obscure where subsequent text edits belong.
+function bodyProjection(body:string){
+ const {nodes,tooLong}=analyzeFloorMedia(body)
+ if(tooLong)return null
+ if(!nodes.length)return {text:body,suffix:'',separator:'',media:false}
+ if(nodes.length!==1||mediaProblem(body,'venture-update'))return null
+ const node=nodes[0],before=body.slice(0,node.start)
+ const separator=/(?:\r\n|\r|\n)$/.exec(before)?.[0]??''
+ if(before&&!separator||!/^[ \t\r\n]*$/.test(body.slice(node.end)))return null
+ const text=before.slice(0,before.length-separator.length)
+ return {text,suffix:body.slice(text.length),separator,media:true}
+}
+// Textareas normalize CRLF/CR to LF. Preserve untouched raw line endings when
+// editing either view; switching views never calls onChange.
+function applyTextEdit(raw:string,value:string){
+ if(!raw.includes('\r'))return value
+ const previous=raw.replace(/\r\n?/g,'\n')
+ if(previous===value)return raw
+ let start=0,end=previous.length,nextEnd=value.length
+ while(start<end&&start<nextEnd&&previous[start]===value[start])start++
+ while(end>start&&nextEnd>start&&previous[end-1]===value[nextEnd-1]){end--;nextEnd--}
+ const offsets=[0]
+ for(let i=0;i<raw.length;){i+=raw[i]==='\r'&&raw[i+1]==='\n'?2:1;offsets.push(i)}
+ return raw.slice(0,offsets[start])+value.slice(start,nextEnd)+raw.slice(offsets[end])
+}
+export function VentureComposerBody({body,onChange,disabled,readOnly=false,id,label,placeholder,areaRef}:{body:string;onChange(value:string):void;disabled:boolean;readOnly?:boolean;id?:string;label?:string;placeholder?:string;areaRef?:Ref<HTMLTextAreaElement>}){
+ const generated=useId(),fieldId=id??generated,[raw,setRaw]=useState(false),[fallback,setFallback]=useState(false)
+ const projection=bodyProjection(body),projected=!raw&&projection!==null
+ const text=projected?projection.text:body
+ const reserve=projected?projection.suffix.length+(projection.media&&!projection.separator?1:0):0
+ function change(value:string){
+  if(disabled||readOnly)return
+  const edited=applyTextEdit(text,value)
+  const next=projected?edited+(projection.media&&!projection.separator&&edited?'\n':'')+projection.suffix:edited
+  if(next.length>20000)return
+  if(projected&&projection.media&&!bodyProjection(next)?.media){
+   // The edited text may open a code fence or otherwise change parsing of
+   // the original marker. Expose all bytes immediately for explicit repair.
+   setRaw(true);setFallback(true)
+  }
+  onChange(next)
+ }
+ return <div className={styles.composerMedia}>
+  {label&&<label htmlFor={fieldId}>{label}</label>}
+  <textarea id={fieldId} ref={areaRef} placeholder={placeholder} value={text} maxLength={Math.max(0,20000-reserve)} disabled={disabled} readOnly={readOnly} onChange={event=>change(event.target.value)}/>
+  <div className={styles.mediaTools}>
+   {projection?<button type="button" disabled={disabled||readOnly} onClick={()=>{setRaw(value=>!value);setFallback(false)}}>{raw?'返回正文':'编辑原文'}</button>:<p role="status">当前媒体位置或格式需要原文编辑。</p>}
+  </div>
+  {fallback&&projection&&<p role="status">正文格式已变化，请在原文中核对媒体标记。</p>}
+ </div>
+}
+// Keep the stored body and the shared parser/validation contract unchanged.
+// Only Venture's publish/edit forms opt into this compact toolbar.
+export default function VentureComposerMedia({body,onChange,disabled,children}:{body:string;onChange(value:string):void;disabled:boolean;children:ReactNode}){
+ const id=useId(),[mode,setMode]=useState<Kind|null>(null),[values,setValues]=useState({image:'',video:''}),[error,setError]=useState('')
+ const input=useRef<HTMLInputElement>(null),imageButton=useRef<HTMLButtonElement>(null),videoButton=useRef<HTMLButtonElement>(null)
+ const nodes=analyzeFloorMedia(body).nodes.filter(node=>node.kind!=='unsupported')
+ const trigger=(kind:Kind)=>kind==='image'?imageButton.current:videoButton.current
+ useEffect(()=>{if(mode&&!disabled)input.current?.focus()},[mode,disabled])
+ function close(kind:Kind,discard:boolean){
+  if(discard)setValues(old=>({...old,[kind]:''}))
+  setMode(null);setError('');trigger(kind)?.focus()
+ }
+ function toggle(kind:Kind){
+  if(disabled)return
+  if(mode===kind){close(kind,false);return}
+  setError('');setMode(kind)
+ }
+ function add(kind:Kind){
+  if(disabled||!values[kind].trim())return
+  const same=nodes.filter(node=>node.kind===kind)
+  let candidate=body
+  if(same.length){
+   if(!window.confirm('确认替换草稿中的'+labels[kind]+'？'))return
+   for(const node of [...same].reverse())candidate=removeNode(candidate,node)
+  }
+  let result=insertFloorMedia(candidate,kind,values[kind].trim(),'venture-update')
+  if(result.confirm){
+   if(!window.confirm('添加视频需要移除当前草稿中的图片，确认移除？'))return
+   result=insertFloorMedia(candidate,kind,values[kind].trim(),'venture-update',true)
+  }
+  if(result.error){setError(result.error);return}
+  if(result.body!==undefined){onChange(result.body);close(kind,true)}
+ }
+ return <div className={styles.composerMedia}>
+  {nodes.length>0&&<div className={styles.mediaAttachments} aria-label="已添加的媒体">
+   {nodes.map(node=><div key={node.start+':'+node.end} className={styles.mediaAttachment}>
+    <SettingsActionIcon name={node.kind==='video'?'video':'image'}/><span>{node.kind==='video'?'视频':'图片'} · {shortName(node)}</span>
+    <button type="button" disabled={disabled} onClick={()=>toggle(node.kind==='video'?'video':'image')}>替换</button>
+    <button type="button" disabled={disabled} onClick={()=>{if(!disabled){onChange(removeNode(body,node));trigger(node.kind==='video'?'video':'image')?.focus()}}} aria-label={'移除'+(node.kind==='video'?'视频':'图片')}><SettingsActionIcon name="trash"/></button>
+   </div>)}
+  </div>}
+  <div id={id} hidden={!mode} className={styles.mediaPanel}>
+   {mode&&<>
+    <label htmlFor={id+'-url'}>{labels[mode]} HTTPS 链接</label>
+    {mode==='image'?<p><a href="https://mini-tools.uk/upload?lang=zh-CN" target="_blank" rel="noopener noreferrer">推荐图床 Mini Tools（新标签页）</a> · 上传后复制图片直链。</p>:<p>粘贴支持站内播放的 HTTPS 视频链接；图片与视频不能同时提交。</p>}
+    <input ref={input} id={id+'-url'} type="text" inputMode="url" value={values[mode]} disabled={disabled}
+     onChange={event=>{const value=event.target.value;setValues(old=>({...old,[mode]:value}));setError('')}}
+     onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(mode,true)}else if(event.key==='Enter'){event.preventDefault();add(mode)}}}/>
+    <div className={styles.mediaPanelActions}><button type="button" disabled={disabled||!values[mode].trim()} onClick={()=>add(mode)}>添加{labels[mode]}链接</button><button type="button" disabled={disabled} onClick={()=>close(mode,true)}>放弃链接</button></div>
+    {error&&<p role="alert">{error}</p>}
+   </>}
+  </div>
+  <div className={styles.composerToolbar}>
+   <div className={styles.mediaTools}>
+    <button ref={imageButton} type="button" disabled={disabled} aria-label="图片工具" title="图片工具" aria-expanded={mode==='image'} aria-controls={id} onClick={()=>toggle('image')}><SettingsActionIcon name="image"/></button>
+    <button ref={videoButton} type="button" disabled={disabled} aria-label="视频工具" title="视频工具" aria-expanded={mode==='video'} aria-controls={id} onClick={()=>toggle('video')}><SettingsActionIcon name="video"/></button>
+   </div>
+   <div className={styles.composerActions}>{children}</div>
+  </div>
+ </div>
+}

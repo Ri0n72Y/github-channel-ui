@@ -4,6 +4,7 @@ import { safeHttps, type Member } from './domain.mjs'
 import type { Team } from './service'
 import type { MemberWriteState } from './useMemberWriteAccess'
 import styles from './RepoHome.module.css'
+import {PlusIcon} from '../../shared/src/Presentation'
 
 /** @summary Use a validated avatar URL or GitHub avatar with an initial-letter fallback. */
 export function MemberAvatar({ member, size = 'small' }: { member: Member; size?: 'small' | 'large' }) {
@@ -25,10 +26,10 @@ export function TeamStatus({ team, base, branch = 'main', onRetry }: {
     {onRetry && <button type="button" onClick={onRetry}>重试</button>}</p>
 }
 /** @summary Keep the management route invisible until its scoped write capability succeeds. */
-export function MemberManagementLink({ base, state }: {
-  readonly base: string; readonly state: MemberWriteState
+export function MemberManagementLink({ base, state, icon=false }: {
+  readonly base: string; readonly state: MemberWriteState; readonly icon?:boolean
 }) {
-  return state === 'allowed' ? <Link to={base + '/members/register'}>添加成员</Link> : null
+  return state === 'allowed' ? <Link to={base + '/members/register'}>{icon&&<PlusIcon/>}添加成员</Link> : null
 }
 /** @summary Preserve the default compact profile; only the Members directory uses the full-width card. */
 export function MemberProfile({ member, variant = 'popover' }: {
