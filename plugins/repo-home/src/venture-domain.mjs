@@ -149,7 +149,7 @@ export function previewVentureImport(teamText,legacyConfigText){
   if(team.state==='invalid')fail(team.error)
   validateTeam(team.members)
   const legacy=parseConfigNamespaces(legacyConfigText)
-  if(legacy.state==='invalid_config')fail('旧 LabourChain 配置无效，需人工核查')
+  if(legacy.state==='invalid_config')fail('旧劳动协作配置无效，需人工核查')
   const result={team:team.members}
   if(legacy.state==='ready'&&Object.hasOwn(legacy.namespaces,'channel')){
     const channel=channelLabels(legacy.namespaces.channel)
