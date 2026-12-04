@@ -3422,7 +3422,7 @@ test('registered Venture edit uses original author and version, media input and 
  let app=await open()
  const originalConfirm=window.confirm
  const feedSection=()=>app.host.querySelector('[aria-labelledby="feed-heading"]')
- const card=id=>[...feedSection().querySelectorAll('article')][rows.findIndex(item=>item.id===id)]
+ const card=id=>[...feedSection().querySelectorAll('article')].find(node=>node.textContent.includes(rows.find(item=>item.id===id).body.split('\n')[0]))
  const editor=()=>app.host.querySelector('form[aria-label="编辑动态 77"]')
  const submit=()=>act(async()=>editor().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  const click=(root,label)=>act(async()=>buttonWith(root,label).click())
