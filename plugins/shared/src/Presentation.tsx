@@ -1,8 +1,8 @@
 import styles from './Presentation.module.css'
 /** Presentation-only icons and dates; no resource or API policy. */
 /** Small, presentation-only actions shared by settings forms. */
-export function SettingsActionIcon({name}:{name:'image'|'upload'|'link'|'chevron'|'eye'|'trash'|'close'|'edit'|'video'|'send'|'channel'}){
- const paths={image:'M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M15 8h.01',upload:'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',link:'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2',chevron:'m6 9 6 6 6-6',eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',close:'m6 6 12 12M18 6 6 18',edit:'m4 16 12-12 4 4L8 20H4z M13 7l4 4',video:'M3 5h12v14H3z M15 10l6-4v12l-6-4',send:'M3 3l18 9-18 9 4-9-4-9z M7 12h14',channel:'M4 4h16v12H9l-5 4z M8 8h8 M8 12h5'}
+export function SettingsActionIcon({name}:{name:'image'|'upload'|'link'|'chevron'|'eye'|'trash'|'close'|'edit'|'video'|'send'|'channel'|'play'}){
+ const paths={image:'M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M15 8h.01',upload:'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',link:'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2',chevron:'m6 9 6 6 6-6',eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',close:'m6 6 12 12M18 6 6 18',edit:'m4 16 12-12 4 4L8 20H4z M13 7l4 4',video:'M3 5h12v14H3z M15 10l6-4v12l-6-4',send:'M3 3l18 9-18 9 4-9-4-9z M7 12h14',channel:'M4 4h16v12H9l-5 4z M8 8h8 M8 12h5',play:'M8 5l12 7-12 7z'}
  return <svg className={styles.icon} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={paths[name]}/></svg>
 }
 
