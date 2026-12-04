@@ -342,3 +342,35 @@
  .profileSettings .imageUpload>button,.profileSettings .imageControls>button{width:100%;justify-self:stretch;margin:0}
  .profileSettings :is(.fieldActions,.imageActions)>button{width:100%;flex:1 1 100%}
 }
+
+/* Project interaction settings: responsive draft columns, independent profile above. */
+.venturePage{width:min(calc(100% - 32px),1120px)}
+.venturePage>.panel{margin:16px 0;padding:16px}
+.venturePage .header{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin-bottom:16px}
+.venturePage .header .eyebrow{flex:1 0 100%}
+.venturePage .header h1{flex:1 1 180px;margin:0}
+.venturePage .header>a{margin:0}
+.ventureSettingsGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;min-width:0}
+.ventureSettingsGrid>.panel{margin:0;padding:16px;min-width:0}
+.ventureSettingsGrid>.settingsFull,.settingsSave{grid-column:1/-1}
+.settingsChannels{min-width:0}
+.teamHeaderActions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.ventureSettingsGrid .fieldHint{text-align:start}
+.ventureSettingsGrid .memberSummary p{margin:0;font-size:13px;color:var(--lc-text-secondary)}
+.ventureSettingsGrid .memberRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 0}
+.ventureSettingsGrid .memberSummary{flex:1 1 140px}
+.ventureSettingsGrid .memberRow>.imageActions{flex:0 1 auto;margin-inline-start:auto}
+.ventureSettingsGrid .memberRow>.memberFields{flex:1 0 100%;min-width:0}
+.ventureSettingsGrid .memberFields>button{justify-self:start}
+.ventureSettingsGrid .channelRows li>span{min-width:0;overflow-wrap:anywhere}
+.ventureSettingsGrid .channelRows li>button{flex:none}
+.channelAdd{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.venturePage .channelAdd .formField{flex:1 1 150px;margin:0}
+.channelAdd>button{flex:0 1 auto}
+.settingsSave{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;border-top:1px solid var(--lc-stroke);padding:12px 0;min-width:0}
+.saveSummary{flex:1 1 160px;min-width:0}
+.saveSummary p{margin:4px 0}
+.venturePage .settingsSave .actions{margin:0;flex-direction:row;flex-wrap:wrap;align-items:center}
+.venturePage .settingsSave .actions button{width:auto}
+@container (min-width:880px){.ventureSettingsGrid{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+@media(max-width:600px){.venturePage{width:calc(100% - 24px)}.venturePage>.panel,.ventureSettingsGrid>.panel{padding:12px}.venturePage .settingsSave .actions{width:100%}.venturePage .settingsSave .actions button{flex:1 1 auto}}

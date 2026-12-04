@@ -583,6 +583,35 @@ async function editUpdate(args,body,actor,cap,current){
     return {state:'edited',comment:readback}
   }catch{return unknown()}
 }
+/** Delete exactly one current operations comment after independent authorization and target checks. */
+async function deleteUpdate(args,body,actor,cap,current){
+  if(!cap.canPublish||current.state!=='ready'||body.issueNumber!==current.config.updates)deny('运营删除权限或配置来源未确认',403,'permission_denied')
+  if(Object.keys(body).some(k=>!['action','owner','repo','actorId','branch','expectedHeadSha','expectedFileSha','expectedRepoId','confirmed','issueNumber','commentId','expectedBody','expectedUpdatedAt'].includes(k))||
+    !positive(body.expectedRepoId)||!positive(body.commentId)||typeof body.expectedBody!=='string'||body.expectedBody.length>100000||
+    typeof body.expectedUpdatedAt!=='string'||!Number.isFinite(Date.parse(body.expectedUpdatedAt)))deny('动态删除参数无效',400,'rejected')
+  boundRepository(body,actor)
+  const source=await requireSourceIssue(args,current.config.updates,{open:true})
+  const latest=await currentSource({...args,actor});assertBase(body,latest)
+  if(latest.state!=='ready'||latest.config.updates!==source.number)deny('运营动态来源已变化',409,'source_invalid')
+  const fresh=await requireSourceIssue(args,source.number,{open:true})
+  if(fresh.id!==source.id)deny('运营动态来源已变化',409,'source_invalid')
+  const verified=await inspectActor(args)
+  if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.userPermissions.admin||verified.appPermissions.issues!=='write')deny('运营删除权限已变化',403,'permission_denied')
+  const path=pathFor(args.owner,args.repo)+'/issues/comments/'+body.commentId
+  const original=(await githubRequest(args.fetcher,args.token,path)).data
+  let before
+  try{before=readComment(original,args.owner,args.repo,source.number)}catch{deny('评论不属于当前运营 Issue',403,'permission_denied')}
+  if(before.id!==body.commentId)deny('动态目标不匹配',403,'permission_denied')
+  if(before.body!==body.expectedBody||before.updatedAt!==body.expectedUpdatedAt)deny('动态内容或版本已变化，请重新读取后确认删除',409,'stale_preview')
+  const unknown=()=>({state:'partial_failure',error:'动态删除结果需人工核查，请勿重复提交',issueUrl:source.url,outcomeUnknown:true})
+  let result
+  try{result=await githubRequest(args.fetcher,args.token,path,{method:'DELETE'})}
+  catch(e){if([400,401,403,409,422,429].includes(e?.status)&&!e.unknownResult){e.state='rejected';throw e}return unknown()}
+  if(result.status!==204)return unknown()
+  let readback=false
+  try{readback=(await githubRequest(args.fetcher,args.token,path,{},true))===null}catch{}
+  return {state:'deleted',deletion:{actorId:actor.user.id,repositoryId:actor.repositoryId,issueNumber:source.number,commentId:before.id,url:before.url,readback}}
+}
 /** Channel-only plan. Unmanaged channel does not scan or authorize any operation. */
 async function venturePreview(args,access,read){
   const source=await readProjectState(access,args.owner,args.repo,{read})
@@ -774,7 +803,7 @@ export function createVentureConfigHandler(deps={}){
       if(context.error){const data=await context.error.clone().json();if(typeof data.state==='string'&&data.state.startsWith('account_installation_'))return context.error;return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
       let {body}=context
       const {token}=context
-      const actions=deps.publication?['publish_update','edit_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize','save_profile','save_readme','upload_profile_image','save_description']
+      const actions=deps.publication?['publish_update','edit_update','delete_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize','save_profile','save_readme','upload_profile_image','save_description']
       if(!actions.includes(body.action)||upload!==(body.action==='upload_profile_image'))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve,personalActor:context.personalActor,readOnlyCheck:body.action==='check_initialize'&&!deps.publication}
       const actor=await inspectActor(args);scope(body,actor)
@@ -808,6 +837,7 @@ export function createVentureConfigHandler(deps={}){
       }
       if(body.action==='publish_update')return reply(await publish(args,body,actor,cap,current))
       if(body.action==='edit_update')return reply(await editUpdate(args,body,actor,cap,current))
+       if(body.action==='delete_update')return reply(await deleteUpdate(args,body,actor,cap,current))
       if(body.action==='sync_labels')return reply(await syncChannel(args,body,actor,cap,current))
       if(current.branch!=='main')deny('当前默认分支不是 main，暂不能保存设置',409,'invalid_target')
       if(current.state!=='ready'||typeof body.content!=='string'||Buffer.byteLength(body.content,'utf8')>VENTURE_LIMIT)deny('当前 Venture 不可编辑',422,'invalid_config')

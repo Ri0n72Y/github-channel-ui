@@ -70,6 +70,7 @@ export type ConfigActionResult = {
   issueNumber?:number
   issueUrl?:string
   outcomeUnknown?:boolean
+  deletion?:{actorId:number;repositoryId:number;issueNumber:number;commentId:number;url:string;readback:boolean}
   comment?:{id:number;body:string;createdAt:string;updatedAt:string;author:string|null;authorId?:number;authorAvatarUrl?:string;url:string}
 }
 
@@ -91,6 +92,7 @@ export interface RepoConfigApi extends Partial<ProfileApi> {
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal,expectedRepoId?:number)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly deleteUpdate?:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly editUpdate?:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
 }
 export async function readVentureActor(signal:AbortSignal,request:RequestFn=browserRequest):Promise<number|null>{
@@ -350,7 +352,12 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
     if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||Object.keys(data).some(k=>![...keys,'issueNumber','issueUrl'].includes(k)))throw Error('原运营 Issue 来源无效')
     return {state:String(data.state),operation,issueNumber:data.issueNumber,issueUrl:data.issueUrl,outcomeUnknown:true}
   }
-  if(action==='publish_update'||action==='edit_update'){
+  if(action==='delete_update'&&data.state==='deleted'){
+    const d=responseObject(data.deletion)
+    if(Object.keys(data).sort().join(',')!=='deletion,state'||Object.keys(d).sort().join(',')!=='actorId,commentId,issueNumber,readback,repositoryId,url'||!binding||!stableActor(d.repositoryId)||d.repositoryId!==binding.expectedRepoId||d.actorId!==binding.actorId||!stableActor(d.actorId)||!stableActor(d.commentId)||!stableActor(d.issueNumber)||d.issueNumber!==issueNumber||typeof d.readback!=='boolean'||!sameRepo(d.url,owner,repo,new RegExp('^/issues/'+issueNumber+'#issuecomment-'+d.commentId+'$')))throw Error('动态删除回执无效')
+    result={state:'deleted',deletion:{actorId:d.actorId,repositoryId:d.repositoryId,issueNumber:d.issueNumber,commentId:d.commentId,url:d.url,readback:d.readback}}
+  }else if(action==='publish_update'||action==='edit_update'||action==='delete_update'){
+    if(action==='delete_update'&&data.state!=='partial_failure')throw Error('动态删除回执无效')
     if(data.state==='partial_failure'){
       if(typeof data.error!=='string'||data.outcomeUnknown!==true||Object.keys(data).some(k=>!['state','error','outcomeUnknown','issueUrl'].includes(k)))throw Error('运营发布响应不完整')
       if(data.issueUrl!==undefined&&!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+issueNumber+'$')))throw Error('运营核查来源无效')
@@ -427,7 +434,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
     const invalidate=()=>{if(['save_config','initialize','resume_initialize'].includes(action))invalidateTopicSource?.(owner,repo)}
     let response:Response,data:Record<string,unknown>|null
     try{
-      response=await request(['publish_update','edit_update'].includes(action)?'/api/repo-feed':'/api/repo-config',{
+      response=await request(['publish_update','edit_update','delete_update'].includes(action)?'/api/repo-feed':'/api/repo-config',{
         method:'POST',signal,credentials:'same-origin',cache:'no-store',
         headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},
         body:JSON.stringify({action,owner,repo,...context,confirmed:true,...fields})})
@@ -445,7 +452,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
       invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
     }
-    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined,context);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
+    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined,context);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(action==='delete_update'&&result.state==='deleted'&&result.deletion?.commentId!==fields.commentId)throw Error('动态删除回执目标不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
     catch(error){invalidate();throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
   return Object.freeze({...createProfileApi(request,invalidateTopicSource),get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
@@ -461,6 +468,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
       mutate(owner,repo,'check_initialize',{actorId,branch,...(expectedRepoId===undefined?{}:{expectedRepoId})},{operation,reconcileOnly:true},signal),
     publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
+    deleteUpdate:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,signal:AbortSignal,context:VentureWriteContext)=>
+      mutate(owner,repo,'delete_update',context,{issueNumber,commentId,expectedBody,expectedUpdatedAt},signal),
     editUpdate:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,content:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'edit_update',context,{issueNumber,commentId,expectedBody,expectedUpdatedAt,content},signal),
   })

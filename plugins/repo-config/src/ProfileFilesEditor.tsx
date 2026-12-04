@@ -262,7 +262,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  function choose(slot:'cover'|'banner',file?:File){
   if(!file||!active||blocked||prepare.current||!active.snapshot.canSaveFiles||lock(writes,slot==='cover'?'venture-cover':'venture-banner'))return
   const format=/\.jpe?g$/i.test(file.name)?'jpg':/\.webp$/i.test(file.name)?'webp':null
-  if(!format||file.size<1||file.size>1048576||file.type&&file.type!==(format==='jpg'?'image/jpeg':'image/webp')){setImageError({slot,message:'仅支持不超过1MiB的 JPG 或静态有损 WebP 图片'});return}
+  if(!format||file.size<1||file.size>1048576||file.type&&file.type!==(format==='jpg'?'image/jpeg':'image/webp')){setImageError({slot,message:'仅支持 JPG 或静态有损 WebP，图片大小不超过 1 MB'});return}
   if(picked&&picked.slot!==slot&&!window.confirm('放弃另一组待上传的图片，继续选择？'))return
   try{const url=URL.createObjectURL(file);setError('');setImageError(null);setPicked({file,slot,format,url,decoded:false,base:draftBase(active.snapshot,slot+'.'+format)})}catch{setImageError({slot,message:'无法预览所选图片'})}
  }
@@ -353,6 +353,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {canFiles&&<>
     <input hidden id={inputId} aria-label={'选择项目'+label} type="file" accept=".jpg,.jpeg,.webp,image/jpeg,image/webp" disabled={disabled} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';choose(slot,file)}}/>
     <button type="button" id={'profile-image-pick-'+slot} aria-label={(selected?'重新选择':active?.profile?.[slot]?'替换':'选择')+'项目'+label} className={selected?undefined:styles.primaryAction} disabled={disabled} onClick={()=>{if(!prepare.current)(document.getElementById(inputId) as HTMLInputElement|null)?.click()}}><SettingsActionIcon name="image"/>{selected?'重新选择':active?.profile?.[slot]?'替换图片':'选择文件'}</button>
+    <p className={styles.fieldHint}>图片大小不超过 1 MB</p>
     {selected&&picked&&<>
      {!pickedCurrent&&<p role="status">图片目标版本已变化，请重新选择图片后核对替换目标。</p>}
      <div className={styles.fieldActions}>
@@ -360,7 +361,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
       <button type="button" disabled={blocked} onClick={()=>{if(!prepare.current){setPicked(null);setImageError(null)}}}><SettingsActionIcon name="close"/>取消选择</button>
      </div>
     </>}
-    <p className={styles.fieldHint}>JPG 或静态有损 WebP，最多1MiB。上传后保存项目资料才会引用图片。</p>
+    <p className={styles.fieldHint}>JPG 或静态有损 WebP。上传后保存项目资料才会引用图片。</p>
    </>}
    {imageError?.slot===slot&&<p role="alert">{imageError.message}</p>}
    {recoveryFor(kind)}{receiptFor(slot)}
@@ -400,6 +401,16 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editDescription||!descriptionDirty||!validVentureDescriptionChange(active.description??'')} onClick={()=>void submitDescription()}><CheckIcon/>保存项目介绍</button></div>
     {descriptionReceipt?.actor===writes.actor&&descriptionReceipt.repositoryId===active.snapshot.repositoryId&&descriptionReceipt.value===active.snapshot.repositoryDescription&&<p role="status">项目介绍已保存至 GitHub 仓库。</p>}
    </section>}
+   {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload} uploadAvailable={active.snapshot.canSaveFiles} localPreview={selectedPreview} discardSelection={discardSelection}
+    currentImages={{version:2,cover:visibleReceipts.find(r=>r.url&&r.path.startsWith('cover.')&&r.url===active.profile?.cover)?.url??baseline?.profile?.cover,banner:visibleReceipts.find(r=>r.url&&r.path.startsWith('banner.')&&r.url===active.profile?.banner)?.url??baseline?.profile?.banner}}
+    bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.')&&(r.state==='awaiting_pr_merge'||r.state==='file_unknown'||r.state==='partial_failure'))}/>
+   {active.profile&&<div className={styles.profileFieldGroup}>
+    {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
+    <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}><CheckIcon/>保存项目资料</button></div>
+    {profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
+    {active.profileConflict&&conflictActions('venture.config.yaml',active.profileConflict,'项目资料')}
+   </div>}
+   {recoveryFor('venture-config')}{receiptFor('venture.config.yaml')}</>}
    <section className={readmeOnly?undefined:styles.profileFieldGroup} aria-label={readmeOnly?'活动详细介绍内容':'项目详细介绍'}>{!readmeOnly&&<h3>项目详细介绍</h3>}
     {active.readme===null?<p role="status">根 README.md 无法安全读取或超过64KiB，请在 GitHub 核实。</p>:<>
       {active.snapshot.readme?.state==='missing'&&<p>暂无详细介绍，保存后将创建介绍。</p>}
@@ -412,16 +423,6 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     </>}
     {recoveryFor('venture-readme')}{receiptFor('README.md')}
    </section>
-   {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload} uploadAvailable={active.snapshot.canSaveFiles} localPreview={selectedPreview} discardSelection={discardSelection}
-    currentImages={{version:2,cover:visibleReceipts.find(r=>r.url&&r.path.startsWith('cover.')&&r.url===active.profile?.cover)?.url??baseline?.profile?.cover,banner:visibleReceipts.find(r=>r.url&&r.path.startsWith('banner.')&&r.url===active.profile?.banner)?.url??baseline?.profile?.banner}}
-    bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.')&&(r.state==='awaiting_pr_merge'||r.state==='file_unknown'||r.state==='partial_failure'))}/>
-   {active.profile&&<div className={styles.profileFieldGroup}>
-    {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
-    <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}><CheckIcon/>保存项目资料</button></div>
-    {profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
-    {active.profileConflict&&conflictActions('venture.config.yaml',active.profileConflict,'项目资料')}
-   </div>}
-   {recoveryFor('venture-config')}{receiptFor('venture.config.yaml')}</>}
   </>}
  </section>
 }

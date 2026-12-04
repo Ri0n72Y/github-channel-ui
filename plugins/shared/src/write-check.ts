@@ -3,12 +3,12 @@ import {creationPath,validCreationBranch} from '../../repository-create/src/doma
 
 /** Same-tab mutation reconciliation metadata, never session authority or draft content. */
 export type WriteCheckScope = {
-  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create'|'issue-create'|'channel-create'|'topic-participation'|'venture-update-edit'|VentureWriteKind;
+  actor:number; owner:string; repo:string; kind:'comment'|'labour'|'topic-report'|'topic-config'|'repository-create'|'issue-create'|'channel-create'|'topic-participation'|'venture-update-edit'|'venture-update-delete'|VentureWriteKind;
   issue?:number; commentId?:number; branch?:string; fixture?:boolean; channel?:string;
   sourceId?:number; targetId?:number; topic?:string; targetOwner?:string; targetRepo?:string
 }
 export type WriteCheck = {
-  state:'pending'|'confirmed'|'pending_pr'; source?:string;
+  state:'pending'|'confirmed'|'pending_pr'; source?:string;deletionReadbackPending?:true;
   headSha?:string; fileSha?:string|null; defaultBranch?:string; repositoryId?:number; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence;descriptionEvidence?:{repositoryId:number;digest:string};participationRetry?:{sourceHead:string;at:number}
 }
 export type FileWriteEvidence={repositoryId:number;branch:'main';path:string;expectedHeadSha:string;expectedFileSha:string|null;digest:string}
@@ -26,16 +26,16 @@ export function stableActor(value:unknown):value is number{
 export function writeCheckKey(scope:WriteCheckScope):string{
   const {actor,owner,repo,kind,issue,commentId,branch,fixture,channel,sourceId,targetId,topic,targetOwner,targetRepo}=scope
   if(!stableActor(actor)||!/^[a-z\d-]{1,39}$/i.test(owner)||!/^[a-z\d._-]{1,100}$/i.test(repo)||repo==='.'||repo==='..'||
-      !['comment','labour','topic-report','topic-config','repository-create','issue-create','channel-create','topic-participation','venture-update-edit',...VENTURE_KINDS].includes(kind)||
-      (fixture!==undefined&&((!['repository-create','issue-create','channel-create','topic-participation','venture-update-edit'].includes(kind)&&!VENTURE_KINDS.includes(kind))||typeof fixture!=='boolean'))||
+      !['comment','labour','topic-report','topic-config','repository-create','issue-create','channel-create','topic-participation','venture-update-edit','venture-update-delete',...VENTURE_KINDS].includes(kind)||
+      (fixture!==undefined&&((!['repository-create','issue-create','channel-create','topic-participation','venture-update-edit','venture-update-delete'].includes(kind)&&!VENTURE_KINDS.includes(kind))||typeof fixture!=='boolean'))||
       (kind==='repository-create'&&!creationPath(owner,repo))||
       (kind==='channel-create'?(typeof channel!=='string'||!/^channel:[a-z0-9][a-z0-9._-]{0,91}$/.test(channel)):channel!==undefined)||
       (kind==='topic-participation'?(!stableActor(sourceId)||!stableActor(targetId)||sourceId===targetId||typeof topic!=='string'||!TOPIC_NAME.test(topic)||typeof targetOwner!=='string'||!OWNER_NAME.test(targetOwner)||typeof targetRepo!=='string'||!REPO_NAME.test(targetRepo)||targetRepo==='.'||targetRepo==='..'||(targetOwner+'/'+targetRepo).toLowerCase()===(owner+'/'+repo).toLowerCase()):[sourceId,targetId,topic,targetOwner,targetRepo].some(x=>x!==undefined))||
-      (['comment','labour','venture-update-edit'].includes(kind)? !stableActor(issue)||branch!==undefined:issue!==undefined)||
-      (kind==='venture-update-edit'?!stableActor(commentId):commentId!==undefined)||
+      (['comment','labour','venture-update-edit','venture-update-delete'].includes(kind)? !stableActor(issue)||branch!==undefined:issue!==undefined)||
+      (['venture-update-edit','venture-update-delete'].includes(kind)?!stableActor(commentId):commentId!==undefined)||
       (kind==='topic-config'?typeof branch!=='string'||!branch||branch.length>255||/[\x00-\x20\x7f\\]/.test(branch):branch!==undefined))
     throw Error(WRITE_CHECK_ERROR)
-  return PREFIX+(fixture?'fixture:':'')+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),kind,issue??null,branch??null,...(kind==='channel-create'?[channel]:kind==='topic-participation'?[sourceId,targetId,topic,targetOwner!.toLowerCase(),targetRepo!.toLowerCase()]:kind==='venture-update-edit'?[commentId]:[])])
+  return PREFIX+(fixture?'fixture:':'')+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),kind,issue??null,branch??null,...(kind==='channel-create'?[channel]:kind==='topic-participation'?[sourceId,targetId,topic,targetOwner!.toLowerCase(),targetRepo!.toLowerCase()]:['venture-update-edit','venture-update-delete'].includes(kind)?[commentId]:[])])
 }
 function validSource(scope:WriteCheckScope,source:unknown):source is string{
   if(typeof source!=='string'||source.length>1200||/[\s\\%]/u.test(source))return false
@@ -43,7 +43,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
   if(source.slice(0,base.length).toLowerCase()!==base)return false
   const suffix=source.slice(base.length)
   if(scope.kind==='repository-create'||scope.kind==='topic-participation'||scope.kind==='venture-description')return suffix===''
-  if(scope.kind==='venture-update-edit')return suffix==='/issues/'+scope.issue+'#issuecomment-'+scope.commentId
+  if(['venture-update-edit','venture-update-delete'].includes(scope.kind))return suffix==='/issues/'+scope.issue+'#issuecomment-'+scope.commentId
   if(scope.kind==='venture-update')return /^\/issues\/[1-9]\d*(?:#issuecomment-[1-9]\d*)?$/.test(suffix)
   if(scope.kind==='venture-init'&&/^\/issues\/[1-9]\d*$/.test(suffix))return true
   if(scope.kind==='comment'||scope.kind==='labour'){
@@ -60,7 +60,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
 export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
-  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','repositoryId','operation','issueNumber','priorTopics','fileEvidence','descriptionEvidence','participationRetry'].includes(key))||
+  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','repositoryId','operation','issueNumber','priorTopics','fileEvidence','descriptionEvidence','participationRetry','deletionReadbackPending'].includes(key))||
       typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='venture-description'){
@@ -87,13 +87,15 @@ export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteChe
     if(record.state==='pending_pr'||!Array.isArray(record.priorTopics)||record.priorTopics.length>20||record.priorTopics.some(n=>typeof n!=='string'||!TOPIC_NAME.test(n))||new Set(record.priorTopics).size!==record.priorTopics.length||typeof record.source!=='string')throw Error(WRITE_CHECK_ERROR)
   }else if(record.priorTopics!==undefined)throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='venture-update-edit'&&(record.state==='pending_pr'||typeof record.source!=='string'))throw Error(WRITE_CHECK_ERROR)
+  if(scope.kind==='venture-update-delete'&&(record.state==='pending_pr'||typeof record.source!=='string'||!stableActor(record.repositoryId)||Object.keys(record).some(k=>!['state','source','repositoryId','deletionReadbackPending'].includes(k))))throw Error(WRITE_CHECK_ERROR)
+  if(record.deletionReadbackPending!==undefined&&(scope.kind!=='venture-update-delete'||record.state!=='confirmed'||record.deletionReadbackPending!==true))throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='repository-create'){
     if(record.state==='pending_pr'||record.headSha!==undefined||record.fileSha!==undefined||
       (record.state==='confirmed'?typeof record.source!=='string'||!validCreationBranch(record.defaultBranch):record.source!==undefined||record.defaultBranch!==undefined))throw Error(WRITE_CHECK_ERROR)
   }else if(scope.kind==='venture-init'){
     if(record.defaultBranch!==undefined&&!validCreationBranch(record.defaultBranch))throw Error(WRITE_CHECK_ERROR)
   }else if(record.defaultBranch!==undefined)throw Error(WRITE_CHECK_ERROR)
-  if(record.repositoryId!==undefined&&(scope.kind!=='venture-init'||!stableActor(record.repositoryId)||!validCreationBranch(record.defaultBranch)))throw Error(WRITE_CHECK_ERROR)
+  if(record.repositoryId!==undefined&&scope.kind!=='venture-update-delete'&&(scope.kind!=='venture-init'||!stableActor(record.repositoryId)||!validCreationBranch(record.defaultBranch)))throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='venture-init'){
     if(typeof record.operation!=='string'||OP.exec(record.operation)?.[0]!==record.operation||
       (record.issueNumber!==undefined&&!stableActor(record.issueNumber))||
@@ -193,4 +195,21 @@ export function topicParticipationScopes(owner:string,repo:string,actor:number,f
     }
     return result
   }catch{throw Error(WRITE_CHECK_ERROR)}
+}
+
+/** Enumerate only validated same-tab deletion records for this exact actor and repository. */
+export function ventureDeletionRecords(owner:string,repo:string,actor:number,fixture:boolean):{scope:WriteCheckScope;record:WriteCheck}[]{
+ try{
+  const prefix=PREFIX+(fixture?'fixture:':'');const result:{scope:WriteCheckScope;record:WriteCheck}[]=[]
+  // Exact canonical key prefix: ignore corruption in unrelated features, actors or repositories.
+  const target=prefix+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),'venture-update-delete']).slice(0,-1)
+  for(let i=0;i<window.sessionStorage.length;i++){
+   const key=window.sessionStorage.key(i);if(!key?.startsWith(target))continue
+   const p=JSON.parse(key.slice(prefix.length));if(!Array.isArray(p)||p[0]!==actor||p[1]!==owner.toLowerCase()||p[2]!==repo.toLowerCase()||p[3]!=='venture-update-delete')throw Error(WRITE_CHECK_ERROR)
+   const scope:WriteCheckScope={actor,owner,repo,kind:'venture-update-delete',issue:p[4],commentId:p[6],fixture}
+   if(writeCheckKey(scope)!==key)throw Error(WRITE_CHECK_ERROR)
+   const record=readWriteCheck(scope);if(record)result.push({scope,record})
+  }
+  return result
+ }catch{throw Error(WRITE_CHECK_ERROR)}
 }

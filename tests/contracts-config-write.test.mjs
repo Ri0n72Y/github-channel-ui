@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {profileImageBytes,IMAGE_LIMIT} from '../plugins/repo-config/server/_profile-image.mjs'
 import {parseVentureDocument,prepareVentureProfilePatch} from '../plugins/repo-home/src/venture-domain.mjs'
 import { productionRequest } from './helpers/production-request.mjs'
 import {observeHttp} from './helpers/observe-http.mjs'
@@ -73,7 +74,7 @@ function mockFetcher(options = {}) {
   if(fixed)remember()
   let labels = options.labels || [{ name: 'channel:old' }]
   let currentIssue = options.issue || issue()
-  let edited=false,editComment={id:91,body:'Original update',created_at:'2026-11-30T00:00:00Z',updated_at:'2026-11-30T00:00:00Z',user:{id:options.editAuthor??7,login:'fixture-operator'},issue_url:'https://api.github.com'+BASE+'/issues/'+(options.editIssue??12),html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/'+(options.editIssue??12)+'#issuecomment-91'}
+  let edited=false,deleted=false,editComment={id:91,body:'Original update',created_at:'2026-11-30T00:00:00Z',updated_at:'2026-11-30T00:00:00Z',user:{id:options.editAuthor??7,login:'fixture-operator'},issue_url:'https://api.github.com'+BASE+'/issues/'+(options.editIssue??12),html_url:'https://github.com/'+OWNER+'/'+REPO+'/issues/'+(options.editIssue??12)+'#issuecomment-91'}
   const branches = new Map()
   let createdLabelsCount = 0
   let removedLabelsCount = 0
@@ -230,8 +231,15 @@ function mockFetcher(options = {}) {
     if(path===BASE+'/issues/comments/91'){
       assert.equal(authorization,'Bearer user-oauth-token')
       if(method==='GET'){
+        if(deleted)return options.deleteReadbackFailure?respond(503,{}):respond(404,{})
         if(edited&&options.editReadbackFailure)return respond(503,{message:'readback unavailable'})
         return respond(200,edited&&options.editReadbackMismatch?{...editComment,body:'another version'}:editComment)
+      }
+      if(method==='DELETE'){
+        assert.equal(deleted,false,'no automatic retry');deleted=true
+        if(options.deleteUnknown)throw Error('network interrupted after deletion')
+        if(options.delete404)return respond(404,{})
+        return respond(204,null)
       }
       if(method==='PATCH'){
         assert.equal(edited,false,'no automatic retry');edited=true
@@ -661,7 +669,7 @@ test('Venture publication uses only the locked configured Issue and preserves un
   const mock=mockFetcher({protected:false,...options})
   const handler=createVentureConfigHandler({fetcher:mock.fetcher,publication:true})
   const payload={...savePayload,action:'publish_update',issueNumber:12,content:'Operation update'}
-  if(!Object.keys(options).length)for(const content of ['![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)','![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<video src="https://cdn.example.test/a.mp4">','a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','# a \x60open\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)']){
+  if(!Object.keys(options).length)for(const content of [Array(10).fill('![x](https://cdn.example.test/x.png)').join('\n'),'![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)','@[video](https://example.test/watch)','<video src="https://cdn.example.test/a.mp4">','a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','# a \x60open\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)']){
      const invalid=await handler.fetch(http.post('/api/repo-feed',{...payload,content}));assert.equal(invalid.status,400);assert.equal((await invalid.json()).outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
    }
    const wrong=await handler.fetch(http.post('/api/repo-feed',{...payload,issueNumber:1}));assert.ok(wrong.status>=400);assert.deepEqual(writes(mock.calls),[])
@@ -688,7 +696,7 @@ test('Venture editing checks the actual author, original comment version, media 
  for(const [options,change,status] of [
   [{editAuthor:8},{},403],[{editIssue:13},{},403],[{},{expectedBody:'stale'},409],[{},{expectedUpdatedAt:'2026-11-29T00:00:00Z'},409],
   [{},{content:'![x](https://cdn.example.test/x.png)\n@[video](https://cdn.example.test/a.mp4)'},400],
-  [{},{content:'![x](https://cdn.example.test/x.png)\n![y](https://cdn.example.test/y.png)'},400],
+  [{},{content:Array(10).fill('![x](https://cdn.example.test/x.png)').join('\n')},400],
    ...['a \x60open\r\r![x](https://cdn.example.test/x.png)\r\rclose\x60\r\r@[video](https://cdn.example.test/a.mp4)','a \x60open\n===\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','# a \x60open\n![x](https://cdn.example.test/x.png)\nclose\x60\n\n@[video](https://cdn.example.test/a.mp4)','![x](https://mini-tools.uk/upload?lang=zh-CN)','![x](https://mini-tools.uk/upload/?lang=en)'].map(content=>[{}, {content},400]),
   [{},{issueNumber:1},403],[{},{confirmed:false},403],[{},{actorId:8},403],[{unlocked:true},{},409],[{closed:true},{},409],
   [{userPermissions:{admin:false}},{},403],[{appPermissions:{issues:'read',contents:'write'}},{},403]
@@ -867,4 +875,44 @@ test('repository description writes only authorized metadata, preserves old YAML
    const denied=fixedMock({...options,...opts}),res=await submit(denied,{...payload,...fields});assert.equal(res.status,status,await res.clone().text());assert.deepEqual(writes(denied.calls),[])
  }
  const unknown=fixedMock({...options,descriptionUnknown:true}),res=await submit(unknown,payload);assert.equal((await res.json()).outcomeUnknown,true);checkWrites(unknown,[['PATCH',BASE]])
+})
+
+// Structural JPEG fixture, not a claim of successful pixel decoding.
+function boundedJpeg(size){
+ const segment=(marker,payload)=>{const head=Buffer.from([255,marker,0,0]);head.writeUInt16BE(payload.length+2,2);return Buffer.concat([head,payload])}
+ const table=Buffer.concat([Buffer.from([0,1]),Buffer.alloc(15),Buffer.from([0])])
+ const base=Buffer.concat([Buffer.from([255,216]),segment(219,Buffer.concat([Buffer.from([0]),Buffer.alloc(64,1)])),segment(192,Buffer.from([8,0,1,0,1,1,1,17,0])),segment(196,Buffer.concat([table,Buffer.from([16]),table.subarray(1)])),segment(218,Buffer.from([1,1,0,0,63,0])),Buffer.from([0,255,217])])
+ const extra=[];let remaining=size-base.length
+ while(remaining){let total=Math.min(65537,remaining);if(remaining-total>0&&remaining-total<4)total-=4-(remaining-total);extra.push(segment(224,Buffer.alloc(total-4)));remaining-=total}
+ return Buffer.concat([base.subarray(0,2),...extra,base.subarray(2)])
+}
+test('project cover and banner keep the exact per-file 1 MiB upload boundary',async()=>{
+ assert.equal(IMAGE_LIMIT,1048576)
+ const at=boundedJpeg(IMAGE_LIMIT),over=boundedJpeg(IMAGE_LIMIT+1)
+ assert.equal(profileImageBytes(at.toString('base64'),'jpg').length,IMAGE_LIMIT)
+ assert.throws(()=>profileImageBytes(over.toString('base64'),'jpg'))
+ for(const slot of ['cover','banner']){
+  const mock=fixedMock({appPermissions:{contents:'write'}}),handler=createRepoConfigHandler({fetcher:mock.fetcher})
+  const payload={...fixedPayload(mock,'upload_profile_image',slot+'.jpg','',{slot,format:'jpg',replace:false,content:over.toString('base64')}),expectedDigest:contentDigest(over)}
+  const response=await handler.fetch(http.post('/api/repo-config?upload=profile_image',payload));assert.ok(response.status>=400,await response.clone().text());assert.equal((await response.json()).outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
+ }
+})
+
+test('Venture deletion binds administrator, repository and exact comment; 204 differs from unknown and readback failure',async()=>{
+ const {content:ignored,...base}=savePayload
+ const payload={...base,action:'delete_update',expectedRepoId:10,issueNumber:12,commentId:91,expectedBody:'Original update',expectedUpdatedAt:'2026-11-30T00:00:00Z'}
+ const invoke=(mock,body=payload)=>createVentureConfigHandler({fetcher:mock.fetcher,publication:true}).fetch(http.post('/api/repo-feed',body))
+ for(const options of [{editAuthor:8},{deleteReadbackFailure:true},{delete404:true},{deleteUnknown:true}]){
+  const mock=mockFetcher({protected:false,...options}),response=await invoke(mock),body=await response.json()
+  assert.equal(response.status,200,JSON.stringify(body));checkWrites(mock,[['DELETE',BASE+'/issues/comments/91']])
+  if(options.delete404||options.deleteUnknown){assert.equal(body.state,'partial_failure');assert.equal(body.outcomeUnknown,true)}
+  else{assert.deepEqual(body,{state:'deleted',deletion:{actorId:7,repositoryId:10,issueNumber:12,commentId:91,url:'https://github.com/'+OWNER+'/'+REPO+'/issues/12#issuecomment-91',readback:!options.deleteReadbackFailure}})}
+ }
+ for(const [options,change] of [[{editIssue:13},{}],[{unlocked:true},{}],[{closed:true},{}],[{userPermissions:{admin:false}},{}],[{appPermissions:{issues:'read',contents:'write'}},{}],[{},{expectedRepoId:11}],[{},{expectedBody:'stale'}],[{},{actorId:8}],[{},{confirmed:false}],[{},{issueNumber:1}]]){
+  const mock=mockFetcher({protected:false,...options}),response=await invoke(mock,{...payload,...change}),body=await response.json()
+  assert.ok(response.status>=400,JSON.stringify(body));assert.equal(body.outcomeUnknown,false);assert.deepEqual(writes(mock.calls),[])
+ }
+ const content=Array.from({length:9},(_,i)=>'![图](https://cdn.example.test/'+i+'.png)').join('\n')
+ const pub=mockFetcher({protected:false}),publish=await invoke(pub,{...base,action:'publish_update',issueNumber:12,content});assert.equal((await publish.json()).state,'published')
+ const edit=mockFetcher({protected:false}),edited=await invoke(edit,{...base,action:'edit_update',issueNumber:12,commentId:91,expectedBody:'Original update',expectedUpdatedAt:payload.expectedUpdatedAt,content});assert.equal((await edited.json()).state,'edited')
 })

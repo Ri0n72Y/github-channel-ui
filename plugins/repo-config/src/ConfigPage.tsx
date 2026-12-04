@@ -256,12 +256,14 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       {init?.state==='pending'?<><label>已核查的原动态讨论编号（留空时核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>{setIssue(e.target.value);setChecked(null)}} placeholder={init.issueNumber?.toString()}/></label>{!init.issueNumber&&!issue.trim()?<button disabled={!canCheck} onClick={()=>void checkOriginal()}><RefreshIcon/>核查原初始化</button>:<button disabled={blocked||initIdentityMismatch||originalBranch!==context?.branch} onClick={()=>void execute('venture-init',true)}><CheckIcon/>继续开通项目互动</button>}{canRelease&&<p><button onClick={releaseMissing}><CheckIcon/>人工核查后解除原操作锁</button></p>}{originalBranch!==context?.branch&&<p>原操作默认分支无法核验；保留核查锁，请在 GitHub 人工核查。</p>}</>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}><CheckIcon/>确认开通</button>}</>}
     </>}
     </section>}
+    <div className={styles.ventureSettingsGrid}>
     {formAllowed&&effective.state==='ready'&&draft&&<VentureSettingsFields hideProfile={profileMode} draft={draft} source={effective.config} owner={owner} repo={repo} disabled={formDisabled} changed={changed} onChange={changeDraft}/>}
-    {!formAllowed&&draft&&dirty.current&&!writes.checking&&writes.actor!==null&&<section className={styles.panel} aria-label="保留的项目设置草稿"><p>未保存的修改已保留，重新核验权限后可继续编辑。</p><dl><dt>项目名称</dt><dd>{draft['display-name']??repo}</dd><dt>项目简介</dt><dd>{draft.description??''}</dd><dt>项目横幅</dt><dd>{draftImages(draft).banner??''}</dd><dt>项目封面</dt><dd>{draftImages(draft).cover??''}</dd><dt>动态发布位置</dt><dd>{draft.updates}</dd><dt>团队成员</dt><dd>{draft.team.map(member=><div key={member.id}><p>{member.name} {member.role}</p><p>{member.bio}</p><p>{member.githubUsername} {member.avatarUrl}</p>{member.links?.map((link,index)=><p key={index}>{link.label}：{link.url}</p>)}</div>)}</dd><dt>讨论频道</dt><dd>{channels===undefined?'尚未设置':channels.join('、')||'暂无频道'}</dd></dl></section>}
-    {effective.state==='ready'&&snapshot&&snapshot.state!=='invalid_config'&&snapshot.state!=='sync_branch_missing'&&(formAllowed||plan?.hasChanges&&cap&&(cap.canCreateLabels||cap.canRemoveLabels))&&<section className={styles.panel} aria-labelledby="venture-channels-heading"><h2 id="venture-channels-heading">讨论频道</h2>
+    {!formAllowed&&draft&&dirty.current&&!writes.checking&&writes.actor!==null&&<section className={styles.panel+' '+styles.settingsFull} aria-label="保留的项目设置草稿"><p>未保存的修改已保留，重新核验权限后可继续编辑。</p><dl><dt>项目名称</dt><dd>{draft['display-name']??repo}</dd><dt>项目简介</dt><dd>{draft.description??''}</dd><dt>项目横幅</dt><dd>{draftImages(draft).banner??''}</dd><dt>项目封面</dt><dd>{draftImages(draft).cover??''}</dd><dt>动态发布位置</dt><dd>{draft.updates}</dd><dt>团队成员</dt><dd>{draft.team.map(member=><div key={member.id}><p>{member.name} {member.role}</p><p>{member.bio}</p><p>{member.githubUsername} {member.avatarUrl}</p>{member.links?.map((link,index)=><p key={index}>{link.label}：{link.url}</p>)}</div>)}</dd><dt>讨论频道</dt><dd>{channels===undefined?'尚未设置':channels.join('、')||'暂无频道'}</dd></dl></section>}
+    {effective.state==='ready'&&snapshot&&snapshot.state!=='invalid_config'&&snapshot.state!=='sync_branch_missing'&&(formAllowed||plan?.hasChanges&&cap&&(cap.canCreateLabels||cap.canRemoveLabels))&&<section className={styles.panel+' '+styles.settingsChannels} aria-labelledby="venture-channels-heading"><h2 id="venture-channels-heading">讨论频道</h2>
       {formAllowed&&draft&&<>
         {channels===undefined?<><p>尚未设置讨论频道</p><button disabled={formDisabled} onClick={()=>changeDraft({...draft,namespaces:{...draft.namespaces,channel:[]}})}><PlusIcon/>设置频道</button></>:channels.length===0?<p>暂无频道</p>:<ul className={styles.channelRows}>{channels.map(name=><li key={name}><span>{name}</span><button type="button" aria-label={'移除频道 '+name} disabled={formDisabled} onClick={()=>{if(channels.length===1&&!window.confirm('移除最后一个频道？保存后频道列表将为空。'))return;changeDraft({...draft,namespaces:{...draft.namespaces,channel:draft.namespaces!.channel!.filter(x=>x.replace(/^channel:/i,'').toLowerCase()!==name)}})}}><SettingsActionIcon name="trash"/>移除</button></li>)}</ul>}
-        <label className={styles.formField}>新频道名称<input value={channelName} onChange={e=>setChannelName(e.target.value)} disabled={formDisabled}/></label><button disabled={formDisabled||! /^[a-z0-9][a-z0-9._-]{0,91}$/.test(channelName.trim().toLowerCase())||(channels??[]).includes(channelName.trim().toLowerCase())} onClick={stageChannel}><PlusIcon/>添加频道</button>
+        <div className={styles.channelAdd}><label className={styles.formField}>新频道名称<input value={channelName} onChange={e=>setChannelName(e.target.value)} disabled={formDisabled}/></label><button disabled={formDisabled||! /^[a-z0-9][a-z0-9._-]{0,91}$/.test(channelName.trim().toLowerCase())||(channels??[]).includes(channelName.trim().toLowerCase())} onClick={stageChannel}><PlusIcon/>添加频道</button></div>
+        <p className={styles.fieldHint}>添加或移除频道先修改设置，保存生效后再应用频道变更。</p>
       </>}
       {!plan?<p role="status">暂时无法确认频道变更，请重新读取。</p>:plan.hasChanges&&<div className={styles.planGroup}>
         <p>{changed?'保存并生效后，再应用频道变更。':!channelReadbackReady?'请先确认设置实际生效，再应用频道变更。':'部分频道变更尚未应用。'}</p>
@@ -270,10 +272,13 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         {(!plan.createLabels.length||cap?.canCreateLabels===true)&&(!plan.removeIssueLabels.length||cap?.canRemoveLabels===true)&&<button disabled={!canSync} onClick={()=>void execute('venture-channel-sync')}><CheckIcon/>应用频道变更</button>}
       </div>}
     </section>}
-    {formAllowed&&<section className={styles.panel} aria-label="保存项目设置">
+    {formAllowed&&<section className={styles.settingsSave} aria-label="保存项目设置">
+      <div className={styles.saveSummary}>
+      <p>{profileMode?'此处保存团队与频道设置。':'此处保存项目资料、团队与频道设置。'}</p>
       {validationError&&<p role="alert">{validationError}</p>}{downgrade&&<p role="alert">当前设置版本不能降级。</p>}
-      {writes.pending?<p role="status">正在处理…</p>:changed&&<p role="status">有未保存的修改</p>}
+      {writes.pending?<p role="status">正在处理…</p>:changed&&<p role="status">有未保存的修改{changedGroups.length?'：'+changedGroups.join('、'):''}</p>}</div>
       <div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}><CheckIcon/>保存设置</button>{changed&&<button type="button" disabled={writes.pending||loading} onClick={()=>reload(true)}><SettingsActionIcon name="close"/>放弃修改</button>}</div>
     </section>}
+    </div>
   </section>
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {ExternalIcon,SettingsActionIcon} from './Presentation'
 import styles from './SafeMarkdown.module.css'
-import {selectedMedia,type MediaContext,type VideoSource} from './floor-media.mjs'
+import {selectedMedia,type MediaContext,type VideoSource,type MediaNode} from './floor-media.mjs'
 const safeLink = (value: string) => {
   if (/[\u0000-\u0020\u007f-\u009f\\]/u.test(value)) return null
   try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password ? u.href : null }
@@ -40,6 +40,46 @@ function ImageBlock({ url, alt }: { url: string; alt: string }) {
         onError={() => setFailedUrl(href)} />}
     <figcaption><a href={href} target="_blank" rel="noopener noreferrer">查看图片来源</a></figcaption>
   </figure>
+}
+// Local grid adaptation of the ImageGallery card pattern (CodeSweetly, MIT).
+// Keep the existing URL policy and render only the selected preview on demand.
+function VentureImageGrid({nodes}:{nodes:MediaNode[]}){
+ const [index,setIndex]=useState<number|null>(null),[failed,setFailed]=useState<Record<number,string>>({})
+ const [previewFailed,setPreviewFailed]=useState(false),[retry,setRetry]=useState(0)
+ const dialog=useRef<HTMLDialogElement>(null),trigger=useRef<HTMLButtonElement|null>(null),closeButton=useRef<HTMLButtonElement>(null)
+ const gesture=useRef<{x:number;y:number;id:number}|null>(null)
+ const close=()=>{gesture.current=null;dialog.current?.close();setIndex(null);trigger.current?.focus()}
+ const selected=index===null?null:nodes[index]
+ useEffect(()=>{if(index!==null&&!dialog.current?.open)dialog.current?.showModal()},[index])
+ const resetPreview=()=>{setPreviewFailed(false);setRetry(0);gesture.current=null}
+ const step=(delta:number)=>{resetPreview();setIndex(i=>i===null?null:(i+delta+nodes.length)%nodes.length)}
+ function showImageCards(){
+  return nodes.map((node,i)=>{
+   const openLightboxOnSlide=()=>{resetPreview();setIndex(i)}
+   return <figure key={node.start+':'+node.href} className={styles.galleryCell}>
+    <button type="button" aria-label={'预览图片 '+(i+1)} onClick={e=>{trigger.current=e.currentTarget;openLightboxOnSlide()}}>
+     {failed[i]===node.href?<span>图片加载失败</span>:<img src={node.href!} alt={node.alt??''} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(old=>({...old,[i]:node.href!}))}/>}
+    </button>{failed[i]===node.href&&<figcaption><a href={node.href!} target="_blank" rel="noopener noreferrer">查看图片来源</a></figcaption>}
+   </figure>
+  })
+ }
+ return <div className={styles.ventureGallery} data-columns={nodes.length===2||nodes.length===4?2:3}>
+  {showImageCards()}
+  <dialog ref={dialog} className={styles.galleryDialog} aria-label="图片预览" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}else if(e.key==='Escape'){e.preventDefault();close()}}}>
+   {selected&&<><div className={styles.galleryControls}><button type="button" onClick={()=>step(-1)}>上一张</button><span aria-live="polite">{index!+1} / {nodes.length}</span><button type="button" onClick={()=>step(1)}>下一张</button><button ref={closeButton} type="button" autoFocus onClick={close}>关闭预览</button></div>
+    <div className={styles.galleryPreview} onTouchStart={e=>{const p=e.touches[0];gesture.current=e.touches.length===1&&p?{x:p.clientX,y:p.clientY,id:p.identifier}:null}} onTouchCancel={()=>{gesture.current=null}} onTouchEnd={e=>{
+      const start=gesture.current;gesture.current=null
+      const end=Array.from(e.changedTouches).find(p=>p.identifier===start?.id)
+      if(!start||!end||e.touches.length)return
+      const dx=end.clientX-start.x,dy=end.clientY-start.y
+      if(Math.abs(dx)>=48&&Math.abs(dx)>Math.abs(dy)*1.5)step(dx<0?1:-1)
+    }}>
+     {previewFailed?<div role="status"><p>图片加载失败</p><button type="button" onClick={()=>{setPreviewFailed(false);setRetry(n=>n+1);closeButton.current?.focus()}}>重试加载图片</button></div>:<img key={index+':'+retry} src={selected.href!} alt={selected.alt??''} referrerPolicy="no-referrer" draggable={false} onError={()=>setPreviewFailed(true)}/>}
+    </div>
+    <a href={selected.href!} target="_blank" rel="noopener noreferrer">查看图片来源</a>
+   </>}
+  </dialog>
+ </div>
 }
 function VideoBlock({ url }: { url: string }) {
   const href = safeMedia(url)
@@ -158,6 +198,7 @@ export function SafeMarkdown({ body, preview = false, article = false, compact=f
       !/^(?:#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|\x60{3,}|~{3,})/.test(lines[i].trim())) para.push(lines[i++])
     blocks.push(<Paragraph key={blocks.length} source={paragraph(para)} compact={compact} interactive={interactive} textOnly={!!floor}/>)
   }
+  const gallery=mediaContext==='venture-update'&&!compact&&!preview&&interactive&&!!floor&&floor.selected.length>1&&floor.selected.every(n=>n.kind==='image'&&!!n.href)
   const className = [styles.markdown, preview && styles.preview, article && styles.article].filter(Boolean).join(' ')
-  return <div className={className}>{blocks}{floor?.tooLong&&<p role="status">正文过长，媒体未加载。</p>}{floor?.omitted&&<p className={styles.invalid}>本楼层的其他媒体已省略。</p>}{floor?.selected.map(n=>compact||preview?<p key={n.start}>{interactive&&n.href?<a href={n.href} target="_blank" rel="noopener noreferrer">{n.kind==='video'?'打开视频':'查看图片来源'}</a>:n.kind==='video'?'视频':'图片'}</p>:n.kind==='video'&&n.source?<FloorVideo key={n.start+':'+n.href} source={n.source}/>:n.kind==='image'&&n.href?<ImageBlock key={n.start+':'+n.href} url={n.href} alt={n.alt??''}/>:null)}</div>
+  return <div className={className}>{blocks}{floor?.tooLong&&<p role="status">正文过长，媒体未加载。</p>}{floor?.omitted&&<p className={styles.invalid}>本楼层的其他媒体已省略。</p>}{gallery?<VentureImageGrid key={JSON.stringify(floor!.selected.map(n=>[n.start,n.href,n.alt]))} nodes={floor!.selected}/>:floor?.selected.map(n=>compact||preview?<p key={n.start}>{interactive&&n.href?<a href={n.href} target="_blank" rel="noopener noreferrer">{n.kind==='video'?'打开视频':'查看图片来源'}</a>:n.kind==='video'?'视频':'图片'}</p>:n.kind==='video'&&n.source?<FloorVideo key={n.start+':'+n.href} source={n.source}/>:n.kind==='image'&&n.href?<ImageBlock key={n.start+':'+n.href} url={n.href} alt={n.alt??''}/>:null)}</div>
 }
