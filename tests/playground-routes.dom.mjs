@@ -261,7 +261,8 @@ test('Config registered route isolates draft and late write result between repos
   try{
     view=await mounted(h(MemoryRouter,{initialEntries:['/sample/alpha/config/venture']},h(Controls),h(App,{ui:runtime.ui})))
     await expectLoaded(view.host,/保存设置/,'alpha editor')
-    await act(async()=>[...view.host.querySelectorAll('button')].find(b=>b.textContent==='更换动态发布位置').click())
+    const maintenance=view.host.querySelector('#venture-updates').closest('details');assert.equal(maintenance.open,false)
+    await act(async()=>maintenance.querySelector('summary').click())
     const field=view.host.querySelector('#venture-updates')
     const draft='99'
     await act(async()=>{
@@ -279,9 +280,9 @@ test('Config registered route isolates draft and late write result between repos
     await act(async()=>view.host.querySelector('#target-nav').click())
     await expectLoaded(view.host,/保存设置/,'beta editor')
     assert.equal(writes[0].signal.aborted,true)
-    assert.equal(view.host.querySelector('#venture-updates'),null);assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
+    assert.equal(view.host.querySelector('#venture-updates').closest('details').open,false);assert.equal(view.host.querySelector('#venture-updates').value,'12');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     await act(async()=>resolveWrite(Response.json({state:'awaiting_pr_merge',prUrl:'https://github.com/sample/alpha/pull/88'})))
-    assert.equal(view.host.querySelector('#venture-updates'),null);assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
+    assert.equal(view.host.querySelector('#venture-updates').closest('details').open,false);assert.equal(view.host.querySelector('#venture-updates').value,'12');assert.ok(view.host.querySelector('[aria-label="移除频道 beta"]'))
     assert.equal(view.host.querySelector('a[href="https://github.com/sample/alpha/pull/88"]'),null)
     assert.doesNotMatch(view.host.textContent,/等待合并后生效/)
     assert.equal(writes.length,1)
@@ -913,7 +914,9 @@ test('registered configuration routes keep real parent links and local read reco
    assert.equal(host.querySelectorAll('main').length,1);assert.equal(crumbs(host).length,1)
    assert.equal(crumbs(host)[0].querySelector('[aria-current="page"]').textContent,current)
    assert.deepEqual([...crumbs(host)[0].querySelectorAll('a')].map(a=>a.getAttribute('href')),parents)
-   assert.equal(host.querySelector('h1').closest('header').querySelector('button'),null)
+   const headerButton=host.querySelector('h1').closest('header').querySelector('button')
+   if(current==='项目互动')assert.equal(headerButton?.getAttribute('aria-label'),'重新读取当前设置')
+   else assert.equal(headerButton,null)
   }
   await expectLoaded(view.host,/已配置/,'module summary')
   check('项目设置',['/sample/repo'])
@@ -932,7 +935,7 @@ test('registered configuration routes keep real parent links and local read reco
   await act(async()=>view.host.querySelector('a[aria-label="查看项目互动"]').click())
   await expectLoaded(view.host,/项目互动设置/,'Venture settings')
   check('项目互动',['/sample/repo','/sample/repo/config'])
-  assert.ok(view.host.querySelector('button[aria-label="重新读取当前设置"]').closest('section'))
+  assert.ok(view.host.querySelector('button[aria-label="重新读取当前设置"]').closest('header'))
   await act(async()=>crumbs()[0].querySelector('a[href="/sample/repo/config"]').click())
   await expectLoaded(view.host,/项目功能/,'return from Venture')
   await act(async()=>view.host.querySelector('a[aria-label="查看活动设置"]').click())
