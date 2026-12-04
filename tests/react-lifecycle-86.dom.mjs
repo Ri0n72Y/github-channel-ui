@@ -4962,7 +4962,7 @@ test('Topic covers are progressive, stop on rate limit, keep list and synchroniz
 
 test('registered Venture deletion preserves exact target and discovers unknown records after the comment disappears',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
- const {readWriteCheck,ventureDeletionRecords}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const {readWriteCheck,ventureDeletionRecords,writeCheckKey}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  const url='https://github.com/sample/repo/issues/12',time='2026-11-30T00:00:00Z'
  const row=(id,authorId,body)=>({id,authorId,author:'member',body,createdAt:time,updatedAt:time,url:url+'#issuecomment-'+id})
  const images=Array.from({length:9},(_,i)=>'![photo '+i+'](https://cdn.example.test/'+i+'.png)').join('\n')
@@ -5032,7 +5032,37 @@ test('registered Venture deletion preserves exact target and discovers unknown r
   assert.throws(()=>ventureDeletionRecords('sample','repo',123,false));window.sessionStorage.removeItem(broken)
   rows=[];await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
   assert.doesNotMatch(app.host.textContent,/原动态删除已确认/);assert.equal(posts.length,2)
+  // The pending write for A succeeds, but persisting its acknowledged 204 fails.
+  // Keep A in a stale feed while B succeeds, then reverify the original actor.
+  rows=[row(79,123,'Own stale comment A'),row(80,999,'Other comment B')]
+  await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  const aScope={...scope,commentId:79},bScope={...scope,commentId:80}
+  const storage=window.Storage.prototype,originalSet=storage.setItem
+  let rejected=0
+  storage.setItem=function(key,value){
+    if(key===writeCheckKey(aScope)&&JSON.parse(value).state==='confirmed'){rejected++;throw Error('controlled confirmation persistence failure')}
+    return originalSet.call(this,key,value)
+  }
+  const article=body=>[...app.host.querySelectorAll('article')].find(el=>el.textContent.includes(body))
+  const operations=body=>article(body)?.querySelector('button[aria-label="动态操作"]')
+  const remove=async body=>{await act(async()=>operations(body).click());await act(async()=>buttonWith(article(body),'删除动态').click());await flush()}
+  try{mode='readback_failed';await remove('Own stale comment A')}finally{storage.setItem=originalSet}
+  assert.equal(rejected,1);assert.equal(posts.length,3);assert.equal(readWriteCheck(aScope)?.state,'pending')
+  const aRecovery=()=>[...app.host.querySelectorAll('[role="alert"]')].find(el=>el.querySelector('a[href="'+url+'#issuecomment-79"]'))
+  assert.match(aRecovery().textContent,/动态已删除.*核查记录保存失败/);assert.equal(operations('Own stale comment A'),null)
+  mode='success';await remove('Other comment B')
+  assert.equal(posts.length,4);assert.equal(posts.at(-1).commentId,80);assert.equal(readWriteCheck(bScope)?.state,'confirmed')
+  assert.match(aRecovery().textContent,/动态已删除/);assert.equal(operations('Own stale comment A'),null)
+  actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();assert.equal(aRecovery(),undefined)
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.match(aRecovery().textContent,/动态已删除/);assert.equal(operations('Own stale comment A'),null)
+  assert.equal(buttonWith(aRecovery(),'已核查，解除该条删除锁'),undefined)
+  await act(async()=>buttonWith(aRecovery(),'已核查，保留删除记录').click());await flush()
+  assert.deepEqual(readWriteCheck(aScope),{state:'confirmed',source:url+'#issuecomment-79',repositoryId:50})
+  assert.equal(operations('Own stale comment A'),null);assert.equal(posts.length,4)
+  await app.close();app=await open();await flush()
+  assert.equal(operations('Own stale comment A'),null);assert.equal(posts.length,4)
   sourceReady=false;await app.close();app=await open();await flush()
-  const recovery=app.host.querySelector('[aria-label="动态删除核查"]');assert.ok(recovery);assert.ok(recovery.querySelector('a[href="'+url+'#issuecomment-78"]'));assert.equal(recovery.querySelector('button'),null);assert.equal(menu(),null);assert.equal(posts.length,2)
+  const recovery=app.host.querySelector('[aria-label="动态删除核查"]');assert.ok(recovery);assert.ok(recovery.querySelector('a[href="'+url+'#issuecomment-78"]'));assert.equal(recovery.querySelector('button'),null);assert.equal(menu(),null);assert.equal(posts.length,4)
  }finally{window.confirm=originalConfirm;await app.close()}
 })
