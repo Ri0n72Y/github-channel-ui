@@ -168,15 +168,16 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
           <TitleCover key={cover??''} url={cover}/>
           <header className={styles.titleContent}>
-            <div className={styles.titleIdentity}>{projectMark}<div className={styles.identityCopy}>
+            {projectMark}
+            <div className={styles.titleIdentity}>
               <h1>{displayName}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
-            </div></div>
-            {(activityPath||profileEntry)&&<div className={styles.titleActions}>
+            </div>
+            {(activityPath||profileEntry||admin)&&<div className={styles.titleActions}>
               {activityPath&&<RouterLink className={styles.primaryLink} to={activityPath}><SettingsActionIcon name="link"/>查看活动</RouterLink>}
               {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}><SettingsActionIcon name="edit"/>编辑项目信息</RouterLink>}
+              {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             </div>}
-            {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
           <div className={styles.unopenedReading}>
             {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>{admin?`实际默认分支 ${data.venture.branch} 不存在。请在 GitHub 修正默认分支。`:'项目暂时无法完整显示，请联系项目管理者。'}</p>
@@ -195,25 +196,27 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>
           <TitleCover key={cover??''} url={cover}/>
           <header className={styles.titleContent}>
-            <div className={styles.titleIdentity}>{projectMark}
-              <div className={styles.identityCopy}><h1>{displayName}</h1>{readyIntro&&<p className={styles.titleIntro}>{readyIntro}</p>}</div>
+            {projectMark}
+            <div className={styles.titleIdentity}>
+              <h1>{displayName}</h1>
+              {readyIntro&&<p className={styles.titleIntro}>{readyIntro}</p>}
+              <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
+                <h2 id="team-heading">团队成员</h2>
+                <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={()=>setGeneration(n=>n+1)}/>
+                {data.team.state==='ready'&&<TeamStrip members={data.team.members} base={base}/>}
+                <div className={styles.teamActions}>
+                  {(data.team.state==='ready'||data.team.state==='empty')&&<Link to={base+'/members'}><ArrowRightIcon/>查看全部成员</Link>}
+                  {admin&&<MemberManagementLink base={base} state={memberWrite.state} icon/>}
+                </div>
+              </section>
             </div>
-            {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
               <Link className={styles.primaryLink} to={base+'/channels'}><SettingsActionIcon name="channel"/>项目频道</Link>
               {activityPath&&<RouterLink className={styles.secondaryLink} to={activityPath}><SettingsActionIcon name="link"/>查看活动</RouterLink>}
               {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}><SettingsActionIcon name="edit"/>编辑项目信息</RouterLink>}
+              {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             </div>
           </header>
-          <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
-            <h2 id="team-heading">团队成员</h2>
-            <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={()=>setGeneration(n=>n+1)}/>
-            {data.team.state==='ready'&&<TeamStrip members={data.team.members} base={base}/>}
-            <div className={styles.teamActions}>
-              {(data.team.state==='ready'||data.team.state==='empty')&&<Link to={base+'/members'}><ArrowRightIcon/>查看全部成员</Link>}
-              {admin&&<MemberManagementLink base={base} state={memberWrite.state} icon/>}
-            </div>
-          </section>
         </div>
       </>}
         <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}

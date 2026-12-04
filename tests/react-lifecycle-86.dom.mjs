@@ -1004,6 +1004,12 @@ test('compact team layout preserves missing, empty, error and unauthorized state
     continue
    }
    const panel=app.host.querySelector('#team-heading').parentElement
+   const title=app.host.querySelector('h1'),header=title.closest('header')
+   assert.ok(header.contains(panel),'team belongs to the Title identity')
+   assert.ok(title.compareDocumentPosition(panel)&Node.DOCUMENT_POSITION_FOLLOWING)
+   const mark=header.firstElementChild
+   assert.equal(mark.getAttribute('aria-hidden'),'true')
+   assert.ok(mark.compareDocumentPosition(title)&Node.DOCUMENT_POSITION_FOLLOWING)
    assert.equal(panel.dataset.teamState,team.state)
    assert.ok(panel.textContent.includes(label))
    assert.equal(panel.querySelectorAll('a[href="/sample/repo/members"]').length,1)
@@ -3476,6 +3482,16 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(posts.length,1)
  }finally{await app.close()}
 })
+// Only intercept the actual five-second UI notice timers. Network/flush timers
+// retain their real implementation, and stale callbacks can be exercised explicitly.
+function installVentureNoticeClock(){
+ const originalSet=window.setTimeout,originalClear=window.clearTimeout,entries=new Map()
+ let id=-1
+ window.setTimeout=(callback,delay,...args)=>{if(delay===5000){const key=id--;entries.set(key,()=>callback(...args));return key}return originalSet.call(window,callback,delay,...args)}
+ window.clearTimeout=key=>{if(!entries.delete(key)&&key>=0)originalClear.call(window,key)}
+ return {entries,expire:async()=>{assert.equal(entries.size,1);const [[key,callback]]=entries;entries.delete(key);await act(async()=>callback())},restore:()=>{window.setTimeout=originalSet;window.clearTimeout=originalClear}}
+}
+
 test('registered Venture edit uses original author and version, media input and comment-specific unknown lock',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
@@ -3483,8 +3499,9 @@ test('registered Venture edit uses original author and version, media input and 
  const url='https://github.com/sample/repo/issues/12',t0='2026-11-30T00:00:00Z',t1='2026-11-30T00:00:01Z',t2='2026-11-30T00:00:02Z'
  const image='![photo](https://cdn.example.test/p.png)',video='@[video](https://cdn.example.test/v.mp4)'
  const avatar='https://avatars.githubusercontent.com/u/123?v=4'
+ const legacy='Legacy\r\nSecond\rThird\r\n\r\n'+image+'\r\n'
  const item=(id,authorId,body,updatedAt=t0)=>({id,body,author:'operator',...(authorId===undefined?{}:{authorId}),authorAvatarUrl:id===77?avatar:'https://evil.test/avatar.png',createdAt:t0,updatedAt,url:url+'#issuecomment-'+id})
- let actor=123,mode='stale',rows=[item(77,123,'Original\n\n'+image),item(78,999,'Other actor with same login'),item(79,123,'Independent comment'),item(80,undefined,'Unverified author')],posts=[],feedReads=0,late
+ let actor=123,mode='stale',rows=[item(77,123,'Original\n\n'+image),item(78,999,'Other actor with same login'),item(79,123,'Independent comment'),item(80,undefined,'Unverified author'),item(81,999,legacy)],posts=[],feedReads=0,late,feedFail=false
  const calls=[]
  const request=async(address,init={})=>{
   const u=new URL(address,'https://local.test')
@@ -3492,7 +3509,7 @@ test('registered Venture edit uses original author and version, media input and 
   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
   assert.equal(u.pathname,'/api/repo-feed')
-  if(init.method!=='POST'){feedReads++;return Response.json({state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url},{headers:installedHeaders})}
+  if(init.method!=='POST'){feedReads++;if(feedFail)throw Error('controlled late edit readback failure');return Response.json({state:'ready',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url},{headers:installedHeaders})}
   const payload=JSON.parse(init.body);posts.push(payload);assert.equal(payload.action,'edit_update');assert.equal(payload.actorId,actor);assert.equal(payload.confirmed,true)
   if(mode==='stale')return Response.json({state:'stale_preview',error:'version changed',outcomeUnknown:false},{status:409})
   if(mode==='unknown')throw Error('controlled lost edit response')
@@ -3509,10 +3526,12 @@ test('registered Venture edit uses original author and version, media input and 
  let app=await open()
  const originalConfirm=window.confirm
  const feedSection=()=>app.host.querySelector('[aria-labelledby="feed-heading"]')
- const card=id=>[...feedSection().querySelectorAll('article')].find(node=>node.textContent.includes(rows.find(item=>item.id===id).body.split('\n')[0]))
+ const card=id=>[...feedSection().querySelectorAll('article')].find(node=>node.textContent.includes(rows.find(item=>item.id===id).body.split(/\r\n?|\n/)[0]))
  const editor=()=>app.host.querySelector('form[aria-label="编辑动态 77"]')
  const submit=()=>act(async()=>editor().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  const click=(root,label)=>act(async()=>buttonWith(root,label).click())
+ const enterRaw=async form=>{assert.ok(!buttonWith(form,'编辑 Markdown'));await act(async()=>form.querySelector('button[aria-label="图片工具"]').click());await click(form,'编辑 Markdown');assert.equal(form.querySelector('input'),null);assert.equal(document.activeElement,form.querySelector('textarea'))}
+ const clock=installVentureNoticeClock()
  // Exercise both actual registered composer forms, preserving their raw
  // stored body contract independently of the attachment presentation.
  async function exerciseMedia(form,keepRaw=false){
@@ -3528,17 +3547,18 @@ test('registered Venture edit uses original author and version, media input and 
   const oldConfirm=window.confirm
   const snapshot=calls.length,oldPosts=posts.length,oldReads=feedReads
   try{
-   await click(form,'编辑原文')
-   const oldBody=body().value
    assert.equal(initialVisible,keepRaw?'Original\n':'')
-   assert.equal(oldBody,keepRaw?'Original\n\n'+image:'')
-   await click(form,'返回正文')
-   assert.equal(body().value,initialVisible)
-   // Clear the original attachment explicitly in raw mode before the shared
-   // add/replace sequence, rather than silently deleting it by editing text.
-   await click(form,'编辑原文')
-   await act(async()=>input(body(),base))
-   await click(form,'返回正文')
+   assert.ok(!buttonWith(form,'编辑原文')&&!buttonWith(form,'编辑 Markdown')&&!buttonWith(form,'返回正文'))
+   let oldBody=initialVisible
+   if(keepRaw){
+    await enterRaw(form);oldBody=body().value
+    assert.equal(oldBody,'Original\n\n'+image)
+    await click(form,'返回正文');assert.equal(body().value,initialVisible)
+    await enterRaw(form)
+    await act(async()=>input(body(),base))
+    await click(form,'返回正文')
+   }else await act(async()=>input(body(),base))
+   assert.ok(!buttonWith(form,'编辑原文')&&!buttonWith(form,'编辑 Markdown')&&!buttonWith(form,'返回正文'))
    assert.equal(urlField(),null);assert.equal(attachments(),null)
    await openTool('图片');assert.equal(document.activeElement,urlField())
    await typeUrl(first)
@@ -3548,31 +3568,31 @@ test('registered Venture edit uses original author and version, media input and 
    await openTool('图片');assert.equal(urlField().value,first)
    await submitMedia('图片')
    const firstBody=base+'\n\n'+mark(first)
-   assert.equal(body().value,base+'\n');assert.equal(urlField(),null);assert.match(attachments().textContent,/first\.png/)
+   assert.equal(body().value,base+'\n');assert.equal(urlField(),null);assert.match(attachments().textContent,/first\.png/);assert.ok(!buttonWith(form,'编辑 Markdown')&&!buttonWith(form,'返回正文'))
    assert.equal(document.activeElement,tool('图片'))
    // A projected text edit changes only the visible text; the raw marker and
    // its exact separator remain. Check both view round trips without writing.
    await act(async()=>input(body(),base+'\nMore\n'))
-   await click(form,'编辑原文')
+   await enterRaw(form)
    assert.equal(body().value,base+'\nMore\n\n'+mark(first))
    await click(form,'返回正文')
    assert.equal(body().value,base+'\nMore\n')
    await act(async()=>input(body(),base+'\n'))
-   await click(form,'编辑原文')
+   await enterRaw(form)
    assert.equal(body().value,firstBody)
    await click(form,'返回正文')
    await act(async()=>input(body(),'~~~\n'+base+'\n'))
    assert.equal(body().value,'~~~\n'+firstBody);assert.match(form.textContent,/请在原文中核对媒体标记/)
    await act(async()=>input(body(),firstBody))
    await click(form,'返回正文');assert.equal(body().value,base+'\n')
-   await click(form,'编辑原文')
+   await enterRaw(form)
    // Inline/mid-body media must fall back to the original, unmodified text.
    const inline='Before '+mark(first)+' after\n~~~\n'+mark(second)+'\n~~~'
    await act(async()=>input(body(),inline))
    assert.equal(body().value,inline);assert.match(form.textContent,/需要原文编辑/)
    await act(async()=>input(body(),firstBody))
    await click(form,'返回正文');assert.equal(body().value,base+'\n')
-   await click(form,'编辑原文');assert.equal(body().value,firstBody)
+   await enterRaw(form);assert.equal(body().value,firstBody)
    await click(attachments(),'替换');await typeUrl(second)
    let confirmations=[]
    window.confirm=message=>{confirmations.push(message);return false}
@@ -3666,14 +3686,14 @@ test('registered Venture edit uses original author and version, media input and 
   assert.equal(editor().querySelector('input'),null);assert.equal(document.activeElement,videoTool())
   assert.ok(editor().querySelector('button[aria-label="移除视频"]'));assert.equal(feedReads,reads);assert.equal(posts.length,0)
   await click(editor(),'返回正文');assert.equal(area().value,'Original\n')
-  await submit();await flush();await click(editor(),'编辑原文');assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
+  await submit();await flush();await enterRaw(editor());assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
   rows=rows.map(x=>x.id===77?item(77,123,'External version',t1):x)
   await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
   // A reload may remount the editor in its default presentation, but it must
   // preserve the exact raw draft and the stale-version gate.
-  if(buttonWith(editor(),'编辑原文')){
+  if(area().value!==edited){
    assert.equal(area().value,'Original\n')
-   await click(editor(),'编辑原文')
+   await enterRaw(editor())
   }
   assert.equal(area().value,edited);assert.equal(save().disabled,true)
   await click(editor(),'采用当前版本');assert.equal(area().value,edited);assert.equal(save().disabled,false)
@@ -3686,6 +3706,15 @@ test('registered Venture edit uses original author and version, media input and 
   await click(card(77),'已核查，解除该条编辑锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,2)
   await openEdit(77);await act(async()=>input(area(),'Confirmed edit\n\n'+image));mode='success';await submit();await flush()
   assert.equal(posts.length,3);assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'});assert.equal(editor(),null);assert.match(app.host.textContent,/动态已编辑/);assert.equal(feedSection().querySelector('a[href="'+url+'#issuecomment-77"]'),null)
+  assert.equal(clock.entries.size,1)
+  await clock.expire()
+  assert.equal([...feedSection().querySelectorAll('[role="status"]')].filter(n=>n.textContent==='动态已编辑').length,0)
+  assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'})
+  feedFail=true;await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  assert.ok(feedSection().querySelector('a[href="'+url+'#issuecomment-77"]'));assert.equal(posts.length,3)
+  feedFail=false;await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  assert.equal(feedSection().querySelector('a[href="'+url+'#issuecomment-77"]'),null)
+  assert.equal([...feedSection().querySelectorAll('[role="status"]')].filter(n=>n.textContent==='动态已编辑').length,0)
   await openEdit(79)
   const independent=app.host.querySelector('form[aria-label="编辑动态 79"]')
   await act(async()=>input(independent.querySelector('textarea'),'actor one secret'));mode='late'
@@ -3694,13 +3723,25 @@ test('registered Venture edit uses original author and version, media input and 
   await act(async()=>late(Response.json({state:'edited',comment:item(79,123,'actor one secret',t2)})));await flush()
   assert.equal(app.host.querySelector('form[aria-label="编辑动态 79"]'),null);assert.doesNotMatch(app.host.textContent,/actor one secret/)
   assert.deepEqual(readWriteCheck({...scope,commentId:79}),{state:'pending',source:url+'#issuecomment-79'});assert.equal(posts.length,4)
- }finally{window.confirm=originalConfirm;await app.close()}
+  assert.equal(clock.entries.size,0)
+  await openEdit(81)
+  const legacyForm=app.host.querySelector('form[aria-label="编辑动态 81"]'),legacyArea=legacyForm.querySelector('textarea')
+  assert.equal(legacyArea.value,'Legacy\nSecond\nThird\n');assert.ok(!buttonWith(legacyForm,'编辑 Markdown'))
+  await act(async()=>input(legacyArea,'Legacy revised\nSecond\nThird\n'))
+  await enterRaw(legacyForm);assert.equal(legacyArea.value,legacy.replace('Legacy','Legacy revised').replace(/\r\n?/g,'\n'))
+  await click(legacyForm,'返回正文')
+  mode='success';await act(async()=>legacyForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));await flush()
+  assert.equal(posts.length,5);assert.equal(posts[4].expectedBody,legacy);assert.equal(posts[4].content,legacy.replace('Legacy','Legacy revised'))
+  assert.equal(clock.entries.size,1)
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(clock.entries.size,0);assert.doesNotMatch(feedSection().textContent,/动态已编辑/);assert.equal(posts.length,5)
+ }finally{window.confirm=originalConfirm;await app.close();clock.restore()}
 })
 
 test('registered home keeps confirmed publication source through failed persistence, feed reload and creation receipt revalidation',async()=>{
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
- let actor=123,posts=0,creationWait=null
+ let actor=123,posts=0,creationWait=null,readFail=false
  const storedBody='confirmed text\n\n![图片](https://cdn.example.test/published.png)'
  const source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
  const api=createRepoConfigApi(async(address,init={})=>{
@@ -3715,21 +3756,40 @@ test('registered home keeps confirmed publication source through failed persiste
  localStorage.removeItem(branchKey)
  putWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'repository-create'},{state:'confirmed',source:'https://github.com/sample/repo',defaultBranch:'develop'})
  const creationApi={getSession:async()=>{if(creationWait)await creationWait.promise;return {id:actor,login:'operator',avatarUrl:null,installation:'installed'}}}
- const homeApi={getHome:async(o,r,branch)=>{branches.push(branch);return fixtureProjectApi.getHome(o,r)},getFeed:async()=>{if(posts)throw Error('controlled readback failure');return {state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}},getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const homeApi={getHome:async(o,r,branch)=>{branches.push(branch);return fixtureProjectApi.getHome(o,r)},getFeed:async()=>{if(readFail)throw Error('controlled readback failure');return {state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number:12,locked:true,state:'open'},url:source}},getCapability:async()=>{throw Error('member capability irrelevant')}}
  const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
  const app=await mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api,creationApi})
- const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
- try{
-  await flush();assert.equal(branches.at(-1),'develop');await act(async()=>input(app.host.querySelector('textarea'),'confirmed text'))
-  const form=app.host.querySelector('#venture-update-content').closest('form')
+ const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem,clock=installVentureNoticeClock()
+ const feedSection=()=>app.host.querySelector('[aria-labelledby="feed-heading"]')
+ const success=()=>[...feedSection().querySelectorAll('[role="status"]')].filter(n=>n.textContent==='动态已发布')
+ const reload=async()=>{await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()}
+ async function fill(){
+  const before=posts,form=app.host.querySelector('#venture-update-content').closest('form')
+  await act(async()=>input(form.querySelector('textarea'),'confirmed text'))
   await act(async()=>form.querySelector('button[aria-label="图片工具"]').click())
   await act(async()=>input(form.querySelector('input'),'https://cdn.example.test/published.png'))
   await act(async()=>buttonWith(form,'添加图片链接').click())
-  assert.equal(posts,0);assert.equal(form.querySelector('textarea').value,'confirmed text\n');assert.match(form.querySelector('[aria-label="已添加的媒体"]').textContent,/published\.png/)
+  assert.equal(posts,before);assert.equal(form.querySelector('textarea').value,'confirmed text\n');assert.match(form.querySelector('[aria-label="已添加的媒体"]').textContent,/published\.png/)
+  assert.ok(!buttonWith(form,'编辑 Markdown'))
+ }
+ try{
+  await flush();assert.equal(branches.at(-1),'develop')
+  await fill();await act(async()=>formSubmit(app.host));await flush()
+  assert.equal(posts,1);assert.equal(success().length,1);assert.equal(clock.entries.size,1)
+  const oldCallback=[...clock.entries.values()][0]
+  await fill();await act(async()=>formSubmit(app.host));await flush()
+  assert.equal(posts,2);assert.equal(success().length,1);assert.equal(clock.entries.size,1)
+  assert.notEqual([...clock.entries.values()][0],oldCallback)
+  await act(async()=>oldCallback());assert.equal(success().length,1)
+  await clock.expire();assert.equal(success().length,0)
+  assert.deepEqual(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-update'}),{state:'confirmed',issueNumber:12,source:commentUrl})
+  readFail=true;await reload();assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'));assert.equal(posts,2)
+  readFail=false;await reload();assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null);assert.equal(success().length,0)
+  await fill();readFail=true
   let writes=0
   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
   try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
-  assert.equal(posts,1);assert.match(app.host.textContent,/动态已发布，但核查记录保存失败/)
+  assert.equal(posts,3);assert.match(app.host.textContent,/动态已发布，但核查记录保存失败/)
   assert.match(app.host.textContent,/暂时无法读取动态/)
   assert.match(app.host.querySelector('[aria-labelledby="feed-heading"] [role="alert"] details:not([open])').textContent,/controlled readback failure/)
   assert.ok(app.host.querySelector('a[href="'+commentUrl+'"]'))
@@ -3744,8 +3804,8 @@ test('registered home keeps confirmed publication source through failed persiste
   assert.equal(app.host.querySelector('form'),null)
   actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
   assert.equal(app.host.querySelector('a[href="'+commentUrl+'"]'),null)
-  assert.equal(posts,1)
- }finally{creationWait?.resolve();proto.setItem=original;await app.close();if(previousBranch===null)localStorage.removeItem(branchKey);else localStorage.setItem(branchKey,previousBranch)}
+  assert.equal(posts,3)
+ }finally{creationWait?.resolve();proto.setItem=original;await app.close();clock.restore();if(previousBranch===null)localStorage.removeItem(branchKey);else localStorage.setItem(branchKey,previousBranch)}
 })
 
 test('registered publication hides actor drafts throughout delayed project revalidation',async()=>{

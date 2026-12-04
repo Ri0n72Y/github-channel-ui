@@ -68,7 +68,7 @@
   font-size: 15px;
   line-height: 1.6;
 }
-.homeLayout {box-sizing:border-box;max-width:1120px;margin-inline:auto;padding:24px 32px 80px}
+.homeLayout {box-sizing:border-box;max-width:1360px;margin-inline:auto;padding:20px 28px 64px}
 /* (0,3,1) outranks legacy .page a:focus-visible (0,2,1), including Markdown links. */
 .page.homePage :is(a,button,input,textarea):focus-visible {
   outline:3px solid var(--lc-focus);outline-offset:3px;
@@ -185,7 +185,7 @@
 }
 @media(max-width:899px) {.homeLayout {padding-inline:24px}}
 @media(max-width:680px) {
-  .homeLayout {padding:18px 16px 60px}
+  .homeLayout {padding:16px 14px 60px}
   .homePage .teamPanel {padding:14px 12px}
   .homePage .card {padding:16px}
   .homePage .avatar,.homePage .avatarButton {width:36px;height:36px;min-width:36px;min-height:36px}
@@ -204,7 +204,6 @@
 }
 
 /* #99: compact project identity, real member labels and first-screen Issue density. */
-.homeLayout {max-width:1220px;padding:20px 28px 64px}
 
 
 .homePage h1 {font-size:clamp(27px,3vw,35px);margin:4px 0 8px}
@@ -255,11 +254,9 @@
 .page .resultPrimary {color:var(--lc-on-primary);background:var(--lc-primary);font-weight:700;text-decoration:none}
 .page .resultPrimary:hover {background:var(--lc-primary-hover)}
 @media(max-width:899px) {
-  .homeLayout {padding-inline:24px}
   
 }
 @media(max-width:680px) {
-  .homeLayout {padding:16px 14px 60px}
   .homePage .teamPanel {padding:12px}
   .homePage .card {padding:15px}
   .homePage .actions {align-items:stretch}
@@ -348,77 +345,63 @@
   .homePage .sectionHead > h2 {flex:1 0 100%}
 }
 
-/* #99 Title: measured width, one DOM order; never establish a fixed-position
-   containing block or clip Team Popover/focus on a Title ancestor. */
-.homeLayout {max-width:1360px}
+/* Title: one outer proportion; the flexible cover absorbs remaining height.
+   Never clip the identity or create a containing block for fixed member popovers. */
 .homePage .titleCard {
-  min-width:0;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);
+  --mark-size:52px;--title-pad:14px;
+  display:flex;flex-direction:column;aspect-ratio:2/3;min-height:min-content;min-width:0;
+  border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);
   background:var(--lc-surface);box-shadow:var(--lc-shadow);
 }
+.homePage .titleCard[data-title-layout='medium'],.homePage .titleCard[data-title-layout='wide']{aspect-ratio:3/1;--title-pad:20px;--mark-size:64px}
+.homePage .titleCard[data-title-layout='wide']{--mark-size:72px}
 .homePage .titleCard > [role] {margin:12px}
 .coverLayer {
-  position:relative;flex:1 0 auto;aspect-ratio:1.75/1;overflow:hidden;
+  position:relative;flex:1 0 0;min-height:96px;overflow:hidden;
   border-radius:14px 14px 0 0;
   background:repeating-linear-gradient(135deg,transparent 0 14px,var(--lc-stroke) 14px 15px,transparent 15px 29px),linear-gradient(145deg,var(--lc-accent-soft),var(--lc-surface-raised) 85%);
 }
-.coverLayer img {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:center;visibility:hidden}
+.coverLayer img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:center;visibility:hidden}
 .coverLayer img[data-loaded='true']{visibility:visible}
-.coverLayer::after {content:"";position:absolute;inset:0;
-  background:linear-gradient(to bottom,transparent 20%,var(--lc-surface));pointer-events:none}
-.homePage .titleContent {
-  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px 14px;
-  align-items:start;min-width:0;
+.homePage .titleCard .titleContent{
+  display:grid;flex:none;grid-template-columns:minmax(0,1fr);align-items:start;
+  gap:6px 16px;padding:0 var(--title-pad) 14px;min-width:0;
 }
-.titleIdentity {display:flex;gap:12px;align-items:flex-start;min-width:0}
-.projectMark {display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:50%;overflow:hidden;
-  border:1px solid var(--lc-stroke-strong);background:var(--lc-accent-soft);
-  color:var(--lc-accent-ink);font-size:26px;font-weight:750}
-.identityCopy {flex:1;min-width:0}
-.homePage .titleIdentity .eyebrow {margin:0;font-size:12px;letter-spacing:0}
-.homePage .titleIdentity h1 {font-size:clamp(24px,3vw,34px);margin:2px 0 5px;line-height:1.2}
-.titleIntro,.titleReadme p {font-size:14px;line-height:1.5;margin:4px 0;overflow-wrap:anywhere}
-.homePage .titleReadme h2 {font-size:15px;line-height:1.4;margin:0 0 4px}
-.homePage .titleReadme {color:var(--lc-text-secondary);min-width:0}
-.homePage .titleCard .branchNote a,.homePage .readmeLink {
-  display:inline-flex;align-items:center;min-width:44px;min-height:44px;max-width:100%;
-  overflow-wrap:anywhere
+.projectMark{
+  position:relative;grid-column:1;grid-row:1;display:grid;place-items:center;flex:none;
+  width:var(--mark-size);height:var(--mark-size);margin-top:calc(var(--mark-size) / -2);
+  border:3px solid var(--lc-surface);border-radius:50%;overflow:hidden;
+  background:var(--lc-accent-soft);color:var(--lc-accent-ink);font-size:clamp(26px,3vw,34px);font-weight:750;
 }
-.homePage .titleCard .branchNote {margin:0}
-.homePage .titleActions {display:flex;flex-wrap:wrap;gap:8px;margin:0;align-items:center}
-.homePage .titleActions a {min-width:44px;min-height:44px;max-width:100%;padding:6px 10px;font-size:13px;
-  line-height:1.35;overflow-wrap:anywhere}
-
-.homePage .titleCard .teamPanel {
-  border:0;border-top:1px solid var(--lc-stroke);border-radius:0;
-  box-shadow:none;background:transparent;margin:0;padding:8px 14px;
+.homePage .titleCard .titleIdentity{grid-column:1/-1;grid-row:2;min-width:0}
+.homePage .titleIdentity h1{font-size:clamp(24px,3vw,34px);margin:0 0 5px;line-height:1.2;overflow-wrap:anywhere}
+.titleIntro,.titleReadme p{font-size:14px;line-height:1.5;margin:4px 0;overflow-wrap:anywhere}
+.homePage .titleReadme h2{font-size:15px;line-height:1.4;margin:0 0 4px}
+.homePage .titleReadme{color:var(--lc-text-secondary);min-width:0}
+.homePage .titleCard .branchNote a,.homePage .readmeLink{display:inline-flex;align-items:center;min-width:44px;min-height:44px;max-width:100%;overflow-wrap:anywhere}
+.homePage .titleCard .branchNote{margin:0}
+.homePage .titleCard .titleActions{grid-column:1/-1;grid-row:3;display:flex;flex-wrap:wrap;gap:8px;margin:0;align-items:center;min-width:0}
+.homePage .titleCard:is([data-title-layout='medium'],[data-title-layout='wide']) .titleContent{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+.homePage .titleCard:is([data-title-layout='medium'],[data-title-layout='wide']) .titleActions{grid-column:2;grid-row:1;justify-content:flex-end;padding-top:6px}
+.homePage .titleActions a{display:inline-flex;align-items:center;justify-content:center;gap:6px;text-align:center;text-decoration:none;border:1px solid var(--lc-stroke-strong);border-radius:8px;min-width:44px;min-height:44px;max-width:100%;padding:6px 10px;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.homePage .titleActions .primaryLink{background:var(--lc-primary);color:var(--lc-on-primary);border-color:transparent}
+.homePage .titleActions .secondaryLink{color:var(--lc-link);background:var(--lc-surface)}
+.homePage .titleActions .settingsLink{width:44px;height:44px;padding:0;color:var(--lc-text-secondary);background:transparent}
+.homePage .titleActions .settingsLink:hover{background:var(--lc-surface-raised);color:var(--lc-text)}
+.homePage .titleCard .teamPanel,.homePage .titleCard .teamPanel[data-team-state='ready']{
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0;
+  border:0;border-radius:0;box-shadow:none;background:transparent;margin:4px 0 0;padding:0
 }
-.homePage .titleCard .teamPanel[data-team-state='ready'] {
-  grid-template-columns:minmax(0,1fr);gap:6px;align-items:center;
-}
-.homePage .titleCard .teamPanel .teamActions {justify-content:flex-start;gap:8px;margin:0}
-.homePage .titleCard .teamPanel > h2 {font-size:16px}
-.homePage .titleCard .teamPanel > p {padding:0;max-width:none;margin:4px 0}
-.homePage .titleCard .teamPanel > p[role] {padding:8px}
-.homePage .feedSection h2:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px}
-.homePage .feedSection h2 {scroll-margin-top:12px}
-.titleCard[data-title-layout='narrow'] .titleContent {padding:14px 16px;gap:14px}
-.titleCard[data-title-layout='medium'] .titleContent {
-  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);padding:16px 20px;gap:12px 20px;
-}
-.titleCard[data-title-layout='medium'] .titleIdentity {grid-column:1/-1}
-.titleCard[data-title-layout='medium'] .projectMark {width:60px;height:60px;font-size:30px}
-.titleCard[data-title-layout='medium'] .coverLayer {aspect-ratio:6/1}
-.titleCard[data-title-layout='wide'] .titleContent {
-  grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(160px,.65fr);
-  padding:18px 24px;gap:24px;
-}
-.titleCard[data-title-layout='wide'] .projectMark {width:72px;height:72px;font-size:34px}
-.titleCard[data-title-layout='wide'] .coverLayer {aspect-ratio:6/1}
-
-.homePage .titleCard[data-title-layout='wide'] .teamPanel[data-team-state='ready'] {
-  grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:8px 24px;
-}
-.homePage .titleCard[data-title-layout='wide'] .teamActions {justify-content:flex-end}
+.homePage .titleCard .teamPanel > h2{font-size:14px;margin:0;flex:none}
+.homePage .titleCard .teamPanel > h2::before{content:none}
+.homePage .titleCard .teamPanel > p:not([role]){flex:0 1 auto;padding:0;background:transparent;max-width:none;margin:0;font-size:14px}
+.homePage .titleCard .teamPanel > p[role]{flex:1 0 100%;padding:8px;margin:0}
+.homePage .titleCard .teamPanel .strip{flex:0 1 auto;max-width:100%;min-width:0;padding:4px;gap:6px}
+.homePage .titleCard .teamPanel .avatarButton{min-height:44px;min-width:44px;max-width:180px;gap:5px}
+.homePage .titleCard .teamPanel .teamActions{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:6px;margin:0;min-width:0}
+.homePage .titleCard .teamActions a{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:44px}
+.homePage .feedSection h2:focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
+.homePage .feedSection h2{scroll-margin-top:12px}
 
 /* Members directory only: layered full profiles, independent of the compact Popover. */
 .membersPage {width:100%;max-width:960px;padding:12px 20px 64px}
@@ -561,21 +544,11 @@
 .homePage .readingProject{max-width:100%;margin-inline:auto;min-width:0}
 .homePage .readingHeading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-bottom:14px}
 .homePage .readingHeading h1{margin:0;font-size:clamp(24px,3vw,32px)}
-.homePage .titleContent>.settingsLink{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;grid-column:2;grid-row:1;justify-self:end;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border:1px solid var(--lc-stroke);border-radius:8px;color:var(--lc-text-secondary);background:transparent;text-decoration:none}
-.homePage .titleContent>.settingsLink:hover{background:var(--lc-surface-raised);color:var(--lc-text)}
-.homePage .titleContent>.settingsLink:focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
-.homePage .titleCard .titleContent{grid-template-columns:minmax(0,1fr) auto}
-.homePage .titleCard .titleIdentity{grid-column:1;grid-row:1}
-.homePage .titleCard .titleActions{grid-column:1/-1;grid-row:2}
-.homePage .titleCard[data-title-layout='wide'] .titleContent{grid-template-columns:minmax(0,1fr) minmax(0,auto) auto;padding:14px 20px;gap:12px}
-.homePage .titleCard[data-title-layout='wide'] .titleActions{grid-column:2;grid-row:1;justify-content:flex-end}
-.homePage .titleCard[data-title-layout='wide'] .settingsLink{grid-column:3}
 .homePage .readingBody{max-width:80ch;width:100%;min-width:0;line-height:1.65;margin:16px 0;overflow-wrap:anywhere}
 .homePage .readingBody :is(pre,table){max-width:100%;overflow-x:auto}
 .homePage .readingBody img{max-width:100%}
 
-.homePage .unopenedCard .titleContent{display:grid;align-items:start;gap:8px 16px}
-.homePage .unopenedReading{padding:0 14px 12px;min-width:0}
+.homePage .unopenedReading{flex:none;padding:0 var(--title-pad) 12px;min-width:0}
 .homePage .unopenedReading>p{margin:4px 0}
 .homePage .unopenedReading summary{display:flex;align-items:center;min-height:44px;color:var(--lc-link);cursor:pointer}
 .homePage .unopenedReading summary:focus-visible,.homePage .initializeCard:focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
@@ -587,24 +560,6 @@
 
 .homePage .timelineBody>.feedSource{display:inline-flex;align-items:center;gap:4px;min-height:44px}
 
-/* Prefer the requested Title proportions without clipping project or team content. */
-.homePage .titleCard{display:flex;flex-direction:column;aspect-ratio:2/3;min-height:min-content}
-.homePage .titleCard .titleContent,.homePage .titleCard .teamPanel,.homePage .unopenedReading{flex:none}
-.homePage .titleCard:is([data-title-layout='small'],[data-title-layout='narrow']) .titleActions .primaryLink{flex:1 0 100%}
-.homePage .titleCard[data-title-layout='medium'],.homePage .titleCard[data-title-layout='wide']{aspect-ratio:3/1}
-
-/* Title identity shares the existing cover, without clipping team/focus surfaces. */
-.homePage .titleCard{--mark-size:52px}
-.homePage .titleCard[data-title-layout='medium']{--mark-size:60px}
-.homePage .titleCard[data-title-layout='wide']{--mark-size:72px}
-.homePage .titleIdentity{align-items:flex-start}
-.homePage .titleIdentity .projectMark{box-sizing:border-box;width:var(--mark-size);height:var(--mark-size);border:3px solid var(--lc-surface)}
-.homePage .coverLayer + .titleContent .projectMark{position:relative;margin-top:calc(var(--mark-size) / -2 - 14px)}
-.homePage .titleIdentity h1{overflow-wrap:anywhere}
-.homePage .titleCard:is([data-title-layout='small'],[data-title-layout='narrow']) .titleIdentity{flex-direction:column;gap:6px}
-.homePage .titleActions a{display:inline-flex;align-items:center;justify-content:center;gap:6px;text-align:center;text-decoration:none;border:1px solid var(--lc-stroke-strong);border-radius:8px}
-.homePage .titleActions .primaryLink{background:var(--lc-primary);color:var(--lc-on-primary);border-color:transparent}
-.homePage .titleActions .secondaryLink{color:var(--lc-link);background:var(--lc-surface)}
 .homePage .composerHeading{display:flex;align-items:center;gap:10px;font-weight:650}
 .homePage .ventureComposer{margin-bottom:16px}
 .homePage .timelineAvatar{overflow:hidden;flex:none}
@@ -631,4 +586,8 @@
 .homePage .mediaAttachment{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 8px;border:1px solid var(--lc-stroke);border-radius:8px}
 .homePage .mediaAttachment span{flex:1 1 100px;overflow-wrap:anywhere;font-size:13px}
 .homePage .ventureComposer textarea{min-height:84px}
-.homePage .titleCard .teamActions a{min-height:44px}
+.homePage .composerRawActions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px}
+.homePage .composerRawActions button{width:auto;min-height:44px;white-space:normal}
+.homePage .composerMedia>p[role="status"]{padding:6px 8px;margin:0;font-size:13px}
+.homePage .timelineBody>article{max-width:80ch}
+
