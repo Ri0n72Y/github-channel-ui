@@ -3372,7 +3372,7 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.equal(init.method??'GET','GET');reads++
   return Response.json({state,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:state==='closed'?'closed':'open'},url:'https://github.com/sample/repo/issues/'+number},{headers:installedHeaders})
  })
- const open=async()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin,feed:await feedApi.getFeed('sample','repo',new AbortController().signal),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
+ const open=async()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin,feed:await feedApi.getFeed('sample','repo',1,new AbortController().signal),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update'}
  let app=await open()
  try{
