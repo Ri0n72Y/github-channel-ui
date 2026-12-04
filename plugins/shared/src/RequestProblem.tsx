@@ -10,7 +10,7 @@ export function readProblem(subject:string,detail:ProblemDetails):Problem{
   const {status,state,error,retryAfter,rateLimitReset}=detail
   const summary=status===429?'读取次数暂时受限，请在限制解除后重试'+subject+'。':
     status===401?'请登录 GitHub 后重新确认权限。':
-    status===403&&state==='account_installation_required'?'请安装 APP，授权 LabourChain 访问你的 GitHub 项目。':
+    status===403&&state==='account_installation_required'?'请安装 APP，授权 Geekathon 访问你的 GitHub 项目。':
     status===403&&state==='account_installation_suspended'?'个人 APP 安装已暂停，请恢复授权后重新确认权限。':
     (status===403||status===502||status===503)&&state==='account_installation_unknown'?'暂时无法确认个人 APP 授权，请重新确认权限。':
     status===403&&(state==='actor_changed'||state==='identity_unverified')?'当前账号身份无法确认，请重新确认权限。':
