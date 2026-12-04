@@ -47,7 +47,7 @@ export default function VentureComposerMedia({body,onChange,disabled,children}:{
    {nodes.map(node=><div key={node.start+':'+node.end} className={styles.mediaAttachment}>
     <SettingsActionIcon name={node.kind==='video'?'video':'image'}/><span>{node.kind==='video'?'视频':'图片'} · {shortName(node)}</span>
     <button type="button" disabled={disabled} onClick={()=>toggle(node.kind==='video'?'video':'image')}>替换</button>
-    <button type="button" disabled={disabled} onClick={()=>onChange(removeNode(body,node))} aria-label={'移除'+(node.kind==='video'?'视频':'图片')}><SettingsActionIcon name="trash"/></button>
+    <button type="button" disabled={disabled} onClick={()=>{if(!disabled){onChange(removeNode(body,node));trigger(node.kind==='video'?'video':'image')?.focus()}}} aria-label={'移除'+(node.kind==='video'?'视频':'图片')}><SettingsActionIcon name="trash"/></button>
    </div>)}
   </div>}
   <div id={id} hidden={!mode} className={styles.mediaPanel}>

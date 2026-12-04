@@ -3388,8 +3388,10 @@ test('registered Venture edit uses original author and version, media input and 
  const avatar='https://avatars.githubusercontent.com/u/123?v=4'
  const item=(id,authorId,body,updatedAt=t0)=>({id,body,author:'operator',...(authorId===undefined?{}:{authorId}),authorAvatarUrl:id===77?avatar:'https://evil.test/avatar.png',createdAt:t0,updatedAt,url:url+'#issuecomment-'+id})
  let actor=123,mode='stale',rows=[item(77,123,'Original\n\n'+image),item(78,999,'Other actor with same login'),item(79,123,'Independent comment'),item(80,undefined,'Unverified author')],posts=[],feedReads=0,late
+ const calls=[]
  const request=async(address,init={})=>{
   const u=new URL(address,'https://local.test')
+  calls.push([init.method??'GET',u.pathname,u.search])
   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
   assert.equal(u.pathname,'/api/repo-feed')
@@ -3403,8 +3405,8 @@ test('registered Venture edit uses original author and version, media input and 
   return Response.json({state:'edited',comment:updated})
  }
  const api=createRepoConfigApi(request),feedApi=createRepoHomeApi(request)
- const homeApi={...fixtureProjectApi,getFeed:feedApi.getFeed,getCapability:async()=>{throw Error('member capability irrelevant')}}
- const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const homeApi={...fixtureProjectApi,getHome:(...args)=>{calls.push('home');return fixtureProjectApi.getHome(...args)},getFeed:feedApi.getFeed,getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const issueApi={getSession:async()=>{calls.push('session');return true},getAppSession:async()=>{calls.push('app session');return appSession(true,actor)},verify:async(o,r)=>{calls.push('verify');return {...verifiedRepo(o,r),user:{id:actor,login:'operator'}}}}
  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update-edit',issue:12,commentId:77}
  const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
  let app=await open()
@@ -3413,6 +3415,83 @@ test('registered Venture edit uses original author and version, media input and 
  const editor=()=>app.host.querySelector('form[aria-label="编辑动态 77"]')
  const submit=()=>act(async()=>editor().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  const click=(root,label)=>act(async()=>buttonWith(root,label).click())
+ // Exercise both actual registered composer forms, preserving their raw
+ // stored body contract independently of the attachment presentation.
+ async function exerciseMedia(form){
+  const body=()=>form.querySelector('textarea'),urlField=()=>form.querySelector('input')
+  const tool=kind=>form.querySelector('button[aria-label="'+kind+'工具"]')
+  const attachments=()=>form.querySelector('[aria-label="已添加的媒体"]')
+  const typeUrl=value=>act(async()=>input(urlField(),value))
+  const openTool=kind=>act(async()=>tool(kind).click())
+  const submitMedia=kind=>click(form,'添加'+kind+'链接')
+  const oldBody=body().value,base='Before\n\nAfter',first='https://cdn.example.test/first.png',second='https://cdn.example.test/second.png',movie='https://cdn.example.test/one.mp4',movie2='https://cdn.example.test/two.webm'
+  const mark=url=>'![图片]('+url+')',movieMark=url=>'@[video]('+url+')'
+  const oldConfirm=window.confirm
+  const snapshot=calls.length,oldPosts=posts.length,oldReads=feedReads
+  try{
+   await act(async()=>input(body(),base))
+   assert.equal(urlField(),null);assert.equal(attachments(),null)
+   await openTool('图片');assert.equal(document.activeElement,urlField())
+   await typeUrl(first)
+   await openTool('图片');assert.equal(urlField(),null);assert.equal(document.activeElement,tool('图片'));assert.equal(body().value,base)
+   await openTool('图片');assert.equal(urlField().value,first)
+   await openTool('视频');await typeUrl(movie)
+   await openTool('图片');assert.equal(urlField().value,first)
+   await submitMedia('图片')
+   const firstBody=base+'\n\n'+mark(first)
+   assert.equal(body().value,firstBody);assert.equal(urlField(),null);assert.match(attachments().textContent,/first\.png/)
+   assert.equal(document.activeElement,tool('图片'))
+   await click(attachments(),'替换');await typeUrl(second)
+   let confirmations=[]
+   window.confirm=message=>{confirmations.push(message);return false}
+   await submitMedia('图片');assert.equal(confirmations.length,1);assert.match(confirmations[0],/替换.*图片/)
+   assert.equal(body().value,firstBody);assert.equal(urlField().value,second)
+   window.confirm=()=>true
+   await typeUrl('http://cdn.example.test/invalid.png');await submitMedia('图片')
+   assert.equal(body().value,firstBody);assert.match(form.querySelector('[role="alert"]').textContent,/HTTPS/)
+   await typeUrl('https://mini-tools.uk/upload?lang=zh-CN');await submitMedia('图片')
+   assert.equal(body().value,firstBody);assert.match(form.querySelector('[role="alert"]').textContent,/图片直链/)
+   await typeUrl(second);await submitMedia('图片')
+   const secondBody=base+'\n\n'+mark(second)
+   assert.equal(body().value,secondBody);assert.match(attachments().textContent,/second\.png/)
+   assert.equal(urlField(),null)
+   // A valid replacement inside an unclosed code fence must not delete
+   // the original media or mutate even one byte of the remaining body.
+   const fenced=secondBody+'\n\n~~~\nexample'
+   await act(async()=>input(body(),fenced))
+   await click(attachments(),'替换');await typeUrl(first);await submitMedia('图片')
+   assert.equal(body().value,fenced);assert.match(form.querySelector('[role="alert"]').textContent,/代码块/)
+   await click(form,'放弃链接');assert.equal(body().value,fenced);assert.equal(urlField(),null)
+   await openTool('图片');assert.equal(urlField().value,'');await click(form,'放弃链接')
+   await act(async()=>input(body(),secondBody))
+   await openTool('视频');assert.equal(urlField().value,movie)
+   window.confirm=()=>false;await submitMedia('视频');assert.equal(body().value,secondBody)
+   window.confirm=()=>true;await submitMedia('视频')
+   const videoBody=base+'\n\n'+movieMark(movie)
+   assert.equal(body().value,videoBody);assert.equal(urlField(),null);assert.match(attachments().textContent,/one\.mp4/)
+   await openTool('图片');await typeUrl(first);await submitMedia('图片')
+   assert.equal(body().value,videoBody);assert.match(form.querySelector('[role="alert"]').textContent,/不能同时/)
+   await click(form,'放弃链接')
+   await click(attachments(),'替换');await typeUrl(movie2)
+   confirmations=[];window.confirm=message=>{confirmations.push(message);return false}
+   await submitMedia('视频');assert.equal(confirmations.length,1);assert.match(confirmations[0],/替换.*视频/);assert.equal(body().value,videoBody)
+   window.confirm=()=>true;await submitMedia('视频')
+   assert.equal(body().value,base+'\n\n'+movieMark(movie2));assert.match(attachments().textContent,/two\.webm/)
+   await act(async()=>attachments().querySelector('button[aria-label="移除视频"]').focus())
+   await click(attachments(),'移除视频')
+   assert.equal(body().value,base+'\n\n');assert.equal(attachments(),null);assert.equal(document.activeElement,tool('视频'))
+   await openTool('图片');await typeUrl(first);await submitMedia('图片')
+   await click(attachments(),'移除图片')
+   assert.equal(body().value,base+'\n\n');assert.equal(attachments(),null);assert.equal(document.activeElement,tool('图片'))
+   await openTool('视频');await typeUrl(movie2)
+   await act(async()=>urlField().dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+   assert.equal(urlField(),null);assert.equal(document.activeElement,tool('视频'))
+   await openTool('视频');assert.equal(urlField().value,'');await click(form,'放弃链接')
+   await act(async()=>input(body(),oldBody));await flush()
+   assert.equal(calls.length,snapshot,'media draft operations must not call any business port')
+   assert.equal(feedReads,oldReads);assert.equal(posts.length,oldPosts)
+  }finally{window.confirm=oldConfirm}
+ }
  try{
   await flush()
   const menu=id=>card(id).querySelector('button[aria-label="动态操作"]')
@@ -3423,6 +3502,7 @@ test('registered Venture edit uses original author and version, media input and 
   await act(async()=>img.dispatchEvent(new Event('error')));assert.equal(card(77).querySelector('img[src="'+avatar+'"]'),null)
   assert.equal(app.host.querySelector('#venture-update-content').placeholder,'分享项目进展、想法或成果…')
   const reads=feedReads
+  await exerciseMedia(app.host.querySelector('#venture-update-content').closest('form'))
   await act(async()=>menu(77).click());assert.equal(menu(77).getAttribute('aria-expanded'),'true')
   assert.equal(document.activeElement,buttonWith(card(77),'编辑动态'))
   await act(async()=>document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
@@ -3430,6 +3510,8 @@ test('registered Venture edit uses original author and version, media input and 
   await openEdit(77);assert.equal(feedReads,reads)
   const area=()=>editor().querySelector('textarea'),save=()=>editor().querySelector('button[type="submit"]')
   assert.equal(area().value,rows[0].body);assert.equal(document.activeElement,area())
+  await exerciseMedia(editor())
+  assert.equal(area().value,rows[0].body);assert.equal(app.host.querySelector('#venture-update-content').value,'')
   await act(async()=>input(area(),rows[0].body+'\n'+video));assert.equal(save().disabled,true);await submit();assert.equal(posts.length,0)
   await act(async()=>input(area(),rows[0].body))
   assert.equal(editor().querySelector('input'),null)
@@ -3477,12 +3559,14 @@ test('registered home keeps confirmed publication source through failed persiste
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck,putWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  let actor=123,posts=0,creationWait=null
+ const storedBody='confirmed text\n\n![图片](https://cdn.example.test/published.png)'
  const source='https://github.com/sample/repo/issues/12',commentUrl=source+'#issuecomment-77'
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
   if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
   assert.equal(u.pathname,'/api/repo-feed');posts++;const payload=JSON.parse(init.body)
+  assert.equal(payload.content,storedBody)
   return Response.json({state:'published',comment:{id:77,body:payload.content,author:'operator',createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z',url:commentUrl}})
  })
  const branchKey='labourchain:display-branch:sample/repo',previousBranch=localStorage.getItem(branchKey),branches=[]
@@ -3495,6 +3579,11 @@ test('registered home keeps confirmed publication source through failed persiste
  const proto=Object.getPrototypeOf(window.sessionStorage),original=proto.setItem
  try{
   await flush();assert.equal(branches.at(-1),'develop');await act(async()=>input(app.host.querySelector('textarea'),'confirmed text'))
+  const form=app.host.querySelector('#venture-update-content').closest('form')
+  await act(async()=>form.querySelector('button[aria-label="图片工具"]').click())
+  await act(async()=>input(form.querySelector('input'),'https://cdn.example.test/published.png'))
+  await act(async()=>buttonWith(form,'添加图片链接').click())
+  assert.equal(posts,0);assert.match(form.querySelector('[aria-label="已添加的媒体"]').textContent,/published\.png/)
   let writes=0
   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
   try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
