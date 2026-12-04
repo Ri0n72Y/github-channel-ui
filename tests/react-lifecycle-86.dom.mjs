@@ -574,7 +574,7 @@ test('Config combined form save retains all fields; definitive rejection and mai
  }finally{window.confirm=confirm;await readback.app.close()}
 })
 
-async function memberJourney(write,read){
+async function memberJourney(write,read,currentActor=()=>12){
  const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
  const requests=[]
  const api=createRepoHomeApi(async(address,init={})=>{
@@ -588,14 +588,14 @@ async function memberJourney(write,read){
   if(entry.path==='/api/repo-member-register'&&entry.method==='POST')return write(entry)
   throw Error('Unexpected member HTTP request')
  })
- const app=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api,configApi:{getSessionActor:async()=>12,getAppSession:async()=>appSession(true,12)}})
- return {app,requests,posts:()=>requests.filter(x=>x.method==='POST'),verify:()=>{
+ const app=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api,configApi:{getSessionActor:async()=>currentActor(),getAppSession:async()=>appSession(true,currentActor())}})
+ return {app,requests,posts:()=>requests.filter(x=>x.method==='POST'),verify:(member={name:'Alice'})=>{
   for(const request of requests){
    assert.equal(request.credentials,'same-origin')
    if(request.method==='GET'){assert.equal(request.path,'/api/repo-member-permission')
     assert.deepEqual(request.query,{owner:'sample',repo:'repo'})}
    else{assert.equal(request.method,'POST');assert.equal(request.path,'/api/repo-member-register')
-    assert.equal(request.write,'1');assert.deepEqual(request.body,{owner:'sample',repo:'repo',branch:'main',actorId:12,member:{name:'Alice'}})}
+    assert.equal(request.write,'1');assert.deepEqual(request.body,{owner:'sample',repo:'repo',branch:'main',actorId:12,member})}
   }
  }}
 }
@@ -774,17 +774,16 @@ test('root RepoPanel: URL target is required, anonymous read works, OAuth write 
 
 
 test('Member validation opens the invalid field, links its error and preserves edits without a write',async()=>{
- let writes=0
+ let writes=0,checks=0
  const api={
-  getCapability:async()=>({user:{login:'operator',id:1},mode:'pr',branch:'main'}),
+  getCapability:async()=>{checks++;return {user:{login:'operator',id:1},mode:'pr',branch:'main'}},
   register:async()=>{writes++;throw Error('invalid form must not write')},
  }
  const app=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api})
  try{
-  const form=app.host.querySelector('form')
+  const initialChecks=checks,form=app.host.querySelector('form')
   const name=form.querySelector('input[required]')
   const avatar=form.querySelector('input[type="url"]')
-  const details=avatar.closest('details')
   const submit=()=>act(async()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
   const errorFor=field=>{
    assert.equal(field.getAttribute('aria-invalid'),'true')
@@ -792,7 +791,8 @@ test('Member validation opens the invalid field, links its error and preserves e
    assert.ok(error&&error.textContent.trim(),'invalid field exposes its associated error')
    return error.textContent
   }
-  assert.equal(details.open,false)
+  assert.equal(form.querySelectorAll('fieldset input').length,0)
+  const imageHost=form.querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]');assert.equal(imageHost.target,'_blank');assert.ok(imageHost.relList.contains('noopener'))
   assert.match(form.textContent,/姓名、照片和外部链接将公开展示.*取得相关成员的同意/)
   await submit()
   assert.equal(document.activeElement,name)
@@ -800,7 +800,6 @@ test('Member validation opens the invalid field, links its error and preserves e
   await act(async()=>input(name,'Alice'))
   await act(async()=>input(avatar,'http://example.com/old.png'))
   await submit()
-  assert.equal(details.open,true)
   assert.equal(document.activeElement,avatar)
   assert.match(errorFor(avatar),/HTTPS/)
   await act(async()=>input(avatar,'http://example.com/new.png'))
@@ -808,22 +807,39 @@ test('Member validation opens the invalid field, links its error and preserves e
   await act(async()=>input(avatar,'https://example.com/new.png'))
   assert.equal(avatar.getAttribute('aria-invalid'),'false')
   assert.equal(avatar.hasAttribute('aria-describedby'),false)
+  assert.equal(form.querySelector('img'),null)
+  await act(async()=>buttonWith(form,'预览头像').click())
+  assert.equal(form.querySelector('img').getAttribute('src'),'https://example.com/new.png')
+  await act(async()=>form.querySelector('img').dispatchEvent(new Event('error')))
+  assert.equal(form.querySelector('img'),null)
+  const add=buttonWith(form,'添加个人链接')
+  await act(async()=>add.click());assert.equal(form.querySelectorAll('fieldset input[type="url"]').length,1)
+  assert.equal(document.activeElement,form.querySelector('fieldset input'))
+  await act(async()=>add.click());await act(async()=>add.click());assert.equal(add.disabled,true)
   const links=[...form.querySelectorAll('fieldset input[type="url"]')]
   assert.equal(links.length,3)
   const last=links.at(-1)
   const label=last.closest('label').parentElement.querySelector('input:not([type="url"])')
   assert.ok(label)
   await act(async()=>input(label,'Website'))
-  await act(async()=>input(last,'javascript:alert(1)'))
-  details.open=false
   await submit()
-  assert.equal(details.open,true)
+  assert.equal(document.activeElement,last);assert.match(errorFor(last),/HTTPS/)
+  await act(async()=>input(last,'https://example.com'))
+  await act(async()=>input(label,''))
+  await submit()
+  assert.equal(document.activeElement,label);assert.match(errorFor(label),/链接名称/)
+  await act(async()=>input(label,'Website'))
+  await act(async()=>input(last,'javascript:alert(1)'))
+  await submit()
   assert.equal(document.activeElement,last)
   assert.match(errorFor(last),/HTTPS/)
   await act(async()=>input(last,'https://example.com'))
   assert.equal(last.getAttribute('aria-invalid'),'false')
-  assert.equal(name.value,'Alice')
-  assert.equal(writes,0)
+  await act(async()=>form.querySelector('button[aria-label="移除个人链接 2"]').click())
+  assert.equal(form.querySelectorAll('fieldset input[type="url"]').length,2);assert.equal(add.disabled,false);assert.equal(document.activeElement,add)
+  assert.equal(form.querySelectorAll('fieldset input[type="url"]')[1].value,'https://example.com')
+  assert.equal(name.value,'Alice');assert.equal(avatar.value,'https://example.com/new.png')
+  assert.equal(writes,0);assert.equal(checks,initialChecks)
  }finally{await app.close()}
 })
 
@@ -832,18 +848,23 @@ test('Member pending PR prioritizes the exact external GitHub link with accessib
  let writes=0
  const api={
   getCapability:async()=>({user:{login:'operator',id:1},mode:'pr',branch:'main'}),
-  register:async()=>{writes++;return {status:'pending_pr',
+  register:async(_owner,_repo,_branch,member)=>{writes++;assert.deepEqual(member,{name:'Alice',links:[{label:'Home',url:'https://example.com'},{label:'Work',url:'https://example.org'}]});return {status:'pending_pr',
    url:'https://github.com/sample/repo/pull/17',sha:'a'.repeat(40),requestedBy:'operator'}},
  }
  const app=await mount('/sample/repo/members/register','/:owner/:repo/members/register',Member,{api})
  try{
   const field=app.host.querySelector('input[required]')
   assert.ok(field)
-  assert.equal(app.host.querySelector('input[type="url"]').closest('details').open,false)
+  assert.equal(app.host.querySelectorAll('fieldset input').length,0)
   const fields=[...app.host.querySelectorAll('form input, form textarea')]
-  assert.deepEqual(fields.map(el=>el.getAttribute('maxlength')),['60','39','40','280',null,'24',null,'24',null,'24',null])
-  assert.equal(fields[0],field)
+  assert.deepEqual(fields.map(el=>el.getAttribute('maxlength')),[null,'60','39','40','280'])
+  assert.equal(fields[1],field)
   await act(async()=>input(field,'Alice'))
+  const form=app.host.querySelector('form'),add=buttonWith(form,'添加个人链接')
+  await act(async()=>add.click());await act(async()=>add.click());await act(async()=>add.click())
+  const rows=[...form.querySelectorAll('fieldset input')]
+  await act(async()=>input(rows[0],'Home'));await act(async()=>input(rows[1],'https://example.com'))
+  await act(async()=>input(rows[4],'Work'));await act(async()=>input(rows[5],'https://example.org'))
   await act(async()=>app.host.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
   await flush()
   assert.equal(writes,1)
@@ -2673,17 +2694,41 @@ test('publication rejects a late pre-logout permission read and rechecks on sess
 test('committed member result remains independent of the README display preference',async()=>{
  const key='labourchain:display-branch:sample/repo',previous=localStorage.getItem(key)
  let app
+ const all=[{label:'Home',url:'https://example.com'},{label:'Work',url:'https://example.org'},{label:'Profile',url:'https://example.net'}]
  try{
   localStorage.setItem(key,'feature/docs')
-  const j=await memberJourney(()=>memberSuccess('a'.repeat(40)))
-  app=j.app
-  await act(async()=>input(app.host.querySelector('input[required]'),'Alice'))
-  await act(async()=>formSubmit(app.host));await flush()
-  const result=app.host.querySelector('section[role="status"]')
-  assert.match(result.textContent,/成员资料已提交/)
-  assert.doesNotMatch(result.textContent,/本机展示分支切换为 main/)
-  assert.equal(localStorage.getItem(key),'feature/docs')
-  assert.equal(j.posts().length,1);j.verify()
+  for(const count of [0,1,3]){
+   window.sessionStorage.clear()
+   const j=await memberJourney(()=>memberSuccess('a'.repeat(40)))
+   app=j.app
+   const form=app.host.querySelector('form'),before=j.requests.length
+   const add=buttonWith(form,'添加个人链接')
+   const fields=()=>[...form.querySelectorAll('fieldset input')]
+   await act(async()=>input(form.querySelector('input[required]'),'Alice'))
+   if(count){
+    for(let i=0;i<3;i++)await act(async()=>add.click())
+    for(const [i,link] of all.entries()){
+     await act(async()=>input(fields()[2*i],link.label))
+     await act(async()=>input(fields()[2*i+1],link.url))
+    }
+    if(count===1){
+     await act(async()=>form.querySelector('button[aria-label="移除个人链接 2"]').click())
+     assert.deepEqual(fields().map(f=>f.value),[all[0].label,all[0].url,all[2].label,all[2].url])
+     await act(async()=>form.querySelector('button[aria-label="移除个人链接 1"]').click())
+     assert.deepEqual(fields().map(f=>f.value),[all[2].label,all[2].url])
+     await act(async()=>add.click()) // an empty row must not enter the payload
+    }
+   }
+   assert.equal(j.requests.length,before,'draft controls must not call business ports')
+   await act(async()=>formSubmit(app.host));await flush()
+   const result=app.host.querySelector('section[role="status"]')
+   assert.match(result.textContent,/成员资料已提交/)
+   assert.doesNotMatch(result.textContent,/本机展示分支切换为 main/)
+   assert.equal(localStorage.getItem(key),'feature/docs')
+   assert.equal(j.posts().length,1)
+   j.verify({name:'Alice',...(count?{links:count===1?[all[2]]:all}:{})})
+   await app.close();app=null
+  }
  }finally{
   await app?.close()
   if(previous===null)localStorage.removeItem(key);else localStorage.setItem(key,previous)
@@ -2960,23 +3005,42 @@ test('L01 Issue definitive permission denial closes tools; in-flight session cha
 })
 
 test('L01 member permission denial preserves read-only fields and requires manual fresh capability',async()=>{
- let limited=true
- const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}),()=>limited?Response.json({error:'controlled member throttle'},{status:429}):Response.json({user:{login:'operator',id:12},branch:'main',protected:false,mode:'commit'}))
+ let limited=true,actor=12
+ const j=await memberJourney(()=>Response.json({error:'permission revoked',state:'rejected',outcomeUnknown:false},{status:403}),()=>limited?Response.json({error:'controlled member throttle'},{status:429}):Response.json({user:{login:'operator',id:actor},branch:'main',protected:false,mode:'commit'}),()=>actor)
  const {app}=j
+ const avatar='https://example.com/draft.png',links=[{label:'Portfolio',url:'https://example.org/portfolio'},{label:'Social',url:'https://example.net/social'}]
+ const form=()=>app.host.querySelector('form'),avatarField=()=>form().querySelector('input[type="url"]'),linkFields=()=>[...form().querySelectorAll('fieldset input')]
+ const assertDraft=()=>{assert.equal(form().querySelector('input[required]').value,'Alice');assert.equal(avatarField().value,avatar);assert.deepEqual(linkFields().map(x=>x.value),links.flatMap(x=>[x.label,x.url]))}
  try{
   assert.equal(app.host.querySelector('form'),null)
   assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled member throttle/)
   assert.equal(j.posts().length,0)
   limited=false;await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
-  await act(async()=>input(app.host.querySelector('input[required]'),'Alice'))
+  const before=j.requests.length
+  await act(async()=>input(form().querySelector('input[required]'),'Alice'))
+  await act(async()=>input(avatarField(),avatar));assert.equal(form().querySelector('img'),null)
+  await act(async()=>buttonWith(form(),'预览头像').click());assert.equal(form().querySelector('img').getAttribute('src'),avatar)
+  for(const [i,link] of links.entries()){
+   await act(async()=>buttonWith(form(),'添加个人链接').click())
+   await act(async()=>input(linkFields()[i*2],link.label));await act(async()=>input(linkFields()[i*2+1],link.url))
+  }
+  assert.equal(j.requests.length,before)
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(app.host.querySelector('form'),null)
-  assert.match(app.host.querySelector('[aria-label="保留的成员草稿"]').textContent,/Alice/)
+  const retained=app.host.querySelector('[aria-label="保留的成员草稿"]').textContent
+  for(const value of ['Alice',avatar,...links.flatMap(x=>[x.label,x.url])])assert.ok(retained.includes(value))
   assert.match(app.host.querySelector('[role="alert"] > p').textContent,/提交成员资料未完成.*权限/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/permission revoked/)
   await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
-  assert.equal(app.host.querySelector('input[required]').value,'Alice')
+  assertDraft();assert.equal(j.posts().length,1)
+  j.verify({name:'Alice',avatarUrl:avatar,links})
+  await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assertDraft();assert.equal(form().querySelector('img'),null,'session recheck must not restore preview authorization')
+  await act(async()=>buttonWith(form(),'预览头像').click());assert.equal(form().querySelector('img').getAttribute('src'),avatar)
+  actor=13;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(form().querySelector('input[required]').value,'')
+  assert.equal(avatarField().value,'');assert.equal(linkFields().length,0);assert.equal(form().querySelector('img'),null)
   assert.equal(j.posts().length,1)
  }finally{await app.close()}
 })
