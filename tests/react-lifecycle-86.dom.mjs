@@ -3417,19 +3417,30 @@ test('registered Venture edit uses original author and version, media input and 
  const click=(root,label)=>act(async()=>buttonWith(root,label).click())
  // Exercise both actual registered composer forms, preserving their raw
  // stored body contract independently of the attachment presentation.
- async function exerciseMedia(form){
+ async function exerciseMedia(form,keepRaw=false){
   const body=()=>form.querySelector('textarea'),urlField=()=>form.querySelector('input')
   const tool=kind=>form.querySelector('button[aria-label="'+kind+'工具"]')
   const attachments=()=>form.querySelector('[aria-label="已添加的媒体"]')
   const typeUrl=value=>act(async()=>input(urlField(),value))
   const openTool=kind=>act(async()=>tool(kind).click())
   const submitMedia=kind=>click(form,'添加'+kind+'链接')
-  const oldBody=body().value,base='Before\n\nAfter',first='https://cdn.example.test/first.png',second='https://cdn.example.test/second.png',movie='https://cdn.example.test/one.mp4',movie2='https://cdn.example.test/two.webm'
+  const initialVisible=body().value
+  const base='Before\n\nAfter',first='https://cdn.example.test/first.png',second='https://cdn.example.test/second.png',movie='https://cdn.example.test/one.mp4',movie2='https://cdn.example.test/two.webm'
   const mark=url=>'![图片]('+url+')',movieMark=url=>'@[video]('+url+')'
   const oldConfirm=window.confirm
   const snapshot=calls.length,oldPosts=posts.length,oldReads=feedReads
   try{
+   await click(form,'编辑原文')
+   const oldBody=body().value
+   assert.equal(initialVisible,keepRaw?'Original\n':'')
+   assert.equal(oldBody,keepRaw?'Original\n\n'+image:'')
+   await click(form,'返回正文')
+   assert.equal(body().value,initialVisible)
+   // Clear the original attachment explicitly in raw mode before the shared
+   // add/replace sequence, rather than silently deleting it by editing text.
+   await click(form,'编辑原文')
    await act(async()=>input(body(),base))
+   await click(form,'返回正文')
    assert.equal(urlField(),null);assert.equal(attachments(),null)
    await openTool('图片');assert.equal(document.activeElement,urlField())
    await typeUrl(first)
@@ -3439,8 +3450,31 @@ test('registered Venture edit uses original author and version, media input and 
    await openTool('图片');assert.equal(urlField().value,first)
    await submitMedia('图片')
    const firstBody=base+'\n\n'+mark(first)
-   assert.equal(body().value,firstBody);assert.equal(urlField(),null);assert.match(attachments().textContent,/first\.png/)
+   assert.equal(body().value,base+'\n');assert.equal(urlField(),null);assert.match(attachments().textContent,/first\.png/)
    assert.equal(document.activeElement,tool('图片'))
+   // A projected text edit changes only the visible text; the raw marker and
+   // its exact separator remain. Check both view round trips without writing.
+   await act(async()=>input(body(),base+'\nMore\n'))
+   await click(form,'编辑原文')
+   assert.equal(body().value,base+'\nMore\n\n'+mark(first))
+   await click(form,'返回正文')
+   assert.equal(body().value,base+'\nMore\n')
+   await act(async()=>input(body(),base+'\n'))
+   await click(form,'编辑原文')
+   assert.equal(body().value,firstBody)
+   await click(form,'返回正文')
+   await act(async()=>input(body(),'~~~\n'+base+'\n'))
+   assert.equal(body().value,'~~~\n'+firstBody);assert.match(form.textContent,/请在原文中核对媒体标记/)
+   await act(async()=>input(body(),firstBody))
+   await click(form,'返回正文');assert.equal(body().value,base+'\n')
+   await click(form,'编辑原文')
+   // Inline/mid-body media must fall back to the original, unmodified text.
+   const inline='Before '+mark(first)+' after\n~~~\n'+mark(second)+'\n~~~'
+   await act(async()=>input(body(),inline))
+   assert.equal(body().value,inline);assert.match(form.textContent,/需要原文编辑/)
+   await act(async()=>input(body(),firstBody))
+   await click(form,'返回正文');assert.equal(body().value,base+'\n')
+   await click(form,'编辑原文');assert.equal(body().value,firstBody)
    await click(attachments(),'替换');await typeUrl(second)
    let confirmations=[]
    window.confirm=message=>{confirmations.push(message);return false}
@@ -3488,6 +3522,7 @@ test('registered Venture edit uses original author and version, media input and 
    assert.equal(urlField(),null);assert.equal(document.activeElement,tool('视频'))
    await openTool('视频');assert.equal(urlField().value,'');await click(form,'放弃链接')
    await act(async()=>input(body(),oldBody));await flush()
+   if(!keepRaw)await click(form,'返回正文')
    assert.equal(calls.length,snapshot,'media draft operations must not call any business port')
    assert.equal(feedReads,oldReads);assert.equal(posts.length,oldPosts)
   }finally{window.confirm=oldConfirm}
@@ -3509,8 +3544,8 @@ test('registered Venture edit uses original author and version, media input and 
   assert.equal(menu(77).getAttribute('aria-expanded'),'false');assert.equal(document.activeElement,menu(77))
   await openEdit(77);assert.equal(feedReads,reads)
   const area=()=>editor().querySelector('textarea'),save=()=>editor().querySelector('button[type="submit"]')
-  assert.equal(area().value,rows[0].body);assert.equal(document.activeElement,area())
-  await exerciseMedia(editor())
+  assert.equal(area().value,'Original\n');assert.equal(document.activeElement,area())
+  await exerciseMedia(editor(),true)
   assert.equal(area().value,rows[0].body);assert.equal(app.host.querySelector('#venture-update-content').value,'')
   await act(async()=>input(area(),rows[0].body+'\n'+video));assert.equal(save().disabled,true);await submit();assert.equal(posts.length,0)
   await act(async()=>input(area(),rows[0].body))
@@ -3530,7 +3565,8 @@ test('registered Venture edit uses original author and version, media input and 
   const edited=area().value;assert.match(edited,/Original/);assert.ok(edited.includes(video));assert.ok(!edited.includes(image))
   assert.equal(editor().querySelector('input'),null);assert.equal(document.activeElement,videoTool())
   assert.ok(editor().querySelector('button[aria-label="移除视频"]'));assert.equal(feedReads,reads);assert.equal(posts.length,0)
-  await submit();await flush();assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
+  await click(editor(),'返回正文');assert.equal(area().value,'Original\n')
+  await submit();await flush();await click(editor(),'编辑原文');assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
   rows=rows.map(x=>x.id===77?item(77,123,'External version',t1):x)
   await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
   assert.equal(area().value,edited);assert.equal(save().disabled,true)
@@ -3583,7 +3619,7 @@ test('registered home keeps confirmed publication source through failed persiste
   await act(async()=>form.querySelector('button[aria-label="图片工具"]').click())
   await act(async()=>input(form.querySelector('input'),'https://cdn.example.test/published.png'))
   await act(async()=>buttonWith(form,'添加图片链接').click())
-  assert.equal(posts,0);assert.match(form.querySelector('[aria-label="已添加的媒体"]').textContent,/published\.png/)
+  assert.equal(posts,0);assert.equal(form.querySelector('textarea').value,'confirmed text\n');assert.match(form.querySelector('[aria-label="已添加的媒体"]').textContent,/published\.png/)
   let writes=0
   proto.setItem=function(...args){if(++writes===2)throw Error('storage failed');return original.apply(this,args)}
   try{await act(async()=>formSubmit(app.host));await flush()}finally{proto.setItem=original}
