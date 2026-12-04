@@ -207,7 +207,7 @@ function CreationEntry({api,fixture=false}:Props){
       if(topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.topic===route.topic&&readWriteCheck(s)?.state==='pending')){setError('上次参与结果尚未确认，请返回活动核查原操作。');return}
       const proof=await api.activity.preview(intent,abort.signal)
       if(!current())return
-      if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并参与活动「'+readmeFields(snapshot.readme).title+'」，并开通项目互动与主页动态（创建运营讨论、锁定并提交项目配置）？'))return
+      if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并参与活动「'+readmeFields(snapshot.readme).title+'」，并开通项目互动与主页动态（创建运营讨论、锁定并提交项目配置）？ 首次开通会将本人作为项目管理者加入团队，GitHub 用户名和角色公开展示。'))return
       if(!current())return
       beginWriteCheck(scope);started=true;setPhase('创建公开项目')
       const created=await api.activity.create(intent,proof,abort.signal)
@@ -296,7 +296,7 @@ function CreationEntry({api,fixture=false}:Props){
       beginWriteCheck(scope,record);initial=record
       if(!current())return
       setPhase('开通项目互动与主页动态')
-      const next=await api.interaction.initialize(scope.owner,scope.repo,operation,imported.importId,undefined,signal,{...context,expectedRepoId:receipt.id,autoFresh:true})
+      const next=await api.interaction.initialize(scope.owner,scope.repo,operation,imported.importId,undefined,signal,{...context,expectedRepoId:receipt.id,autoFresh:true,confirmInitialMemberPublic:true})
       if(!current())return
       const verified=next.state==='sync_pending'&&!!next.activation
       const recordNext:WriteCheck={...record,state:verified?'confirmed':next.state==='awaiting_pr_merge'?'pending_pr':'pending',

@@ -1064,7 +1064,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    }
    assert.equal(method,'POST');actions.push('initialize');const p=JSON.parse(init.body),ledger=readWriteCheck(initScope)
    assert.match(p.operation,/^[a-f\d-]{36}$/i)
-   assert.deepEqual(p,{action:'initialize',owner:'member',repo:'demo',actorId:42,branch:'develop',expectedHeadSha:initHead,expectedFileSha:null,expectedRepoId:77,autoFresh:true,confirmed:true,operation:ledger.operation,importId})
+   assert.deepEqual(p,{action:'initialize',owner:'member',repo:'demo',actorId:42,branch:'develop',expectedHeadSha:initHead,expectedFileSha:null,expectedRepoId:77,autoFresh:true,confirmInitialMemberPublic:true,confirmed:true,operation:ledger.operation,importId})
    assert.deepEqual(ledger,{state:'pending',operation:p.operation,defaultBranch:'develop',repositoryId:77})
    if(mode==='init-denied')return Response.json({state:'permission_denied',error:'permission changed',outcomeUnknown:false},{status:403})
    if(mode==='init-unknown')throw Error('lost initialization response')
@@ -1159,7 +1159,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
   }
   await reset();mode='success';await open();await fill()
-  window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
+  window.confirm=message=>{confirmations++;assert.match(message,/本人作为项目管理者加入团队，GitHub 用户名和角色公开展示/);return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
   window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic',...fullChain]);assert.equal(confirmations,2);assert.equal(readWriteCheck(initScope).state,'confirmed');assert.equal(readWriteCheck(initScope).repositoryId,77)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')

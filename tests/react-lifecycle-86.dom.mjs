@@ -3385,9 +3385,10 @@ test('Venture original-operation no-number check preserves lock until independen
  const j=await configJourney({read:entry=>Response.json({...snapshot,...(entry.query.view==='import'?{importPreview:{data:{team:[]},importId:'c'.repeat(64),source:'main'}}:{})}),write:entry=>Response.json({state:'operation_not_found',operation,outcomeUnknown:true})})
  try{
   await act(async()=>buttonWith(j.app.host,'读取开通核查资料').click());await flush()
+  assert.match(j.app.host.textContent,/作为项目管理者加入团队，用户名和角色公开展示/)
   await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
   assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.action,'check_initialize')
-  assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined)
+  assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined);assert.equal(j.posts()[0].body.confirmInitialMemberPublic,undefined)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',operation,defaultBranch:'main'})
   const query='https://github.com/sample/repo/issues?q='+encodeURIComponent('is:issue '+operation)
   assert.ok(j.app.host.querySelector('a[href="'+query+'"]'))
@@ -3397,6 +3398,31 @@ test('Venture original-operation no-number check preserves lock until independen
   assert.equal(readWriteCheck(scope),null);assert.equal(j.posts().length,1)
   assert.equal(buttonWith(j.app.host,'确认开通'),undefined)
  }finally{window.confirm=()=>true;await j.app.close()}
+})
+test('Venture manual opening and original resume bind public member intent to the single explicit confirmation',async()=>{
+ const snapshot={...configSnapshot(),state:'config_missing',fileSha:null,configText:null,config:undefined,plan:null,capability:{...configSnapshot().capability,canInitialize:true}}
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+ const {putWriteCheck,readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-init'}
+ for(const resume of [false,true]){
+  window.sessionStorage.clear()
+  if(resume)putWriteCheck(scope,{state:'pending',operation,defaultBranch:'main',issueNumber:22})
+  const j=await configJourney({read:entry=>Response.json({...snapshot,...(entry.query.view==='import'?{importPreview:{data:{team:[]},importId:'c'.repeat(64),source:'main'}}:{})}),write:()=>Response.json({state:'confirmation_required',error:'请重新读取并确认公开',outcomeUnknown:false},{status:400})})
+  try{
+   await act(async()=>buttonWith(j.app.host,resume?'读取开通核查资料':'开通项目互动').click());await flush()
+   const submit=()=>buttonWith(j.app.host,resume?'继续开通项目互动':'确认开通')
+   let confirmations=0
+   window.confirm=message=>{confirmations++;assert.match(message,/公开本人的 GitHub 用户名及项目管理者角色/);return false}
+   await act(async()=>submit().click());assert.equal(j.posts().length,0)
+   window.confirm=()=>{confirmations++;return true}
+   await act(async()=>submit().click());await flush()
+   assert.equal(confirmations,2);assert.equal(j.posts().length,1)
+   const body=j.posts()[0].body;assert.equal(body.confirmInitialMemberPublic,true);assert.equal(body.action,resume?'resume_initialize':'initialize')
+   assert.equal(body.issueNumber,resume?22:undefined)
+   if(resume){assert.equal(body.operation,operation);assert.equal(readWriteCheck(scope).operation,operation)}
+   else assert.equal(readWriteCheck(scope),null)
+  }finally{window.confirm=()=>true;await j.app.close();window.sessionStorage.clear()}
+ }
 })
 test('Venture invalid source stays read only despite capability and valid replacement text',async()=>{
  const snapshot={...configSnapshot(),state:'invalid_config',configText:'version: [',error:'invalid source',plan:null}
@@ -4548,11 +4574,12 @@ test('Profile and README saves are independent and an uncertain README remains l
  let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
  let repositoryDescription='Existing introduction',descriptionUnknown=false
  let imagePost=null,profileRead=null,interactionRead=null,coverSha=null
- const checks=[],posts=[]
+ const checks=[],posts=[],requests=[]
  const api=createRepoConfigApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
   if(url.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
   assert.equal(url.pathname,'/api/repo-config')
+  requests.push([init.method||'GET',view])
   if(init.method!=='POST'){
    if(view==='profile'){
     if(profileRead)await profileRead(init.signal)
@@ -4594,6 +4621,7 @@ test('Profile and README saves are independent and an uncertain README remains l
   assert.equal(intro.tagName,'INPUT');assert.ok(intro.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING);assert.ok(details.compareDocumentPosition(cover)&Node.DOCUMENT_POSITION_FOLLOWING)
   assert.ok(banner.closest('details'));assert.equal(banner.closest('details').open,false);assert.equal(cover.closest('details'),null)
   assert.equal(app.host.querySelectorAll('#venture-image-cover').length,1)
+  const beforePreview=requests.length
   const manual=()=>app.host.querySelector('button[aria-controls="venture-image-cover-manual"]')
   assert.equal(manual().getAttribute('aria-expanded'),'false');assert.ok(cover.closest('[hidden]'))
   assert.ok(app.host.querySelector('#profile-image-pick-cover'))
@@ -4606,8 +4634,18 @@ test('Profile and README saves are independent and an uncertain README remains l
   await act(async()=>manual().click());assert.equal(manual().getAttribute('aria-expanded'),'false')
   assert.equal(cover.value,'https://cdn.example.test/portrait');assert.equal(posts.length,0)
   assert.equal(app.host.querySelectorAll('img[alt="项目封面预览"]').length,1)
+  await act(async()=>app.host.querySelector('img[alt="项目封面预览"]').dispatchEvent(new Event('error')))
+  assert.match(app.host.textContent,/图片加载失败，仍可保存链接/);assert.equal(cover.value,'https://cdn.example.test/portrait')
   await act(async()=>manual().click());await act(async()=>input(cover,''))
   await act(async()=>manual().click());assert.equal(posts.length,0)
+  const advanced=banner.closest('details')
+  await act(async()=>advanced.querySelector('summary').click());assert.equal(advanced.open,true)
+  await act(async()=>app.host.querySelector('button[aria-controls="venture-image-banner-manual"]').click())
+  await act(async()=>input(banner,'https://cdn.example.test/banner'))
+  await act(async()=>app.host.querySelector('button[aria-label="预览项目横幅"]').click())
+  assert.equal(app.host.querySelectorAll('img[alt="项目横幅预览"]').length,1)
+  await act(async()=>input(banner,''));await act(async()=>advanced.querySelector('summary').click());assert.equal(advanced.open,false)
+  assert.equal(requests.length,beforePreview,'local image controls must not read or write the business API')
   assert.equal(intro.value,'Existing introduction');assert.equal(intro.disabled,false)
   // Control only the browser file/decode and native-dialog ports; no image bytes,
   // no real upload and no claim about image format or native browser modality.
@@ -4623,6 +4661,7 @@ test('Profile and README saves are independent and an uncertain README remains l
    await act(async()=>fileInput.dispatchEvent(new Event('change',{bubbles:true})))
    const local=app.host.querySelector('img[alt="本地待上传图片预览"]')
    assert.ok(local);assert.equal(app.host.querySelectorAll('img[alt*="预览"]').length,1)
+   assert.match(app.host.textContent,/待上传 · cover\.jpg/)
    Object.defineProperties(local,{naturalWidth:{value:32},naturalHeight:{value:32}})
    await act(async()=>local.dispatchEvent(new Event('load')))
    window.confirm=()=>false;await click('上传封面');assert.equal(reads,0);assert.equal(dialog.open,false)
@@ -4637,6 +4676,8 @@ test('Profile and README saves are independent and an uncertain README remains l
    assert.equal(readWriteCheck({actor:123,owner:'sample',repo:'repo',kind:'venture-cover',fixture:false}),null)
    assert.equal(posts.length,0);await click('取消选择')
    assert.equal(app.host.querySelector('img[alt="本地待上传图片预览"]'),null)
+   assert.doesNotMatch(app.host.textContent,/待上传 · cover\.jpg/)
+   assert.equal(requests.length,beforePreview)
   }finally{URL.createObjectURL=oldCreate;URL.revokeObjectURL=oldRevoke;window.confirm=oldConfirm;delete fileInput.files}
   const descriptionScope={actor:123,owner:'sample',repo:'repo',kind:'venture-description',fixture:false}
   await act(async()=>input(intro,'中文项目介绍'));await click('保存项目介绍')

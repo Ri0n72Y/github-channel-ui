@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRepoConfigHandler } from '../api/_repo-config.mjs'
 import {createVentureConfigHandler} from '../plugins/repo-config/server/_venture-config.mjs'
-import {parseVentureConfig} from '../plugins/repo-home/src/venture-domain.mjs'
+import {parseVentureConfig,serializeVentureConfig,VENTURE_LIMIT} from '../plugins/repo-home/src/venture-domain.mjs'
 import { githubHttpFixture } from './helpers/github-http.mjs'
 const http=githubHttpFixture('https://example.test','user-oauth-token')
 
@@ -136,7 +136,7 @@ function mockFetcher(options = {}) {
         commit: { sha: mainHead,...(fixed?{commit:{tree:{sha:treeSha}}}:{}) } })
     }
     if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
-    if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
+    if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:options.legacyMembers??[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
     if(path===BASE+'/contents/labourchain.config.yaml'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file('namespaces:\n  channel: [review]\n  status: [todo]\n','0'.repeat(40)),path:'labourchain.config.yaml'})}
     if([BASE+'/contents/team-member.json',BASE+'/contents/labourchain.config.yaml'].includes(path)&&method==='GET')return respond(404,{})
     if (path.startsWith(BASE + '/branches/')) {
@@ -540,6 +540,7 @@ test('Venture forbids legacy status writes and arbitrary sync branches at the re
 })
 
 const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+const initialMember={id:'github-7',name:'fixture-operator',githubUsername:'fixture-operator',role:'项目管理者'}
 async function importPreview(mock,state='config_missing'){
  const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,state);assert.ok(value.importPreview)
@@ -551,15 +552,48 @@ test('Venture initialization preserves existing profile and legacy main data whi
   const mock=mockFetcher({content,protected:false,legacy:true,...(content===null?{}:{rootFiles:{}})})
   const preview=await importPreview(mock,content===null?'config_missing':'profile_only')
   assert.deepEqual(preview.data,{team:[{id:'old-member',name:'Old Member'}],namespaces:{channel:['review']}})
-  const payload={...savePayload,action:'initialize',expectedFileSha:content===null?null:mock.getFileSha(),operation,importId:preview.importId}
+  const payload={...savePayload,action:'initialize',expectedFileSha:content===null?null:mock.getFileSha(),operation,importId:preview.importId,confirmInitialMemberPublic:true}
   const response=await submit(mock,payload),result=await response.json()
   assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'sync_pending');assert.equal(result.issueNumber,22)
   assert.equal(mock.getOperation().locked,true);assert.equal(mock.getCreatedOps(),1)
   checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
   const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
   assert.equal(parsed.state,'ready')
-  assert.deepEqual(parsed.config,{version:2,updates:22,...preview.data,...(content===null?{}:{'display-name':'Project',description:''})})
+  assert.deepEqual(parsed.config,{version:2,updates:22,...preview.data,team:[...preview.data.team,initialMember],...(content===null?{}:{'display-name':'Project',description:''})})
  }
+})
+test('Venture initial administrator preserves case-insensitive imported membership and rejects ID collision before writing',async()=>{
+ const existing={id:'legacy-7',name:'Existing name',role:'Designer',githubUsername:'Fixture-Operator'}
+ for(const [member,collision] of [[existing,false],[{id:'github-7',name:'Another member',githubUsername:'other'},true]]){
+  const mock=mockFetcher({content:null,protected:false,legacy:true,legacyMembers:[member]})
+  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+  const response=await submit(mock,collision?{...payload,confirmInitialMemberPublic:true}:payload),body=await response.json()
+  if(collision){assert.ok(response.status>=400,JSON.stringify(body));assert.deepEqual(writes(mock.calls),[]);assert.equal(mock.getMainContent(),null)}
+  else{
+   assert.equal(body.state,'sync_pending');assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.team,[existing])
+   checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
+  }
+ }
+})
+test('Venture initial member consent and complete configuration capacity are checked before any business write',async()=>{
+ const mock=mockFetcher({content:null,protected:false})
+ const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+ for(const flag of [undefined,false,'true']){
+  const response=await submit(mock,{...payload,confirmInitialMemberPublic:flag}),body=await response.json()
+  assert.equal(response.status,400,JSON.stringify(body));assert.equal(body.state,'confirmation_required');assert.equal(body.outcomeUnknown,false);assert.match(body.error,/重新读取并确认公开/)
+  assert.deepEqual(writes(mock.calls),[]);assert.equal(mock.getMainContent(),null)
+ }
+ const member={id:'x',name:'Legacy'}
+ const candidate={version:2,updates:Number.MAX_SAFE_INTEGER,team:[member],namespaces:{channel:['review']}}
+ const size=Buffer.byteLength(serializeVentureConfig(candidate,OWNER,REPO),'utf8')
+ member.id='x'.repeat(1+VENTURE_LIMIT-size-8)
+ assert.ok(Buffer.byteLength(serializeVentureConfig(candidate,OWNER,REPO),'utf8')<=VENTURE_LIMIT)
+ assert.throws(()=>serializeVentureConfig({...candidate,updates:22,team:[member,initialMember]},OWNER,REPO))
+ const large=mockFetcher({content:null,protected:false,legacy:true,legacyMembers:[member]})
+ const imported=await importPreview(large)
+ const rejected=await submit(large,{...payload,importId:imported.importId,confirmInitialMemberPublic:true}),body=await rejected.json()
+ assert.equal(rejected.status,422,JSON.stringify(body));assert.equal(body.state,'invalid_import');assert.equal(body.outcomeUnknown,false)
+ assert.deepEqual(writes(large.calls),[]);assert.equal(large.getCreatedOps(),0);assert.equal(large.getMainContent(),null)
 })
 test('activity fresh initialization binds repository, preserves stages and measures actual controlled requests',async()=>{
  const narrow=async(mock,extra={})=>createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest('https://example.test/api/repo-config?'+new URLSearchParams({owner:OWNER,repo:REPO,view:'import',actorId:7,expectedRepoId:10,...extra}),{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
@@ -569,13 +603,16 @@ test('activity fresh initialization binds repository, preserves stages and measu
   assert.equal(response.status,200,JSON.stringify(preview));assert.equal(preview.repositoryId,10);assert.equal(preview.capability.user.id,7);assert.equal(preview.state,'config_missing');assert.equal(preview.fileSha,null)
   assert.deepEqual(preview.importPreview.data,{team:[]});assert.deepEqual(writes(mock.calls),[])
   assert.ok(!mock.calls.some(c=>c.path.endsWith('/access_tokens')))
-  const previewCalls=mock.calls.slice(),payload={...savePayload,branch:opts.defaultBranch,action:'initialize',expectedFileSha:null,operation,importId:preview.importPreview.importId,expectedRepoId:10,autoFresh:true}
+  const previewCalls=mock.calls.slice(),payload={...savePayload,branch:opts.defaultBranch,action:'initialize',expectedFileSha:null,operation,importId:preview.importPreview.importId,expectedRepoId:10,autoFresh:true,confirmInitialMemberPublic:true}
+  const old=await submit(mock,{...payload,confirmInitialMemberPublic:undefined});assert.equal(old.status,400);assert.equal((await old.json()).state,'confirmation_required');assert.deepEqual(writes(mock.calls),[])
   const rejected=await submit(mock,{...payload,expectedRepoId:11});assert.ok(rejected.status>=400);assert.deepEqual(writes(mock.calls),[])
   const before=mock.calls.length
   const result=await submit(mock,payload),body=await result.json()
   assert.equal(result.status,200,JSON.stringify(body))
   const calls=mock.calls.slice(before),count=arr=>({GET:arr.filter(c=>c.method==='GET').length,T:arr.filter(c=>c.path.endsWith('/access_tokens')).length,W:writes(arr).length})
   console.info('activity-init controlled HTTP',JSON.stringify({branch:opts.defaultBranch,mode:opts.finalIssueFailure?'final-read-failure':opts.protected?'protected':'direct',preflight:count(previewCalls),initialize:count(calls),paths:Object.fromEntries([...new Set(calls.map(x=>x.method+' '+x.path))].map(key=>[key,calls.filter(x=>x.method+' '+x.path===key).length]))}))
+  const configPuts=calls.filter(call=>call.method==='PUT'&&call.path===BASE+'/contents/venture.config.yaml')
+  assert.equal(configPuts.length,1);assert.deepEqual(parseVentureConfig(Buffer.from(JSON.parse(configPuts[0].body).content,'base64').toString('utf8'),OWNER,REPO).config.team,[initialMember])
   if(opts.protected){assert.equal(body.state,'awaiting_pr_merge');assert.equal(body.activation,undefined);assert.equal(mock.getMainContent(),null)}
   else{
    checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
@@ -607,14 +644,16 @@ test('Venture lock or unknown create interruption resumes only the verified orig
  for(const failure of [{lockFailure:true},{createUnknown:true}]){
   const mock=mockFetcher({content:null,protected:false,...failure})
   const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
-  const first=await submit(mock,payload),result=await first.json()
+  const first=await submit(mock,{...payload,confirmInitialMemberPublic:true}),result=await first.json()
   assert.equal(first.status,200,JSON.stringify(result));assert.equal(result.state,'partial_failure');assert.equal(result.operation,operation)
   assert.equal(mock.getMainContent(),null);assert.equal(mock.getCreatedOps(),1)
-  const repeat=await submit(mock,payload);assert.equal((await repeat.json()).state,'partial_failure');assert.equal(mock.getCreatedOps(),1)
-  const wrong=await submit(mock,{...payload,action:'resume_initialize',issueNumber:12});assert.equal(wrong.status,409)
-  const resumed=await submit(mock,{...payload,action:'resume_initialize',issueNumber:22});const data=await resumed.json()
+  const repeat=await submit(mock,{...payload,confirmInitialMemberPublic:true});assert.equal((await repeat.json()).state,'partial_failure');assert.equal(mock.getCreatedOps(),1)
+  const wrong=await submit(mock,{...payload,action:'resume_initialize',issueNumber:12,confirmInitialMemberPublic:true});assert.equal(wrong.status,409)
+  const before=writes(mock.calls).length
+  const old=await submit(mock,{...payload,action:'resume_initialize',issueNumber:22});assert.equal(old.status,400);assert.equal((await old.json()).state,'confirmation_required');assert.equal(writes(mock.calls).length,before)
+  const resumed=await submit(mock,{...payload,action:'resume_initialize',issueNumber:22,confirmInitialMemberPublic:true});const data=await resumed.json()
   assert.equal(resumed.status,200,JSON.stringify(data));assert.equal(data.state,'sync_pending');assert.equal(mock.getCreatedOps(),1)
-  assert.equal(mock.getOperation().locked,true);assert.equal(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.updates,22)
+  assert.equal(mock.getOperation().locked,true);assert.equal(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.updates,22);assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.team,[initialMember])
  }
 })
 test('Venture publication uses only the locked configured Issue and preserves unknown comment outcome',async()=>{
@@ -670,7 +709,7 @@ test('initialization read-only original-operation check returns no match or orig
  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
  const check=()=>submit(mock,{...payload,action:'check_initialize'})
  const missing=await check();assert.equal(missing.status,200);assert.deepEqual(await missing.json(),{state:'operation_not_found',operation,outcomeUnknown:true});assert.deepEqual(writes(mock.calls),[])
- const initial=await submit(mock,payload);assert.equal((await initial.json()).state,'partial_failure')
+ const initial=await submit(mock,{...payload,confirmInitialMemberPublic:true});assert.equal((await initial.json()).state,'partial_failure')
  const before=writes(mock.calls).length
  const found=await check();assert.equal(found.status,200);assert.deepEqual(await found.json(),{state:'operation_found',operation,issueNumber:22,issueUrl:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',outcomeUnknown:true})
  assert.equal(writes(mock.calls).length,before);assert.equal(mock.getCreatedOps(),1)
@@ -689,7 +728,7 @@ test('stored initialization reconciliation without personal installation is read
 test('duplicate original operation markers deny recovery check without additional mutations',async()=>{
  const mock=mockFetcher({content:null,protected:false,createUnknown:true,duplicateOperation:true})
  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
- assert.equal((await (await submit(mock,payload)).json()).state,'partial_failure')
+ assert.equal((await (await submit(mock,{...payload,confirmInitialMemberPublic:true})).json()).state,'partial_failure')
  const before=writes(mock.calls).length
  const response=await submit(mock,{...payload,action:'check_initialize'})
  assert.equal(response.status,409);assert.equal(writes(mock.calls).length,before)
