@@ -136,7 +136,7 @@ function mockFetcher(options = {}) {
         commit: { sha: mainHead,...(fixed?{commit:{tree:{sha:treeSha}}}:{}) } })
     }
     if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
-    if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
+    if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:options.legacyMembers??[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
     if(path===BASE+'/contents/labourchain.config.yaml'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file('namespaces:\n  channel: [review]\n  status: [todo]\n','0'.repeat(40)),path:'labourchain.config.yaml'})}
     if([BASE+'/contents/team-member.json',BASE+'/contents/labourchain.config.yaml'].includes(path)&&method==='GET')return respond(404,{})
     if (path.startsWith(BASE + '/branches/')) {
@@ -540,6 +540,7 @@ test('Venture forbids legacy status writes and arbitrary sync branches at the re
 })
 
 const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+const initialMember={id:'github-7',name:'fixture-operator',githubUsername:'fixture-operator',role:'项目管理者'}
 async function importPreview(mock,state='config_missing'){
  const res=await createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=import',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
  const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));assert.equal(value.state,state);assert.ok(value.importPreview)
@@ -558,7 +559,20 @@ test('Venture initialization preserves existing profile and legacy main data whi
   checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
   const parsed=parseVentureConfig(mock.getMainContent(),OWNER,REPO)
   assert.equal(parsed.state,'ready')
-  assert.deepEqual(parsed.config,{version:2,updates:22,...preview.data,...(content===null?{}:{'display-name':'Project',description:''})})
+  assert.deepEqual(parsed.config,{version:2,updates:22,...preview.data,team:[...preview.data.team,initialMember],...(content===null?{}:{'display-name':'Project',description:''})})
+ }
+})
+test('Venture initial administrator preserves case-insensitive imported membership and rejects ID collision before writing',async()=>{
+ const existing={id:'legacy-7',name:'Existing name',role:'Designer',githubUsername:'Fixture-Operator'}
+ for(const [member,collision] of [[existing,false],[{id:'github-7',name:'Another member',githubUsername:'other'},true]]){
+  const mock=mockFetcher({content:null,protected:false,legacy:true,legacyMembers:[member]})
+  const preview=await importPreview(mock),payload={...savePayload,action:'initialize',expectedFileSha:null,operation,importId:preview.importId}
+  const response=await submit(mock,payload),body=await response.json()
+  if(collision){assert.ok(response.status>=400,JSON.stringify(body));assert.deepEqual(writes(mock.calls),[]);assert.equal(mock.getMainContent(),null)}
+  else{
+   assert.equal(body.state,'sync_pending');assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.team,[existing])
+   checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
+  }
  }
 })
 test('activity fresh initialization binds repository, preserves stages and measures actual controlled requests',async()=>{
@@ -576,6 +590,8 @@ test('activity fresh initialization binds repository, preserves stages and measu
   assert.equal(result.status,200,JSON.stringify(body))
   const calls=mock.calls.slice(before),count=arr=>({GET:arr.filter(c=>c.method==='GET').length,T:arr.filter(c=>c.path.endsWith('/access_tokens')).length,W:writes(arr).length})
   console.info('activity-init controlled HTTP',JSON.stringify({branch:opts.defaultBranch,mode:opts.finalIssueFailure?'final-read-failure':opts.protected?'protected':'direct',preflight:count(previewCalls),initialize:count(calls),paths:Object.fromEntries([...new Set(calls.map(x=>x.method+' '+x.path))].map(key=>[key,calls.filter(x=>x.method+' '+x.path===key).length]))}))
+  const configPuts=calls.filter(call=>call.method==='PUT'&&call.path===BASE+'/contents/venture.config.yaml')
+  assert.equal(configPuts.length,1);assert.deepEqual(parseVentureConfig(Buffer.from(JSON.parse(configPuts[0].body).content,'base64').toString('utf8'),OWNER,REPO).config.team,[initialMember])
   if(opts.protected){assert.equal(body.state,'awaiting_pr_merge');assert.equal(body.activation,undefined);assert.equal(mock.getMainContent(),null)}
   else{
    checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
@@ -614,7 +630,7 @@ test('Venture lock or unknown create interruption resumes only the verified orig
   const wrong=await submit(mock,{...payload,action:'resume_initialize',issueNumber:12});assert.equal(wrong.status,409)
   const resumed=await submit(mock,{...payload,action:'resume_initialize',issueNumber:22});const data=await resumed.json()
   assert.equal(resumed.status,200,JSON.stringify(data));assert.equal(data.state,'sync_pending');assert.equal(mock.getCreatedOps(),1)
-  assert.equal(mock.getOperation().locked,true);assert.equal(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.updates,22)
+  assert.equal(mock.getOperation().locked,true);assert.equal(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.updates,22);assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config.team,[initialMember])
  }
 })
 test('Venture publication uses only the locked configured Issue and preserves unknown comment outcome',async()=>{

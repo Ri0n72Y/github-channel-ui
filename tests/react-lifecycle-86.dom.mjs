@@ -3385,6 +3385,7 @@ test('Venture original-operation no-number check preserves lock until independen
  const j=await configJourney({read:entry=>Response.json({...snapshot,...(entry.query.view==='import'?{importPreview:{data:{team:[]},importId:'c'.repeat(64),source:'main'}}:{})}),write:entry=>Response.json({state:'operation_not_found',operation,outcomeUnknown:true})})
  try{
   await act(async()=>buttonWith(j.app.host,'读取开通核查资料').click());await flush()
+  assert.match(j.app.host.textContent,/作为项目管理者加入团队，用户名和角色公开展示/)
   await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
   assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.action,'check_initialize')
   assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined)

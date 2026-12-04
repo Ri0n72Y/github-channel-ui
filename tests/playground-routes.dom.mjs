@@ -1159,7 +1159,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
   }
   await reset();mode='success';await open();await fill()
-  window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
+  window.confirm=message=>{confirmations++;assert.match(message,/本人作为项目管理者加入团队，GitHub 用户名和角色公开展示/);return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
   window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic',...fullChain]);assert.equal(confirmations,2);assert.equal(readWriteCheck(initScope).state,'confirmed');assert.equal(readWriteCheck(initScope).repositoryId,77)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')

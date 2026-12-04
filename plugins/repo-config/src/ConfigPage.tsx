@@ -188,7 +188,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
         if(issueNumber===undefined||!Number.isSafeInteger(issueNumber)||issueNumber<1){setError('请输入有效 Issue 编号');return}
       }else{if(anyLock)return;operation=crypto.randomUUID()}
     }
-    if(!window.confirm(kind==='venture-init'?(resume?'确认继续原开通操作？':'确认开通项目互动？'):
+    if(!window.confirm(kind==='venture-init'?(resume?'确认继续原开通操作？':'确认开通项目互动？')+' 首次开通将公开本人的 GitHub 用户名及项目管理者角色，已有同账号成员资料会保留。':
       kind==='venture-config'?'确认保存：'+changedGroups.join('、')+'？保存会整理配置格式，原注释可能移除。':
       createOnlyChannel?'确认启用 '+createOnlyChannel.slice(8)+' 频道？不会移除关联。':
       '确认应用频道变更？'+(plan?.requiresConfirmation?'将从 '+plan.impact.issues+' 条讨论中移除 '+plan.impact.removals+' 项频道关联，讨论内容及其他频道不会删除。':'')))return
@@ -252,7 +252,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       <p>开通后可以管理团队、发布项目动态和设置讨论频道。</p>
       {init?.state==='pending'&&<p role="status">{init.issueNumber?'项目动态发布位置已建立，开通尚未完成。':'创建结果尚未确认，请核查原操作。'}</p>}
       {!imported&&cap?.canInitialize===true&&(!anyLock||init?.state==='pending')&&<button disabled={blocked||importLoading||initIdentityMismatch} onClick={()=>void previewImport()}><PlusIcon/>{importLoading?'正在读取…':init?.state==='pending'?'读取开通核查资料':'开通项目互动'}</button>}
-      {imported?.importPreview&&<><p>将保留 {imported.importPreview.data.team.length} 位成员，{imported.importPreview.data.namespaces?.channel===undefined?'未设置讨论频道':imported.importPreview.data.namespaces.channel.length?'频道：'+imported.importPreview.data.namespaces.channel.map(x=>x.replace(/^channel:/i,'')).join('、'):'无频道'}。</p><button type="button" disabled={writes.pending} onClick={()=>{setImported(null);setChecked(null)}}><SettingsActionIcon name="close"/>取消</button>
+      {imported?.importPreview&&<><p>将保留 {imported.importPreview.data.team.length} 位成员，{imported.importPreview.data.namespaces?.channel===undefined?'未设置讨论频道':imported.importPreview.data.namespaces.channel.length?'频道：'+imported.importPreview.data.namespaces.channel.map(x=>x.replace(/^channel:/i,'')).join('、'):'无频道'}。</p><p>{imported.importPreview.data.team.some(member=>member.githubUsername?.toLowerCase()===imported.capability?.user?.login.toLowerCase())?'团队已有本人资料，将原样保留。':'首次开通将把本人（@'+imported.capability?.user?.login+'）作为项目管理者加入团队，用户名和角色公开展示。'}</p><button type="button" disabled={writes.pending} onClick={()=>{setImported(null);setChecked(null)}}><SettingsActionIcon name="close"/>取消</button>
       {init?.state==='pending'?<><label>已核查的原动态讨论编号（留空时核查原操作）<input value={issue} disabled={!!init.issueNumber||writes.pending} onChange={e=>{setIssue(e.target.value);setChecked(null)}} placeholder={init.issueNumber?.toString()}/></label>{!init.issueNumber&&!issue.trim()?<button disabled={!canCheck} onClick={()=>void checkOriginal()}><RefreshIcon/>核查原初始化</button>:<button disabled={blocked||initIdentityMismatch||originalBranch!==context?.branch} onClick={()=>void execute('venture-init',true)}><CheckIcon/>继续开通项目互动</button>}{canRelease&&<p><button onClick={releaseMissing}><CheckIcon/>人工核查后解除原操作锁</button></p>}{originalBranch!==context?.branch&&<p>原操作默认分支无法核验；保留核查锁，请在 GitHub 人工核查。</p>}</>:<button disabled={blocked||anyLock} onClick={()=>void execute('venture-init')}><CheckIcon/>确认开通</button>}</>}
     </>}
     </section>}

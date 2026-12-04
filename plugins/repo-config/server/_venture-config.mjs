@@ -9,6 +9,7 @@ import { decodeConfigFile, readPages, snapshotId } from './_repo-config-preview.
 import { parseConfigNamespaces, planLabelChanges } from '../src/domain.mjs'
 import { parseVentureConfig, parseVentureDocument, serializeVentureConfig, previewVentureImport, validVentureDescriptionChange, VENTURE_LIMIT, VENTURE_FILE } from '../../repo-home/src/venture-domain.mjs'
 import { readVentureSource, readProjectState, readBranchHead, validVentureBranch, sourceIssue, readComment } from '../../repo-home/server/_venture-source.mjs'
+import { validLogin, validateMemberInput } from '../../repo-home/src/domain.mjs'
 import { parseTopicYaml } from '../../topic-page/src/domain.mjs'
 import {profileView,writeProfileFile,readProfileRoot,readProfileFile,checkProfileFile} from './_profile-files.mjs'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
@@ -315,7 +316,7 @@ async function existingPR(args,branch,work){
 export async function saveVenture(args,actor,cap,current,text,{writeToken=args.token,message,initializing=false,profilePatch=false}={}){
   if(!(initializing?cap.canInitialize:cap.canSaveConfig))deny('缺少 Venture 配置维护权限',403,'permission_denied')
   const freshActor=await inspectActor(args)
-  if(freshActor.user.id!==actor.user.id||freshActor.repositoryId!==actor.repositoryId||freshActor.installationId!==actor.installationId)deny('操作者或安装授权已变化',403,'actor_changed')
+  if(freshActor.user.id!==actor.user.id||freshActor.repositoryId!==actor.repositoryId||freshActor.installationId!==actor.installationId||initializing&&freshActor.user.login.toLowerCase()!==actor.user.login.toLowerCase())deny('操作者或安装授权已变化',403,'actor_changed')
   actor=freshActor
   const parsed=parseVentureConfig(text,args.owner,args.repo)
   if(parsed.state!=='ready')deny('Venture 配置无效：'+parsed.error,422,'invalid_config')
@@ -407,6 +408,15 @@ async function findOperation(args,actor,operation){
   if(!found.length)return null
   return validateInitIssue({raw:found[0],issue:sourceIssue(found[0],args.owner,args.repo,found[0].number)},args,actor,operation)
 }
+// The initial member is derived exclusively from the already verified OAuth actor.
+function initialTeam(team,actor){
+  const login=actor.user.login
+  if(!validLogin(login))deny('当前 GitHub 用户名无法作为成员资料',422,'invalid_config')
+  if(team.some(member=>member.githubUsername?.toLowerCase()===login.toLowerCase()))return team
+  const id='github-'+actor.user.id
+  if(team.some(member=>member.id===id))deny('初始成员 ID 与历史资料冲突，请先核查历史成员',409,'invalid_config')
+  return [...team,{id,...validateMemberInput({name:login,githubUsername:login,role:'项目管理者'})}]
+}
 async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
   if(!canStart(current)||!cap.canInitialize)deny('Venture 已存在或缺少初始化权限',403,'permission_denied')
   if(typeof body.operation!=='string'||OP.exec(body.operation)?.[0]!==body.operation)deny('初始化标识无效')
@@ -433,6 +443,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     if(exact.id!==found.id)deny('原运营 Issue 已变化',409,'source_invalid')
     return {state:'operation_found',operation,issueNumber:exact.number,issueUrl:exact.url,outcomeUnknown:true}
   }
+  const team=initialTeam(imported.data.team,actor)
   if(resume){
     if(!positive(body.issueNumber))deny('请提供已核查的运营 Issue 编号',409,'source_invalid')
     issue=validateInitIssue(await inspectIssue(args,body.issueNumber),args,actor,operation)
@@ -448,7 +459,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const now=await currentSource({...args,actor});assertBase(body,now)
     const fresh=await capability(args,actor,now)
     const verified=await inspectActor(args)
-    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!fresh.canInitialize||!verified.userPermissions.admin||verified.appPermissions.issues!=='write'||verified.appPermissions.contents!=='write')deny('初始化权限已变化',403,'permission_denied')
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||verified.user.login.toLowerCase()!==actor.user.login.toLowerCase()||!fresh.canInitialize||!verified.userPermissions.admin||verified.appPermissions.issues!=='write'||verified.appPermissions.contents!=='write')deny('初始化权限已变化',403,'permission_denied')
     let result
     try{
       result=await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues',jsonInit('POST',{
@@ -466,7 +477,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
   try{
     confirmed.receipt=receiptFor(args,actor,issue,operation)
     const verified=await inspectActor(args)
-    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||!verified.userPermissions.admin||verified.appPermissions.issues!=='write')deny('锁定权限已变化',403,'permission_denied')
+    if(verified.user.id!==actor.user.id||verified.repositoryId!==actor.repositoryId||verified.installationId!==actor.installationId||verified.user.login.toLowerCase()!==actor.user.login.toLowerCase()||!verified.userPermissions.admin||verified.appPermissions.issues!=='write')deny('锁定权限已变化',403,'permission_denied')
     if(!issue.locked)await githubRequest(args.fetcher,args.token,pathFor(args.owner,args.repo)+'/issues/'+issue.number+'/lock',jsonInit('PUT',{}))
     const locked=validateInitIssue(await inspectIssue(args,issue.number),args,actor,operation)
     if(!locked.locked)throw Error('运营 Issue 锁定尚未确认')
@@ -475,7 +486,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const importedNow=await readLegacy({...args,actor},now)
     if(body.autoFresh===true)freshImport(now,importedNow)
     if(importedNow.importId!==imported.importId)throw Error('历史数据已变化，请重新预览')
-    const text=serializeVentureConfig({version:2,updates:issue.number,...imported.data,...inheritedProfile(now)},args.owner,args.repo)
+    const text=serializeVentureConfig({version:2,updates:issue.number,...importedNow.data,team,...inheritedProfile(now)},args.owner,args.repo)
     const saved=await saveVenture(args,actor,cap,now,text,{initializing:true})
     if(body.autoFresh===true&&saved.state==='sync_pending'){
       try{
