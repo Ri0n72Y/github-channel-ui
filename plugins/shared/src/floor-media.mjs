@@ -169,7 +169,7 @@ export function mediaProblem(body,context){
   if(images.some(n=>!n.href)||videos.some(n=>!n.source||n.source.kind==='link'))return '媒体链接无效或暂不支持站内播放，请改用普通链接。'
   if(videos.length>1)return '每条内容最多添加一个视频。'
   if(videos.length&&images.length)return '图片与视频不能同时提交。'
-  if(context==='venture-update'&&images.length>1)return '每条动态最多添加一张图片。'
+  if(context==='venture-update'&&images.length>9)return '每条动态最多添加 9 张图片。'
   return ''
 }
 export function selectedMedia(body,context){
@@ -177,7 +177,7 @@ export function selectedMedia(body,context){
   const videos=nodes.filter(n=>n.kind==='video'&&n.href)
   const chosen=videos.find(n=>n.source?.kind!=='link')??videos[0]
   const images=nodes.filter(n=>n.kind==='image'&&n.href)
-  const selected=chosen?[chosen]:context==='venture-update'?images.slice(0,1):images
+  const selected=chosen?[chosen]:context==='venture-update'?images.slice(0,9):images
   const recognized=nodes.filter(n=>n.kind!=='unsupported')
   let text='',from=0
   for(const node of recognized){text+=body.slice(from,node.start);if(!node.href)text+=(node.kind==='image'?'[图片链接不可用]':'[视频链接不可用]');from=node.end}

@@ -470,11 +470,8 @@ test('Config combined form save retains all fields; definitive rejection and mai
   await act(async()=>buttonWith(app.host,'移除频道 review').click());assert.ok(buttonWith(app.host,'移除频道 review'))
   window.confirm=()=>true
   assert.equal(app.host.querySelector('#venture-current-heading'),null)
-  const maintenance=app.host.querySelector('#venture-updates').closest('details');assert.equal(maintenance.open,false)
-  await act(async()=>maintenance.querySelector('summary').click());assert.equal(maintenance.open,true)
-  await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/other/repo/issues/99'))
-  assert.equal(save().disabled,true)
-  await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/sample/repo/issues/99'))
+  assert.equal(app.host.querySelector('#venture-updates'),null)
+  assert.doesNotMatch(app.host.textContent,/高级维护 · 更换动态发布位置/)
   assert.equal(buttonWith(app.host,'启用频道 review').disabled,true)
   assert.equal(buttonWith(app.host,'应用频道变更').disabled,true)
   assert.equal(j.posts().length,0)
@@ -487,7 +484,7 @@ test('Config combined form save retains all fields; definitive rejection and mai
    const request=j.posts().at(-1).body
    if(body)assert.deepEqual(request,body);else body=request
    assert.deepEqual(parseVentureConfig(request.content,'sample','repo').config,{
-    version:2,updates:99,'display-name':'新的项目名称',description:'新的项目简介',banner,cover,
+    version:2,updates:12,'display-name':'新的项目名称',description:'新的项目简介',banner,cover,
     team:[{id:'stable',name:'Alice updated',role:'Lead',bio:'Original bio',githubUsername:'alice',avatarUrl:'https://example.test/avatar',links:[{label:'Portfolio',url:'https://example.test/new'}]}],
     namespaces:{channel:['review']}
    })
@@ -3635,15 +3632,17 @@ test('registered Venture edit uses original author and version, media input and 
    const secondBody=base+'\n\n'+mark(second)
    assert.equal(body().value,secondBody);assert.match(attachments().textContent,/second\.png/)
    assert.equal(urlField(),null)
-   // A valid replacement inside an unclosed code fence must not delete
-   // the original media or mutate even one byte of the remaining body.
+   // Exact-span replacement preserves an unrelated unclosed code fence.
    const fenced=secondBody+'\n\n~~~\nexample'
    await act(async()=>input(body(),fenced))
    await click(attachments(),'替换');await typeUrl(first);await submitMedia('图片')
-   assert.equal(body().value,fenced);assert.match(form.querySelector('[role="alert"]').textContent,/代码块/)
-   await click(form,'放弃链接');assert.equal(body().value,fenced);assert.equal(urlField(),null)
+   assert.equal(body().value,fenced.replace(mark(second),mark(first)));assert.equal(urlField(),null)
    await openTool('图片');assert.equal(urlField().value,'');await click(form,'放弃链接')
    await act(async()=>input(body(),secondBody))
+   await openTool('图片');await typeUrl(first);await submitMedia('图片')
+   assert.equal(body().value,secondBody+'\n\n'+mark(first));assert.equal(attachments().querySelectorAll('button[aria-label="移除图片"]').length,2)
+   await act(async()=>attachments().querySelectorAll('button[aria-label="移除图片"]')[1].click())
+   assert.equal(body().value,secondBody+'\n\n');await act(async()=>input(body(),secondBody))
    await openTool('视频');assert.equal(urlField().value,movie)
    window.confirm=()=>false;await submitMedia('视频');assert.equal(body().value,secondBody)
    window.confirm=()=>true;await submitMedia('视频')
@@ -4618,13 +4617,13 @@ test('Profile and README saves are independent and an uncertain README remains l
  try{
   await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
   const intro=field('profile-description'),details=field('profile-readme'),cover=field('venture-image-cover'),banner=field('venture-image-banner')
-  assert.equal(intro.tagName,'INPUT');assert.ok(intro.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING);assert.ok(details.compareDocumentPosition(cover)&Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.equal(intro.tagName,'INPUT');assert.ok(intro.compareDocumentPosition(cover)&Node.DOCUMENT_POSITION_FOLLOWING);assert.ok(cover.compareDocumentPosition(details)&Node.DOCUMENT_POSITION_FOLLOWING);assert.equal(app.host.querySelector('#venture-updates,[aria-label="高级维护"]'),null)
   assert.ok(banner.closest('details'));assert.equal(banner.closest('details').open,false);assert.equal(cover.closest('details'),null)
   assert.equal(app.host.querySelectorAll('#venture-image-cover').length,1)
   const beforePreview=requests.length
   const manual=()=>app.host.querySelector('button[aria-controls="venture-image-cover-manual"]')
   assert.equal(manual().getAttribute('aria-expanded'),'false');assert.ok(cover.closest('[hidden]'))
-  assert.ok(app.host.querySelector('#profile-image-pick-cover'))
+  assert.ok(app.host.querySelector('#profile-image-pick-cover'));assert.match(app.host.querySelector('#profile-image-pick-cover').parentElement.textContent,/图片大小不超过 1 MB/)
   assert.equal(app.host.querySelector('img[alt*="预览"]'),null)
   await act(async()=>manual().click());assert.equal(manual().getAttribute('aria-expanded'),'true')
   assert.equal(cover.closest('[hidden]'),null)
@@ -4657,11 +4656,14 @@ test('Profile and README saves are independent and an uncertain README remains l
    URL.revokeObjectURL=()=>{}
    dialog.showModal=()=>dialog.setAttribute('open','')
    dialog.close=()=>dialog.removeAttribute('open')
-   Object.defineProperty(fileInput,'files',{configurable:true,value:[{name:'cover.jpg',type:'image/jpeg',size:1,arrayBuffer:()=>{reads++;return fileRead.promise}}]})
+   Object.defineProperty(fileInput,'files',{configurable:true,value:[{name:'cover.jpg',type:'image/jpeg',size:1048576,arrayBuffer:()=>{reads++;return fileRead.promise}}]})
    await act(async()=>fileInput.dispatchEvent(new Event('change',{bubbles:true})))
    const local=app.host.querySelector('img[alt="本地待上传图片预览"]')
    assert.ok(local);assert.equal(app.host.querySelectorAll('img[alt*="预览"]').length,1)
    assert.match(app.host.textContent,/待上传 · cover\.jpg/)
+   Object.defineProperty(fileInput,'files',{configurable:true,value:[{name:'oversize.jpg',type:'image/jpeg',size:1048577,arrayBuffer:()=>{throw Error('oversize must not be read')}}]})
+   await act(async()=>fileInput.dispatchEvent(new Event('change',{bubbles:true})))
+   assert.match(app.host.textContent,/图片大小不超过 1 MB/);assert.equal(app.host.querySelector('img[alt="本地待上传图片预览"]'),local);assert.doesNotMatch(app.host.textContent,/待上传 · oversize\.jpg/);assert.equal(posts.length,0)
    Object.defineProperties(local,{naturalWidth:{value:32},naturalHeight:{value:32}})
    await act(async()=>local.dispatchEvent(new Event('load')))
    window.confirm=()=>false;await click('上传封面');assert.equal(reads,0);assert.equal(dialog.open,false)
@@ -4955,4 +4957,54 @@ test('Topic covers are progressive, stop on rate limit, keep list and synchroniz
    await until(()=>image(1)?.getAttribute('src')===fresh&&image(3)?.getAttribute('src')===fresh)
    assert.equal(image(2),null);assert.deepEqual(requests,[1,2,1,2,3])
  }finally{await app.close()}
+})
+
+
+test('registered Venture deletion preserves exact target and discovers unknown records after the comment disappears',async()=>{
+ const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
+ const {readWriteCheck,ventureDeletionRecords}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const url='https://github.com/sample/repo/issues/12',time='2026-11-30T00:00:00Z'
+ const row=(id,authorId,body)=>({id,authorId,author:'member',body,createdAt:time,updatedAt:time,url:url+'#issuecomment-'+id})
+ const images=Array.from({length:9},(_,i)=>'![photo '+i+'](https://cdn.example.test/'+i+'.png)').join('\n')
+ let rows=[row(77,999,'Other member\n\n'+images),row(78,999,'Second comment')],actor=123,mode='unknown',posts=[]
+ const api=createRepoConfigApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  if(u.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
+  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),repositoryId:50,capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  assert.equal(u.pathname,'/api/repo-feed');assert.equal(init.method,'POST')
+  const body=JSON.parse(init.body);posts.push(body);assert.equal(body.action,'delete_update');assert.equal(body.expectedRepoId,50)
+  const original=rows.find(x=>x.id===body.commentId);assert.equal(body.expectedBody,original.body);assert.equal(body.expectedUpdatedAt,time)
+  rows=rows.filter(x=>x.id!==body.commentId)
+  if(mode==='unknown')throw Error('controlled lost delete response')
+  return Response.json({state:'deleted',deletion:{actorId:actor,repositoryId:50,issueNumber:12,commentId:body.commentId,url:original.url,readback:true}})
+ })
+ const homeApi={...fixtureProjectApi,getHome:async(o,r)=>{const d=await fixtureProjectApi.getHome(o,r);return {...d,repository:{...d.repository,id:50}}},getFeed:async()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url}),getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
+ const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
+ const originalConfirm=window.confirm,scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update-delete',issue:12,commentId:77}
+ let app=await open()
+ const menu=()=>app.host.querySelector('button[aria-label="动态操作"]')
+ const click=label=>act(async()=>buttonWith(app.host,label).click())
+ try{
+  await flush()
+  const gallery=app.host.querySelector('[data-columns="3"]');assert.ok(gallery);assert.equal(gallery.querySelectorAll('figure').length,9)
+  assert.ok([...gallery.querySelectorAll('img')].every(img=>img.getAttribute('referrerpolicy')==='no-referrer'&&img.getAttribute('loading')==='lazy'))
+  const dialog=gallery.querySelector('dialog');dialog.showModal=()=>dialog.setAttribute('open','');dialog.close=()=>dialog.removeAttribute('open')
+  const preview=gallery.querySelector('button[aria-label="预览图片 1"]')
+  await act(async()=>preview.click());assert.equal(dialog.open,true);assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/0.png')
+  await act(async()=>dialog.dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true})))
+  assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/1.png')
+  await act(async()=>dialog.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+  assert.equal(dialog.open,false);assert.equal(document.activeElement,preview)
+  assert.ok(menu());await act(async()=>menu().click());assert.equal(buttonWith(app.host,'编辑动态'),undefined)
+  window.confirm=()=>false;await click('删除动态');assert.equal(posts.length,0)
+  window.confirm=()=>true;await act(async()=>menu().click());await click('删除动态');await flush();assert.equal(posts.length,1)
+  assert.equal(readWriteCheck(scope)?.state,'pending');assert.equal(ventureDeletionRecords('sample','repo',123,false).length,1)
+  await app.close();app=await open();await flush()
+  assert.match(app.host.textContent,/原动态删除结果仍需核查/);assert.ok(app.host.querySelector('a[href="'+url+'#issuecomment-77"]'))
+  actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();assert.doesNotMatch(app.host.textContent,/原动态删除结果仍需核查/)
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();await click('已核查，解除该条删除锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,1)
+  mode='success';await act(async()=>menu().click());await click('删除动态');await flush();assert.equal(posts.length,2);assert.match(app.host.textContent,/动态已删除/)
+  assert.equal(readWriteCheck({...scope,commentId:78})?.state,'confirmed')
+ }finally{window.confirm=originalConfirm;await app.close()}
 })

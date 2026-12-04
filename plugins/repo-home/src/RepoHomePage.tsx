@@ -25,6 +25,8 @@ import {CreationReceipt,useCreationReceipt} from '../../repository-create/src/Cr
 import type {RepositoryCreateApi} from '../../repository-create/src/service'
 import type {WriteCheck} from '../../shared/src/write-check'
 
+// Restore this local presentation switch to expose the existing channel route on project home.
+const SHOW_PROJECT_CHANNELS=false
 const valid = (owner?: string, repo?: string) => !!owner && !!repo &&
   /^[a-z\d-]{1,39}$/i.test(owner) && /^[a-z\d._-]{1,100}$/i.test(repo)
 const errorText = (e: unknown) => e instanceof Error ? e.message : '网络请求失败'
@@ -210,16 +212,16 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
                 </div>
               </section>
             </div>
-            <div className={styles.titleActions}>
-              <Link className={styles.primaryLink} to={base+'/channels'}><SettingsActionIcon name="channel"/>项目频道</Link>
+            {(SHOW_PROJECT_CHANNELS||activityPath||profileEntry||admin)&&<div className={styles.titleActions}>
+              {SHOW_PROJECT_CHANNELS&&<Link className={styles.primaryLink} to={base+'/channels'}><SettingsActionIcon name="channel"/>项目频道</Link>}
               {activityPath&&<RouterLink className={styles.secondaryLink} to={activityPath}><SettingsActionIcon name="link"/>查看活动</RouterLink>}
               {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}><SettingsActionIcon name="edit"/>编辑项目信息</RouterLink>}
               {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
-            </div>
+            </div>}
           </header>
         </div>
       </>}
-        <VentureUpdates visible={projectReady} owner={owner} repo={repo} api={configApi} fixture={creationFixture}
+        <VentureUpdates visible={projectReady} owner={owner} repo={repo} repositoryId={data?.repository.id} api={configApi} fixture={creationFixture}
           admin={projectReady&&admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
         {data&&projectReady&&<div className={styles.readingBody}>{readme()}</div>}
     </div>

@@ -75,3 +75,7 @@
 .markdown .floorVideo :is(button,a):focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
 .mediaInput{display:grid;gap:6px;margin:8px 0;min-width:0}
 .mediaInput input{min-width:0;max-width:100%}
+
+.ventureGallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0;max-width:640px}
+.ventureGallery[data-columns="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.galleryCell{margin:0;min-width:0}.galleryCell button{display:grid;place-items:center;width:100%;aspect-ratio:1;overflow:hidden;padding:0;border:1px solid var(--lc-stroke);border-radius:8px;background:var(--lc-surface-raised);color:var(--lc-text);cursor:pointer}.galleryCell img{display:block;width:100%;height:100%;object-fit:cover}.galleryCell figcaption{font-size:12px;overflow-wrap:anywhere}.galleryDialog{box-sizing:border-box;width:min(90vw,960px);max-height:90vh;overflow:auto;background:var(--lc-surface);color:var(--lc-text);border:1px solid var(--lc-stroke);border-radius:10px}.galleryDialog::backdrop{background:rgb(0 0 0 / 75%)}.galleryDialog img{display:block;max-width:100%;max-height:68vh;object-fit:contain;margin:auto}.galleryControls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px}.galleryControls button{min-height:44px;min-width:44px;background:var(--lc-surface-input);color:var(--lc-text);border:1px solid var(--lc-stroke);border-radius:6px;cursor:pointer}.ventureGallery button:focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}

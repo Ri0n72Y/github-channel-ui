@@ -58,7 +58,12 @@ test('floor media shares a bounded syntax, trusted player destinations and origi
  const code='\x60'+image+'\x60 \x60\x60'+mp4+'\x60\x60\n\n> \x60\x60\x60\n> '+image+'\n> \x60\x60\x60\n\n\\'+image
  assert.equal(mediaProblem(code+'\n\n'+mp4,'venture-update'),'')
  assert.equal(mediaProblem(image+'\n\n'+image,'issue-floor'),'')
- assert.notEqual(mediaProblem(image+'\n\n'+image,'venture-update'),'')
+ assert.equal(mediaProblem(image+'\n\n'+image,'venture-update'),'')
+  const nine=Array.from({length:9},(_,i)=>'![图'+i+'](https://cdn.example.test/'+i+'.png)').join('\r\n\r\n')
+  const ten=nine+'\n'+image
+  assert.equal(mediaProblem(nine,'venture-update'),'');assert.match(mediaProblem(ten,'venture-update'),/9 张/)
+  assert.equal(selectedMedia(ten,'venture-update').selected.length,9);assert.equal(selectedMedia(ten,'venture-update').omitted,true)
+  assert.equal(selectedMedia(ten,'issue-floor').selected.length,10);assert.equal(insertFloorMedia(nine,'image','https://cdn.example.test/tenth.png','venture-update').body,undefined)
  for(const body of [image+'\n\n> '+mp4,mp4+'\n- '+mp4,web,'@[video](http://cdn.example.test/a.mp4)','![x](https://cdn.example.test/x.png "title")','![x][ref]\n\n[ref]: https://cdn.example.test/x.png','![ref]\n\n[ref]: https://cdn.example.test/x.png','<img src="https://cdn.example.test/x.png">','<video src="https://cdn.example.test/a.mp4">','![x](data:image/png;base64,AA)','- \x60\x60\x60\n'+image+'\n\n'+mp4])
    assert.notEqual(mediaProblem(body,'issue-floor'),'',body)
  // The original offsets must survive CR, CRLF and LF, including block boundaries.
