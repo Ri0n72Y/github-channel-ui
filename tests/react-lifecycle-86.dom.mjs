@@ -469,7 +469,9 @@ test('Config combined form save retains all fields; definitive rejection and mai
   assert.equal(buttonWith(app.host,'移除频道 todo'),undefined)
   await act(async()=>buttonWith(app.host,'移除频道 review').click());assert.ok(buttonWith(app.host,'移除频道 review'))
   window.confirm=()=>true
-  await act(async()=>buttonWith(app.host,'更换动态发布位置').click())
+  assert.equal(app.host.querySelector('#venture-current-heading'),null)
+  const maintenance=app.host.querySelector('#venture-updates').closest('details');assert.equal(maintenance.open,false)
+  await act(async()=>maintenance.querySelector('summary').click());assert.equal(maintenance.open,true)
   await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/other/repo/issues/99'))
   assert.equal(save().disabled,true)
   await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/sample/repo/issues/99'))

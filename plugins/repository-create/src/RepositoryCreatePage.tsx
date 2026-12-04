@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {Link,useNavigate,useLocation} from 'react-router'
 import {loginHref,officialActionUrl} from '../../github-access/src/access'
-import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,repositoryCreationScopes,WRITE_CHECK_ERROR,type WriteCheckScope,type WriteCheck} from '../../shared/src/write-check'
+import {beginWriteCheck,assertVentureFileConflicts,clearWriteCheck,putWriteCheck,readWriteCheck,repositoryCreationScopes,WRITE_CHECK_ERROR,type WriteCheckScope,type WriteCheck} from '../../shared/src/write-check'
 import {requestState,requestStatus} from '../../shared/src/browser-http'
+import {definitiveVentureRejection,ventureContext} from '../../repo-config/src/service'
 import {creationPath,validCreationName,validDescription,DESCRIPTION_LIMIT,parseCreationReceipt} from './domain.mjs'
 import {definitiveCreationRejection,type CreationUser,type RepositoryCreateApi} from './service'
 import type {CreationReceipt} from './domain.mjs'
@@ -31,8 +32,8 @@ function CreationEntry({api,fixture=false}:Props){
   const activityKey=activityRoute?activityPath:''
   const [source,setSource]=useState<TopicSnapshot|null>(null),[sourceError,setSourceError]=useState(''),[sourceRevision,setSourceRevision]=useState(0)
   const [binding,setBinding]=useState<{actor:number;source:TopicSnapshot;value:ParticipationMatch}|null>(null)
-  const [activityResult,setActivityResult]=useState<{receipt:CreationReceipt;message:string}|null>(null)
-  const [completed,setCompleted]=useState<{receipt:CreationReceipt;entry:string;associated:boolean}|null>(null)
+  const [activityResult,setActivityResult]=useState<{receipt:CreationReceipt;message:string;associated?:boolean}|null>(null)
+  const [completed,setCompleted]=useState<{receipt:CreationReceipt;entry:string;associated:boolean;activated?:boolean}|null>(null)
   const [phase,setPhase]=useState('')
   const sourceCurrent=useRef<TopicSnapshot|null>(null)
   const activePath=useRef(activityPath);activePath.current=activityPath
@@ -112,6 +113,8 @@ function CreationEntry({api,fixture=false}:Props){
   },[api,activityKey,source,user,canUseApp])
   const participation=user&&binding?.actor===user.id&&binding.source===source?binding.value:null
   const Panel=canUseApp?'form':'div'
+  let pendingInit:WriteCheck|null=null
+  if(user&&participation?.match==='unique')try{const record=readWriteCheck({actor:user.id,owner:participation.target.owner,repo:participation.target.repo,kind:'venture-init',fixture});if(record&&record.state!=='confirmed')pendingInit=record}catch{/* navigation effect reports storage failure */}
   const matching=records.find(item=>item.scope.repo.toLowerCase()===name.toLowerCase())
   const targetLabel=user?user.login+'/'+name:''
   const confirmedHere=unsavedReceipt&&user?.id===unsavedReceipt.owner.id&&user.login.toLowerCase()===unsavedReceipt.owner.login.toLowerCase()?unsavedReceipt:null
@@ -134,6 +137,8 @@ function CreationEntry({api,fixture=false}:Props){
       // Never navigate away from an unresolved creation/association receipt.
       if(repositoryCreationScopes(user.login,user.id,fixture).some(s=>readWriteCheck(s)?.state==='pending')||
         topicParticipationScopes(activityRoute.owner,activityRoute.repo,user.id,fixture,source.repository.id).some(s=>s.topic===activityRoute.topic&&readWriteCheck(s)?.state==='pending'))return
+      const init=readWriteCheck({actor:user.id,owner:participation.target.owner,repo:participation.target.repo,kind:'venture-init',fixture})
+      if(init&&init.state!=='confirmed')return
     }catch{setStorageError(WRITE_CHECK_ERROR);return}
     navigate(path,{replace:true})
   },[activityKey,source,user,canUseApp,participation,pending,checking,complete,activityResult,confirmedHere,storageError,records,navigate,fixture])
@@ -192,7 +197,7 @@ function CreationEntry({api,fixture=false}:Props){
   async function submitActivity(user:CreationUser){
     const route=activityRoute,snapshot=sourceCurrent.current
     if(!activityReady||!route||!snapshot?.config||!snapshot.repository.id||snapshot.config.topic!==route.topic||checkFlight.current||flight.current)return
-    const intent:ActivityIntent={owner:route.owner,repo:route.repo,expectedTopic:route.topic,sourceId:snapshot.repository.id,sourceHead:snapshot.headSha,actorId:user.id,expectedLogin:user.login,name,description}
+    const intent:ActivityIntent={owner:route.owner,repo:route.repo,expectedTopic:route.topic,sourceId:snapshot.repository.id,sourceHead:snapshot.headSha,actorId:user.id,expectedLogin:user.login,name,description,initializeInteraction:true}
     const scope=scopeFor(user,name),abort=new AbortController()
     flight.current=abort;setPending(true);setPhase('核验活动参与条件')
     const current=()=>flight.current===abort&&!abort.signal.aborted&&session.current.current===user&&activePath.current===activityPath&&sourceCurrent.current===snapshot
@@ -202,7 +207,7 @@ function CreationEntry({api,fixture=false}:Props){
       if(topicParticipationScopes(route.owner,route.repo,user.id,fixture,intent.sourceId).some(s=>s.topic===route.topic&&readWriteCheck(s)?.state==='pending')){setError('上次参与结果尚未确认，请返回活动核查原操作。');return}
       const proof=await api.activity.preview(intent,abort.signal)
       if(!current())return
-      if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并参与活动「'+readmeFields(snapshot.readme).title+'」？'))return
+      if(!window.confirm('确认在 @'+user.login+' 创建公开项目 '+user.login+'/'+name+'，并参与活动「'+readmeFields(snapshot.readme).title+'」，并开通项目互动与主页动态（创建运营讨论、锁定并提交项目配置）？'))return
       if(!current())return
       beginWriteCheck(scope);started=true;setPhase('创建公开项目')
       const created=await api.activity.create(intent,proof,abort.signal)
@@ -238,8 +243,7 @@ function CreationEntry({api,fixture=false}:Props){
         if(!current())return
         if(!['associated','already_associated'].includes(joined.state)||joined.sourceId!==intent.sourceId||joined.topic!==route.topic||joined.target.id!==receipt.id||joined.target.full_name.toLowerCase()!==receipt.full_name.toLowerCase()||!joined.names.includes(route.topic)||!original.priorTopics.every(n=>joined.names.includes(n)))throw Error('关联结果待确认')
         putWriteCheck(topicScope,{...original,state:'confirmed'})
-        setActivityResult(null)
-        setCompleted({receipt,entry:activityPath,associated:true})
+        await initializeActivity(user,receipt,abort.signal,current)
       }catch(e){
         if(!current())return
         if(definitiveCreationRejection(e)){
@@ -264,6 +268,51 @@ function CreationEntry({api,fixture=false}:Props){
       else setError(definitive?creationFailureText(e):'创建结果尚未确认，请先核查目标仓库。')
       if(activitySessionInvalidated(e))session.refresh()
     }finally{if(flight.current===abort){flight.current=null;setPending(false);setPhase('')}}
+  }
+  async function initializeActivity(user:CreationUser,receipt:CreationReceipt,signal:AbortSignal,current:()=>boolean){
+    if(!current())return
+    const scope:WriteCheckScope={actor:user.id,owner:receipt.owner.login,repo:receipt.name,kind:'venture-init',fixture}
+    const message=(text:string)=>setActivityResult({receipt,associated:true,message:'项目已创建并成功关联主题；'+text})
+    message('尚未确认开通项目互动。')
+    setPhase('核验项目互动开通条件')
+    let initial:WriteCheck|undefined
+    try{
+      // A newly created name must not reuse an older initialization record.
+      if(readWriteCheck(scope)){message('存在原开通记录，请在项目设置中核查。');return}
+      assertVentureFileConflicts(scope)
+      const preview=await api.interaction.get(scope.owner,scope.repo,signal,'import',user.id,receipt.id)
+      if(!current())return
+      const context=ventureContext(preview,user.id),imported=preview.importPreview
+      if(preview.repositoryAccess!=='installed'||preview.repositoryId!==receipt.id||!context||context.branch!==receipt.default_branch)
+        throw Error('目标项目身份、实际分支或授权未确认')
+      if(preview.state==='ready'){message('项目当前已有互动配置，请在项目设置中核查。');return}
+      if(preview.state!=='config_missing'||context.expectedFileSha!==null||preview.capability?.canInitialize!==true||!imported||
+        !Array.isArray(imported.data.team)||imported.data.team.length||Object.entries(imported.data.namespaces??{}).some(([key,value])=>key!=='channel'||!Array.isArray(value)||value.length))
+        throw Error('项目开通条件未确认，请在设置中手动核查')
+      assertVentureFileConflicts(scope)
+      if(readWriteCheck(scope))throw Error('已存在开通核查记录')
+      const operation=crypto.randomUUID()
+      const record:WriteCheck={state:'pending',operation,defaultBranch:context.branch,repositoryId:receipt.id}
+      beginWriteCheck(scope,record);initial=record
+      if(!current())return
+      setPhase('开通项目互动与主页动态')
+      const next=await api.interaction.initialize(scope.owner,scope.repo,operation,imported.importId,undefined,signal,{...context,expectedRepoId:receipt.id,autoFresh:true})
+      if(!current())return
+      const verified=next.state==='sync_pending'&&!!next.activation
+      const recordNext:WriteCheck={...record,state:verified?'confirmed':next.state==='awaiting_pr_merge'?'pending_pr':'pending',
+        ...(next.issueNumber?{issueNumber:next.issueNumber}:{}),
+        ...(next.prUrl||next.commitSha||next.issueUrl||next.branchUrl?{source:next.prUrl??(next.commitSha?receipt.html_url+'/commit/'+next.commitSha:next.issueUrl??next.branchUrl)}:{})}
+      try{putWriteCheck(scope,recordNext)}catch{message(verified?'互动已开通，但核查记录保存失败，请核查原操作。':'开通回执保存失败，请核查原操作。');return}
+      if(verified){
+        setActivityResult(null);setCompleted({receipt,entry:activityPath,associated:true,activated:true})
+      }else message(next.state==='awaiting_pr_merge'?'互动开通申请已提交，待维护 PR 合并生效。':next.issueNumber?'运营讨论已建立，开通尚未全部完成，请核查原操作。':'开通结果待核查，请勿重复提交。')
+    }catch(error){
+      if(!current())return
+      if(initial&&definitiveVentureRejection(error)){
+        try{clearWriteCheck(scope)}catch{message('开通核查记录无法更新，请核查原操作。');return}
+      }
+      message(initial&&!definitiveVentureRejection(error)?'开通结果待核查，请勿重复提交。':'互动尚未开通。'+creationFailureText(error)+' 请在项目设置中核查。')
+    }
   }
   function owns(scope:WriteCheckScope){
     return !!user&&session.current.current===user&&scope.actor===user.id&&scope.owner.toLowerCase()===user.login.toLowerCase()
@@ -314,14 +363,14 @@ function CreationEntry({api,fixture=false}:Props){
         {(error||storageError)&&<p role="alert" className={styles.error}>{storageError||error}</p>}
         {phase&&<p role="status">{phase}…</p>}
         {activityRoute&&source&&canUseApp&&!complete&&!activityResult&&<>{!participation&&<p role="status">正在核验参赛项目…</p>}
-          {participation?.match==='unique'&&<p role="status">你已拥有参赛项目。 <Link to={resourcePath(participation.target.owner,participation.target.repo)!}>打开我的项目</Link></p>}
+          {participation?.match==='unique'&&<p role="status">你已拥有参赛项目。 <Link to={resourcePath(participation.target.owner,participation.target.repo)!}>打开我的项目</Link>{pendingInit&&<> · 开通结果待核查。 <Link to={resourcePath(participation.target.owner,participation.target.repo)!+'/config/venture'}>核查互动开通</Link></>}</p>}
           {participation?.match==='unconfirmed'&&<p role="alert">暂时无法核验参赛项目。 <button type="button" onClick={()=>setSourceRevision(n=>n+1)}>重新核验</button></p>}
         </>}
         {complete&&<section role="status" aria-label="创建成功" className={styles.notice+' '+styles.confirmed}>
-          <strong ref={completeTitle} tabIndex={-1}><CheckIcon/> {complete.associated?'项目已创建并成功关联主题':'项目已创建'}</strong><p>{complete.receipt.full_name}</p>
+          <strong ref={completeTitle} tabIndex={-1}><CheckIcon/> {complete.associated?'项目已创建并成功关联主题':'项目已创建'}</strong><p>{complete.receipt.full_name}</p>{complete.activated&&<p>项目互动与主页动态已开通。</p>}
           <div className={styles.row+' '+styles.successActions}><Link className={styles.primary} to={complete.receipt.path} state={{creationHandoff:true,creationReceiptShown:true}}>打开项目</Link><a href={complete.receipt.html_url} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div>
         </section>}
-        {!complete&&activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link><Link to={returnPath}>{returnLabel}</Link>{!activityRoute&&<button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('')}}>创建其他项目</button>}</div>}</section>}
+        {!complete&&activityResult&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>{activityResult.receipt.full_name}</strong><p>{activityResult.message}</p>{!pending&&<div className={styles.row}><Link to={activityResult.receipt.path} state={{creationHandoff:true}}>打开项目</Link>{activityResult.associated&&<Link to={activityResult.receipt.path+'/config/venture'}>核查互动开通</Link>}<Link to={returnPath}>{returnLabel}</Link>{!activityRoute&&<button type="button" onClick={()=>{setActivityResult(null);setName('');setDescription('');setError('');setNameError('')}}>创建其他项目</button>}</div>}</section>}
         {permissionBlocked&&<div className={styles.row}><button type="button" onClick={session.refresh}>重新核验账号</button></div>}
         {confirmedHere&&<section role="status" className={styles.notice+' '+styles.confirmed}>
           <strong>项目已创建：{confirmedHere.full_name}</strong>
@@ -357,7 +406,7 @@ function CreationEntry({api,fixture=false}:Props){
           </div>
         </div>
         <div className={styles.divider}/>
-        <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success}><CheckIcon/></span> 项目介绍</span><span><span className={styles.success}><CheckIcon/></span> 项目讨论</span></div>
+        <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success}><CheckIcon/></span> 项目介绍</span><span><span className={styles.success}><CheckIcon/></span> 项目讨论</span>{activityRoute&&<span><span className={styles.success}><CheckIcon/></span> 项目互动与主页动态</span>}</div>
         <div className={styles.footer}>
           <div className={styles.actions}>
             {!pending&&<button className={styles.ghost} type="button" onClick={cancel}>取消</button>}

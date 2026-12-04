@@ -238,6 +238,21 @@ export async function requireSourceIssue(args,number,{open=false}={}){
   return found.issue
 }
 const canStart=source=>['config_missing','profile_only'].includes(source.state)
+function freshImport(current,imported){
+  if(current.state!=='config_missing'||current.fileSha!==null||!Array.isArray(imported.data.team)||imported.data.team.length||
+    Object.entries(imported.data.namespaces??{}).some(([key,value])=>key!=='channel'||!Array.isArray(value)||value.length))
+    deny('项目已有配置或历史资料，请在项目设置中核查后手动开通',409,'stale_preview')
+}
+function boundRepository(body,actor){
+  if(body.expectedRepoId!==undefined&&(!positive(body.expectedRepoId)||body.expectedRepoId!==actor.repositoryId))
+    deny('原项目身份已变化，请在 GitHub 人工核查',409,'invalid_target')
+}
+function checkedInitIssue(found,args,actor,operation){
+  const issue=validateInitIssue(found,args,actor,operation)
+  if(!issue.locked||!Array.isArray(found.raw.labels)||found.raw.labels.some(label=>typeof label?.name!=='string'||label.name.toLowerCase().startsWith('channel:')))
+    deny('原运营 Issue 未满足开通条件',409,'source_invalid')
+  return issue
+}
 const inheritedProfile=source=>{if(source?.state!=='profile_only')return {};const {version,kind,...fields}=source.config;return fields}
 async function readLegacy(args,current){
   const base=pathFor(args.owner,args.repo)
@@ -401,6 +416,7 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     if(file.sha!==current.fileSha||file.text!==current.configText)deny('资料来源已变化',409,'stale_preview')
   }
   const imported=await readLegacy({...args,actor},current)
+  if(body.autoFresh===true)freshImport(current,imported)
   if(!(checkOnly&&body.reconcileOnly===true)&&body.importId!==imported.importId)deny('历史数据已变化，请重新核对迁移预览',409,'stale_preview')
   const operation=body.operation
   args={...args,branch:current.branch}
@@ -457,10 +473,37 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     const now=await currentSource({...args,actor});assertBase(body,now)
     if(!canStart(now)||now.state!==current.state)throw Error('已有 Venture 配置或资料变化，禁止覆盖')
     const importedNow=await readLegacy({...args,actor},now)
+    if(body.autoFresh===true)freshImport(now,importedNow)
     if(importedNow.importId!==imported.importId)throw Error('历史数据已变化，请重新预览')
     const text=serializeVentureConfig({version:2,updates:issue.number,...imported.data,...inheritedProfile(now)},args.owner,args.repo)
-    return {...await saveVenture(args,actor,cap,now,text,{initializing:true}),...confirmed}
+    const saved=await saveVenture(args,actor,cap,now,text,{initializing:true})
+    if(body.autoFresh===true&&saved.state==='sync_pending'){
+      try{
+        const exact=checkedInitIssue(await inspectIssue(args,issue.number),args,actor,operation)
+        if(exact.id!==issue.id||saved.branch!==current.branch||!SHA.test(saved.headSha||'')||!SHA.test(saved.fileSha||''))throw Error('开通回执来源不一致')
+        return {...saved,...confirmed,activation:{repositoryId:actor.repositoryId,actorId:actor.user.id,operation,branch:saved.branch,headSha:saved.headSha,fileSha:saved.fileSha,issueId:exact.id,issueNumber:exact.number}}
+      }catch(error){return {...saved,...confirmed,state:'partial_failure',error:error.message,outcomeUnknown:true,requiresRefresh:true}}
+    }
+    return {...saved,...confirmed}
   }catch(error){return {state:'partial_failure',error:error.message,...confirmed,outcomeUnknown:true}}
+}
+// Read-only recovery of a bound operation; never re-enter initialization.
+async function checkReadyInitialization(args,body,actor,current){
+  if(body.reconcileOnly!==true||!positive(body.expectedRepoId)||current.state!=='ready'||typeof body.operation!=='string'||OP.exec(body.operation)?.[0]!==body.operation)
+    deny('原操作核查参数无效',409,'source_invalid')
+  const operation=body.operation
+  args={...args,branch:current.branch}
+  const found=await findOperation(args,actor,operation)
+  if(!found||found.number!==current.config.updates)deny('当前配置与原操作不匹配，请人工核查',409,'source_invalid')
+  const verified=await inspectActor(args)
+  boundRepository(body,verified)
+  if(verified.user.id!==actor.user.id||verified.installationId!==actor.installationId||!verified.userPermissions.admin)
+    deny('核查期间身份或权限已变化',403,'actor_changed')
+  const latest=await currentSource({...args,actor:verified});assertBase(body,latest)
+  if(latest.state!=='ready'||latest.config.updates!==found.number)deny('当前配置已变化',409,'stale_preview')
+  const exact=checkedInitIssue(await inspectIssue(args,found.number),args,verified,operation)
+  if(exact.id!==found.id)deny('原运营 Issue 已变化',409,'source_invalid')
+  return {state:'operation_ready',operation,issueNumber:exact.number,issueUrl:exact.url,outcomeUnknown:true}
 }
 async function publish(args,body,actor,cap,current){
   if(!cap.canPublish||current.state!=='ready'||body.issueNumber!==current.config.updates)deny('运营发布权限或配置来源未确认',403,'permission_denied')
@@ -678,11 +721,26 @@ export function createVentureConfigHandler(deps={}){
           const result=view!=='profile_check'?await profileView(privateArgs,actor,{get:githubRequest,target:targetState,rules:readBranchRules,readmeOnly:view==='readme'}):await checkProfileFile(privateArgs,actor,query,{get:githubRequest,target:targetState})
           return reply(result,200,{repositoryAccess:'installed'})
         }
+        if(query.has('expectedRepoId')){
+          const id=Number(query.get('expectedRepoId'))
+          if(deps.publication||view!=='import'||!positive(id)||String(id)!==query.get('expectedRepoId')||query.get('actorId')!==String(actor.user.id)||
+            [...query.keys()].some(k=>!['owner','repo','view','actorId','expectedRepoId','__lc_route'].includes(k)||query.getAll(k).length!==1))
+            deny('活动开通预检身份无效',403,'actor_changed')
+          boundRepository({expectedRepoId:id},actor)
+          const current=await currentSource({...privateArgs,actor})
+          const cap=await capability(privateArgs,actor,current)
+          let imported
+          if(current.state==='config_missing'&&cap.canInitialize){
+            imported=await readLegacy({...privateArgs,actor},current)
+            freshImport(current,imported)
+          }
+          return reply({...current,repositoryId:actor.repositoryId,capability:cap,...(imported?{importPreview:imported}:{})},200,{repositoryAccess:'installed'})
+        }
         const access=await accessFactory({owner,repo,permissions:['contents','issues']})
         if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')
         if(view==='summary')return reply(await summary(args,access,read),200,access)
         const snapshot=view==='venture'?await venturePreview(args,access,read):await readVentureSource(access,owner,repo,{read})
-        if(snapshot.state==='sync_branch_missing')return reply({...snapshot,capability:{state:'error',canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}},200,access)
+        if(snapshot.state==='sync_branch_missing')return reply({...snapshot,repositoryId:actor.repositoryId,capability:{state:'error',canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}},200,access)
         let cap,imported
         try{
           const current=await currentSource({...privateArgs,actor})
@@ -691,7 +749,7 @@ export function createVentureConfigHandler(deps={}){
           if(view==='import'&&canStart(current)&&cap.canInitialize)imported=await readLegacy({...privateArgs,actor},current)
           if(current.branch!=='main')cap.canSaveConfig=false
         }catch(error){cap={state:error.state||'error',...readFailureDetails(error),canSaveConfig:false,canInitialize:false,canPublish:false,canCreateLabels:false,canRemoveLabels:false}}
-        return reply({...snapshot,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
+        return reply({...snapshot,repositoryId:actor.repositoryId,capability:cap,...(imported?{importPreview:imported}:{})},200,access)
       }
       if(request.method!=='POST')return reply({error:'Method not allowed'},405)
       const query=new URL(request.url).searchParams
@@ -705,6 +763,9 @@ export function createVentureConfigHandler(deps={}){
       if(!actions.includes(body.action)||upload!==(body.action==='upload_profile_image'))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve,personalActor:context.personalActor,readOnlyCheck:body.action==='check_initialize'&&!deps.publication}
       const actor=await inspectActor(args);scope(body,actor)
+      if(body.expectedRepoId!==undefined&&!['initialize','resume_initialize','check_initialize'].includes(body.action)||body.autoFresh!==undefined&&(body.action!=='initialize'||body.autoFresh!==true||!positive(body.expectedRepoId)))deny('无效活动开通参数',400,'invalid_target')
+      boundRepository(body,actor)
+      if(body.expectedRepoId!==undefined&&context.repository&&context.repository.id!==body.expectedRepoId)deny('写入目标已变化',409,'invalid_target')
       if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
       if(body.action==='save_description')return reply(await saveRepositoryDescription(args,actor,body,invalidateSource))
       if(['save_profile','save_readme','upload_profile_image'].includes(body.action)){
@@ -716,15 +777,17 @@ export function createVentureConfigHandler(deps={}){
       if(body.reconcileOnly!==undefined){
         // A read-only check may start from the original actor/branch/operation record.
         // It does not issue a write capability or authorize initialization/resume.
-        if(!args.readOnlyCheck||body.reconcileOnly!==true||Object.keys(body).some(key=>!['action','owner','repo','actorId','branch','confirmed','operation','reconcileOnly'].includes(key)))deny('无效原操作核查请求',400)
+        if(!args.readOnlyCheck||body.reconcileOnly!==true||Object.keys(body).some(key=>!['action','owner','repo','actorId','branch','confirmed','operation','reconcileOnly','expectedRepoId'].includes(key)))deny('无效原操作核查请求',400)
         if(body.branch!==current.branch)deny('原操作默认分支已变化，请在 GitHub 人工核查',409,'stale_preview')
         body={...body,expectedHeadSha:current.headSha,expectedFileSha:current.fileSha}
       }
       assertBase(body,current)
+      if(body.action==='check_initialize'&&body.reconcileOnly===true&&body.expectedRepoId!==undefined&&current.state==='ready')
+        return reply({...await checkReadyInitialization(args,body,actor,current),repositoryId:actor.repositoryId})
       const cap=await capability(args,actor,current)
       if(['initialize','resume_initialize','check_initialize'].includes(body.action)){
         const result=await initialize(args,body,actor,cap,current,body.action==='resume_initialize',body.action==='check_initialize')
-        return body.action==='check_initialize'?reply(result):configResult(args,result)
+        return body.action==='check_initialize'?reply({...result,...(body.expectedRepoId===undefined?{}:{repositoryId:actor.repositoryId})}):configResult(args,result)
       }
       if(body.action==='publish_update')return reply(await publish(args,body,actor,cap,current))
       if(body.action==='edit_update')return reply(await editUpdate(args,body,actor,cap,current))

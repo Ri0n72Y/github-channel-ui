@@ -9,7 +9,7 @@ export type WriteCheckScope = {
 }
 export type WriteCheck = {
   state:'pending'|'confirmed'|'pending_pr'; source?:string;
-  headSha?:string; fileSha?:string|null; defaultBranch?:string; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence;descriptionEvidence?:{repositoryId:number;digest:string};participationRetry?:{sourceHead:string;at:number}
+  headSha?:string; fileSha?:string|null; defaultBranch?:string; repositoryId?:number; operation?:string; issueNumber?:number; priorTopics?:string[];fileEvidence?:FileWriteEvidence;descriptionEvidence?:{repositoryId:number;digest:string};participationRetry?:{sourceHead:string;at:number}
 }
 export type FileWriteEvidence={repositoryId:number;branch:'main';path:string;expectedHeadSha:string;expectedFileSha:string|null;digest:string}
 export const WRITE_CHECK_ERROR='无法可靠保存提交核查记录。请检查当前标签页的会话存储；核查 GitHub 中的实际结果后再操作。'
@@ -60,7 +60,7 @@ function validSource(scope:WriteCheckScope,source:unknown):source is string{
 export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteCheck{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(WRITE_CHECK_ERROR)
   const record=value as Record<string,unknown>
-  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','operation','issueNumber','priorTopics','fileEvidence','descriptionEvidence','participationRetry'].includes(key))||
+  if(Object.keys(record).some(key=>!['state','source','headSha','fileSha','defaultBranch','repositoryId','operation','issueNumber','priorTopics','fileEvidence','descriptionEvidence','participationRetry'].includes(key))||
       typeof record.state!=='string'||!['pending','confirmed','pending_pr'].includes(record.state)||
       (record.source!==undefined&&!validSource(scope,record.source)))throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='venture-description'){
@@ -93,6 +93,7 @@ export function validateWriteCheck(scope:WriteCheckScope,value:unknown):WriteChe
   }else if(scope.kind==='venture-init'){
     if(record.defaultBranch!==undefined&&!validCreationBranch(record.defaultBranch))throw Error(WRITE_CHECK_ERROR)
   }else if(record.defaultBranch!==undefined)throw Error(WRITE_CHECK_ERROR)
+  if(record.repositoryId!==undefined&&(scope.kind!=='venture-init'||!stableActor(record.repositoryId)||!validCreationBranch(record.defaultBranch)))throw Error(WRITE_CHECK_ERROR)
   if(scope.kind==='venture-init'){
     if(typeof record.operation!=='string'||OP.exec(record.operation)?.[0]!==record.operation||
       (record.issueNumber!==undefined&&!stableActor(record.issueNumber))||
@@ -127,6 +128,15 @@ export function putWriteCheck(scope:WriteCheckScope,record:WriteCheck):void{
     window.sessionStorage.setItem(key,raw)
     if(window.sessionStorage.getItem(key)!==raw)throw Error(WRITE_CHECK_ERROR)
   }catch{throw Error(WRITE_CHECK_ERROR)}
+}
+/** All initialization/config/member entries share this file-mutation exclusion. */
+export function assertVentureFileConflicts(scope:WriteCheckScope):void{
+  if(!['venture-init','venture-config','venture-member'].includes(scope.kind))return
+  for(const kind of ['venture-init','venture-config','venture-member'] as const){
+    if(kind===scope.kind)continue
+    const other=readWriteCheck({...scope,kind})
+    if(other&&other.state!=='confirmed')throw Error('同一项目配置仍有待核查的提交，请先处理原操作')
+  }
 }
 export function beginWriteCheck(scope:WriteCheckScope,record:WriteCheck={state:'pending'}):void{
   const existing=readWriteCheck(scope)

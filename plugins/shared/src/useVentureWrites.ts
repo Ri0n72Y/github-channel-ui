@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {subscribeSessionChanged,emitSessionChanged} from './session-change'
-import {readWriteCheck,putWriteCheck,clearWriteCheck,stableActor,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope,type VentureWriteKind} from './write-check'
+import {readWriteCheck,putWriteCheck,clearWriteCheck,assertVentureFileConflicts,stableActor,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope,type VentureWriteKind} from './write-check'
 import {appSessionMessage,type AppSession} from '../../github-access/src/access'
 const anonymous:AppSession={authenticated:false,actor:null,installation:'unknown'}
 type Records=Partial<Record<VentureWriteKind,WriteCheck|null>>
@@ -48,15 +48,9 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
     const scope:WriteCheckScope={actor:identity.current,owner,repo,kind,fixture}
     try{
       const current=readWriteCheck(scope)
-      if(['venture-init','venture-config','venture-member'].includes(kind)){
-        for(const related of ['venture-init','venture-config','venture-member'] as const){
-          if(related===kind)continue
-          const other=readWriteCheck({...scope,kind:related})
-          if(other&&other.state!=='confirmed')throw Error('同一项目配置仍有待核查的提交，请先处理原操作')
-        }
-      }
+      assertVentureFileConflicts(scope)
       if(resume){
-        if(current?.state!=='pending'||kind!=='venture-init'||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch||current.issueNumber!==initial.issueNumber)throw Error('原初始化核查记录不可用')
+        if(current?.state!=='pending'||kind!=='venture-init'||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch||current.repositoryId!==initial.repositoryId||current.issueNumber!==initial.issueNumber)throw Error('原初始化核查记录不可用')
       }else if(current&&current.state!=='confirmed')throw Error('上次提交仍需在 GitHub 核查')
       putWriteCheck(scope,initial)
       setRecords(old=>({...old,[kind]:initial}))
@@ -70,7 +64,7 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
     const scope:WriteCheckScope={actor:identity.current,owner,repo,kind:'venture-init',fixture}
     try{
       const current=readWriteCheck(scope)
-      if(current?.state!=='pending'||!current.operation||!current.defaultBranch||current.issueNumber!==undefined||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch)return null
+      if(current?.state!=='pending'||!current.operation||!current.defaultBranch||(current.issueNumber!==initial.issueNumber||current.issueNumber!==undefined&&!current.repositoryId)||current.operation!==initial.operation||current.defaultBranch!==initial.defaultBranch||current.repositoryId!==initial.repositoryId)return null
     }catch(failure){available.current=false;setError(failure instanceof Error?failure.message:WRITE_CHECK_ERROR);return null}
     const job={scope,controller:new AbortController()}
     flight.current=job;setPending(true);return job

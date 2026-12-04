@@ -47,7 +47,7 @@ export function parseReceipt(value:unknown,target:ParticipationProject,states:st
 // Only explicit, consistent endpoint rejection envelopes prove the write was not accepted.
 const rejectedStatuses:Readonly<Record<string,readonly number[]>>=Object.freeze({
   rejected:[400,401,403,404,409,413,415,422,429,502,503],
-  unauthenticated:[401],actor_changed:[403],administration_required:[403],
+  unauthenticated:[401],actor_changed:[403],administration_required:[403],initialization_grant_required:[403],
   account_installation_required:[403],account_installation_suspended:[403],
   account_installation_unknown:[401,403,429,502,503],
   target_ineligible:[403],target_authorization_required:[403],

@@ -1004,6 +1004,9 @@ test('registered activity creation route keeps distinct receipts, explicit confi
  const target={id:77,owner:'member',repo:'demo',full_name:'member/demo',html_url:'https://github.com/member/demo'}
  const createScope={actor:42,owner:'member',repo:'demo',kind:'repository-create'}
  const joinScope={actor:42,owner:'sample',repo:'repo',kind:'topic-participation',sourceId:50,targetId:77,topic:'labourchain',targetOwner:'member',targetRepo:'demo'}
+ const initScope={actor:42,owner:'member',repo:'demo',kind:'venture-init'},issueUrl='https://github.com/member/demo/issues/22'
+ const initHead='a'.repeat(40),savedHead='c'.repeat(40),savedFile='d'.repeat(40),importId='b'.repeat(64)
+ const fullChain=['preview_create_topic','create_topic_repository','join_created_repository','import_interaction','initialize']
  const http=githubHttpFixture('https://labour.test','user-token',{manual:true})
  async function actualPreviewFailure(intent){
   const limited=mode==='preview-rate'
@@ -1011,7 +1014,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     if(u.pathname==='/user')return json(actor)
     if(u.pathname==='/users/member/installation'){
       http.assertApp(init.headers.Authorization)
-      return limited?json({},429,{'Retry-After':'15'}):json({id:17,account:actor,suspended_at:null,permissions:{administration:'write'}})
+      return limited?json({},429,{'Retry-After':'15'}):json({id:17,account:actor,suspended_at:null,permissions:{administration:'write',issues:'write',contents:'write'}})
     }
     if(u.pathname==='/repos/sample/repo')return json({id:50,private:false,full_name:'sample/repo',default_branch:'main'})
   }})
@@ -1026,7 +1029,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
     return response
   }finally{http.restore()}
  }
- let currentActor=42,currentLogin='member',installation='installed',sessionReads=0,mode='success',actions=[],confirmations=0,releaseJoin
+ let currentActor=42,currentLogin='member',installation='installed',sessionReads=0,mode='success',actions=[],confirmations=0,releaseJoin,releaseInit
  const api=createRepositoryCreateApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test'),method=init.method||'GET'
   if(u.pathname==='/api/github-session'){
@@ -1045,10 +1048,34 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    const match=mode==='bound'?'unique':mode==='binding-conflict'?'multiple':mode==='binding-unknown'?'unconfirmed':'none'
    return Response.json({state:'my_project',actorId:currentActor,sourceId:50,sourceHead:source.headSha,topic:'labourchain',match,...(match==='unique'?{target}:{})})
   }
+  if(u.pathname==='/api/repo-config'){
+   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
+   if(method==='GET'){
+    actions.push('import_interaction')
+    assert.deepEqual(Object.fromEntries(u.searchParams),{owner:'member',repo:'demo',view:'import',actorId:'42',expectedRepoId:'77'})
+    assert.equal(readWriteCheck(initScope),null)
+    if(mode==='fresh-denied')return Response.json({error:'not installed'},{status:403})
+    return Response.json({state:mode==='fresh-profile'?'profile_only':mode==='fresh-ready'?'ready':'config_missing',repositoryId:mode==='fresh-id'?78:77,
+      branch:mode==='fresh-branch'?'main':'develop',headSha:initHead,fileSha:null,capability:{state:'ready',user:{id:mode==='fresh-actor'?43:42,login:'member'},canInitialize:mode!=='fresh-permission'},
+      importPreview:{data:{team:mode==='fresh-legacy'?[{id:'old',name:'Old'}]:[]},importId,source:'main_missing'}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+   }
+   assert.equal(method,'POST');actions.push('initialize');const p=JSON.parse(init.body),ledger=readWriteCheck(initScope)
+   assert.match(p.operation,/^[a-f\d-]{36}$/i)
+   assert.deepEqual(p,{action:'initialize',owner:'member',repo:'demo',actorId:42,branch:'develop',expectedHeadSha:initHead,expectedFileSha:null,expectedRepoId:77,autoFresh:true,confirmed:true,operation:ledger.operation,importId})
+   assert.deepEqual(ledger,{state:'pending',operation:p.operation,defaultBranch:'develop',repositoryId:77})
+   if(mode==='init-denied')return Response.json({state:'permission_denied',error:'permission changed',outcomeUnknown:false},{status:403})
+   if(mode==='init-unknown')throw Error('lost initialization response')
+   if(mode==='init-partial')return Response.json({state:'partial_failure',error:'lock failed',outcomeUnknown:false,operation:p.operation,issueNumber:22,issueUrl})
+   if(mode==='init-pr')return Response.json({state:'awaiting_pr_merge',operation:p.operation,issueNumber:22,issueUrl,prUrl:'https://github.com/member/demo/pull/8'})
+   const body={state:'sync_pending',operation:p.operation,issueNumber:22,issueUrl,branch:'develop',commitSha:savedHead,headSha:savedHead,fileSha:savedFile,
+     activation:{repositoryId:mode==='init-bad-receipt'?78:77,actorId:42,operation:p.operation,branch:'develop',headSha:savedHead,fileSha:savedFile,issueId:222,issueNumber:22}}
+   if(mode==='init-late')return new Promise(resolve=>{releaseInit=()=>resolve(Response.json(body))})
+   return Response.json(body)
+  }
   assert.equal(method,'POST');const p=JSON.parse(init.body)
   if(u.pathname==='/api/repos'){actions.push('ordinary');assert.equal(p.confirmed,true);return Response.json({state:'created',repository},{status:201})}
   assert.equal(u.pathname,'/api/topic-projects')
-  actions.push(p.action);assert.equal(p.actorId,42);assert.equal(p.sourceId,50);assert.equal(p.sourceHead,source.headSha);assert.equal(p.expectedTopic,'labourchain')
+  actions.push(p.action);assert.equal(p.initializeInteraction,true);assert.equal(p.actorId,42);assert.equal(p.sourceId,50);assert.equal(p.sourceHead,source.headSha);assert.equal(p.expectedTopic,'labourchain')
   if(p.action==='preview_create_topic'){
    assert.equal(p.confirmed,undefined)
    if(mode==='grant')return Response.json({state:'administration_required',error:'当前暂不支持为项目添加主题',outcomeUnknown:false},{status:403})
@@ -1131,11 +1158,11 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await reset();mode='success';await open();await fill()
   window.confirm=()=>{confirmations++;return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
   window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
-  assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository']);assert.equal(confirmations,2)
+  assert.deepEqual(actions,['preview_create_topic',...fullChain]);assert.equal(confirmations,2);assert.equal(readWriteCheck(initScope).state,'confirmed');assert.equal(readWriteCheck(initScope).repositoryId,77)
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
   const success=()=>view.host.querySelector('[aria-label="创建成功"]')
   const assertSingle=()=>{
-   assert.ok(success());assert.deepEqual([...success().querySelectorAll('a')].map(a=>[a.textContent.trim(),a.getAttribute('href')]),[['打开项目','/member/demo'],['在 GitHub 查看','https://github.com/member/demo']])
+   assert.ok(success());assert.match(success().textContent,/项目互动与主页动态已开通/);assert.deepEqual([...success().querySelectorAll('a')].map(a=>[a.textContent.trim(),a.getAttribute('href')]),[['打开项目','/member/demo'],['在 GitHub 查看','https://github.com/member/demo']])
    assert.equal(view.host.querySelector('#repository-name'),null);assert.equal(view.host.querySelector('button[type=submit]'),null)
    assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]'),null);assert.doesNotMatch(view.host.textContent,/此目标已创建|创建其他项目|已收录/)
   }
@@ -1144,26 +1171,26 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   await expectProjectReadme(view.host,/Activity project README/,'activity success opens home')
   assert.doesNotMatch(view.host.textContent,/项目已创建/)
   assert.deepEqual(activityBranches.at(-1),['member','demo','develop'])
-  assert.deepEqual(actions,['preview_create_topic','preview_create_topic','create_topic_repository','join_created_repository'])
+  assert.deepEqual(actions,['preview_create_topic',...fullChain])
   await reset();mode='already';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'already associated, not inclusion')
   assertSingle();activityHomeAvailable=false
   await act(async()=>success().querySelector('a[href="/member/demo"]').click())
   await expectLoaded(view.host,/项目已创建，内容暂未加载/,'activity home failure receipt')
   assert.ok(view.host.querySelector('a[href="https://github.com/member/demo"]'))
   assert.ok([...view.host.querySelectorAll('button')].some(b=>b.textContent==='重新读取'))
-  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  assert.deepEqual(actions,fullChain)
   // A successful receipt is not carried into another creation entry or actor.
   await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'entry-bound receipt')
   await act(async()=>navigateEntry('/repository-create'));await expectLoaded(view.host,/@member/,'ordinary entry after activity')
   assert.equal(success(),null);assert.equal(view.host.querySelector('#repository-name').value,'')
-  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  assert.deepEqual(actions,fullChain)
   await act(async()=>navigateEntry(path));await expectLoaded(view.host,/Controlled Activity/,'return activity entry')
   assert.equal(success(),null);await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
-  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  assert.deepEqual(actions,fullChain)
   await reset();mode='success';await open();await fill();await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'actor-bound receipt')
   currentActor=43;currentLogin='other';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await expectLoaded(view.host,/@other/,'other actor')
   assert.equal(success(),null);assert.equal(view.host.querySelector('a[href="/member/demo"]'),null)
-  assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
+  assert.deepEqual(actions,fullChain)
   for(const variant of ['bad201','conflict','partial','unknown']){
    await reset();mode=variant;await open();await fill();await submit()
    assert.equal(confirmations,1);assert.deepEqual(actions,variant==='unknown'?['preview_create_topic','create_topic_repository','join_created_repository']:['preview_create_topic','create_topic_repository'])
@@ -1171,6 +1198,23 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    assert.equal(readWriteCheck(joinScope)?.state,variant==='unknown'?'pending':undefined)
    if(variant==='partial'||variant==='unknown')assert.ok(view.host.querySelector('a[href="/member/demo"]'))
   }
+  for(const variant of ['fresh-id','fresh-actor','fresh-branch','fresh-profile','fresh-legacy','fresh-permission','fresh-denied','fresh-ready','init-denied','init-partial','init-pr','init-unknown','init-bad-receipt']){
+   await reset();mode=variant;await open();await fill();await submit()
+   await expectLoaded(view.host,/项目已创建并成功关联主题；/,'preserve the first two stages')
+   const expected=variant.startsWith('fresh-')?fullChain.slice(0,4):fullChain
+   assert.deepEqual(actions,expected);assert.equal(confirmations,1);assert.equal(success(),null)
+   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
+   assert.equal(readWriteCheck(initScope)?.state,variant.startsWith('fresh-')||variant==='init-denied'?undefined:variant==='init-pr'?'pending_pr':'pending')
+   if(variant==='init-partial'){assert.equal(readWriteCheck(initScope).issueNumber,22);assert.equal(readWriteCheck(initScope).source,issueUrl)}
+   assert.ok(view.host.querySelector('a[href="/member/demo/config/venture"]'));assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
+  }
+  await reset();mode='init-late';await open();await fill();await submit();assert.equal(typeof releaseInit,'function')
+  currentActor=43;currentLogin='other';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await act(async()=>releaseInit())
+  assert.equal(readWriteCheck(initScope).state,'pending');assert.equal(success(),null);assert.deepEqual(actions,fullChain)
+  await reset();mode='init-unknown';await open();await fill();await submit()
+  await view.close();view=null;mode='bound';await open();await expectLoaded(view.host,/开通结果待核查/,'original initialization survives remount')
+  assert.ok(view.host.querySelector('a[href="/member/demo/config/venture"]'));assert.deepEqual(actions,fullChain)
   await reset();mode='grant';await open();await fill();await submit();await expectLoaded(view.host,/当前暂不支持/,'grant denial')
   assert.deepEqual(actions,['preview_create_topic']);assert.equal(confirmations,0);assert.equal(readWriteCheck(createScope),null)
   assert.equal(view.host.querySelector('input[type=checkbox]'),null)
@@ -1285,6 +1329,17 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
    assert.deepEqual(actions,['preview_create_topic','create_topic_repository','join_created_repository'])
   }finally{proto.setItem=set}
+  for(const state of ['pending','confirmed']){
+   await reset();mode='success';await open();await fill()
+   const key=writeCheckKey(initScope)
+   try{
+    proto.setItem=function(k,value){if(k===key&&JSON.parse(value).state===state)throw Error('init ledger failure');return set.call(this,k,value)}
+    await submit();await expectLoaded(view.host,/项目已创建并成功关联主题；/,'init storage failure preserves earlier receipts')
+    assert.equal(success(),null);assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
+    assert.deepEqual(actions,state==='pending'?fullChain.slice(0,4):fullChain)
+    assert.equal(readWriteCheck(initScope)?.state,state==='pending'?undefined:'pending')
+   }finally{proto.setItem=set}
+  }
   await reset();mode='late';await open();await fill();await submit();assert.equal(typeof releaseJoin,'function')
   currentActor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
   await act(async()=>releaseJoin(Response.json({state:'associated',sourceId:50,topic:'labourchain',target,registered:true,names:['existing','labourchain']})))
