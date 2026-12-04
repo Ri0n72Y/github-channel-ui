@@ -763,9 +763,11 @@ export function createVentureConfigHandler(deps={}){
       if(!actions.includes(body.action)||upload!==(body.action==='upload_profile_image'))deny('未知 Venture 操作')
       const args={owner:body.owner,repo:body.repo,token,fetcher,resolve,personalActor:context.personalActor,readOnlyCheck:body.action==='check_initialize'&&!deps.publication}
       const actor=await inspectActor(args);scope(body,actor)
-      if(body.expectedRepoId!==undefined&&!['initialize','resume_initialize','check_initialize'].includes(body.action)||body.autoFresh!==undefined&&(body.action!=='initialize'||body.autoFresh!==true||!positive(body.expectedRepoId)))deny('无效活动开通参数',400,'invalid_target')
-      boundRepository(body,actor)
-      if(body.expectedRepoId!==undefined&&context.repository&&context.repository.id!==body.expectedRepoId)deny('写入目标已变化',409,'invalid_target')
+      if(body.autoFresh!==undefined&&(body.action!=='initialize'||body.autoFresh!==true||!positive(body.expectedRepoId)))deny('无效活动开通参数',400,'invalid_target')
+      if(['initialize','resume_initialize','check_initialize'].includes(body.action)){
+        boundRepository(body,actor)
+        if(body.expectedRepoId!==undefined&&context.repository&&context.repository.id!==body.expectedRepoId)deny('写入目标已变化',409,'invalid_target')
+      }
       if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
       if(body.action==='save_description')return reply(await saveRepositoryDescription(args,actor,body,invalidateSource))
       if(['save_profile','save_readme','upload_profile_image'].includes(body.action)){
