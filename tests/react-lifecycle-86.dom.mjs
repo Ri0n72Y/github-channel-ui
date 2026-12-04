@@ -3569,9 +3569,15 @@ test('registered Venture edit uses original author and version, media input and 
   await submit();await flush();await click(editor(),'编辑原文');assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
   rows=rows.map(x=>x.id===77?item(77,123,'External version',t1):x)
   await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  // A reload may remount the editor in its default presentation, but it must
+  // preserve the exact raw draft and the stale-version gate.
+  if(buttonWith(editor(),'编辑原文')){
+   assert.equal(area().value,'Original\n')
+   await click(editor(),'编辑原文')
+  }
   assert.equal(area().value,edited);assert.equal(save().disabled,true)
   await click(editor(),'采用当前版本');assert.equal(area().value,edited);assert.equal(save().disabled,false)
-  mode='unknown';await submit();await flush();assert.equal(posts.length,2);assert.equal(posts[1].expectedUpdatedAt,t1)
+  mode='unknown';await submit();await flush();assert.equal(posts.length,2);assert.equal(posts[1].expectedUpdatedAt,t1);assert.equal(posts[1].content,edited)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',source:url+'#issuecomment-77'});assert.equal(save().disabled,true)
   await submit();assert.equal(posts.length,2)
   assert.ok(app.host.querySelector('#venture-update-content'),'publish lock is independent')
