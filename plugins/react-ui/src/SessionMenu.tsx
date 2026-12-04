@@ -144,8 +144,8 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
     </a>}
     {session.state==='authenticated'&&session.user&&<>
       {session.app?.installation!=='installed'&&<button ref={installTrigger} type="button" className={styles.installationStatus}
-        aria-label={(retrying?'检查中':session.app?.installation==='not_installed'?'未安装APP':session.app?.installation==='suspended'?'安装已暂停':'状态待确认')+(session.app?.installation==='not_installed'?'，授权 Geekathon 访问你的 GitHub 项目':'')+'，重试安装状态检查'}
-        title={session.app?.installation==='not_installed'?'授权 Geekathon 访问你的 GitHub 项目':'重新确认授权状态'}
+        aria-label={(retrying?'检查中':session.app?.installation==='not_installed'?'未安装APP':session.app?.installation==='suspended'?'安装已暂停':'状态待确认')+(session.app?.installation==='not_installed'?'，授权 Jike Hackathon 访问你的 GitHub 项目':'')+'，重试安装状态检查'}
+        title={session.app?.installation==='not_installed'?'授权 Jike Hackathon 访问你的 GitHub 项目':'重新确认授权状态'}
         aria-busy={retrying} aria-disabled={retrying||pending} onClick={()=>void retryInstallation()}>
         <span className={styles.installationLabel}>{retrying?'检查中…':session.app?.installation==='not_installed'?'未安装APP':session.app?.installation==='suspended'?'安装已暂停':'状态待确认'}</span>
         {!retrying&&<span className={styles.installationRetry}>{session.app?.installation==='not_installed'?'安装 APP':'重新确认'}</span>}

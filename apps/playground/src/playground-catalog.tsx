@@ -38,7 +38,7 @@ export function PlaygroundLanding({sessionRequest}: {sessionRequest?:RequestFn} 
 }
 export function PlaygroundCatalog() {
   return <main className={styles.page}>
-    <p className={styles.eyebrow}>Geekathon / Playground</p>
+    <p className={styles.eyebrow}>Jike Hackathon / Playground</p>
     <h1>插件目录</h1>
     <p>插件示例使用受控 Fixture，业务跳转仍在示例环境内。</p>
     <ul className={styles.catalog}>{PLAYGROUND_PLUGINS.map(plugin =>

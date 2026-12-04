@@ -389,7 +389,7 @@ function CreationEntry({api,fixture=false}:Props){
           {diagnostic?.key===scope.repo&&<p>{diagnostic.text} {diagnostic.connected&&<Link to={'/'+scope.owner+'/'+scope.repo}>打开现有项目（本次创建尚未确认）</Link>}</p>}
         </section>)}
         {!complete&&matching?.record.state==='confirmed'&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>此目标已创建。</strong><div className={styles.row}><Link to={'/'+matching.scope.owner+'/'+matching.scope.repo} state={{creationHandoff:true}}>打开项目</Link><a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div></section>}
-        {complete?null:!canUseApp?<p role="status">{user.installation==='not_installed'?'请通过页面顶部的“未安装APP”授权 Geekathon 访问你的 GitHub 项目。':user.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。'} <button type="button" onClick={session.refresh}>重新核验账号</button>{activityRoute&&user.installation==='not_installed'&&<button type="button" onClick={()=>{installIntent.current=user.id;session.refresh()}}>核验并安装 APP</button>}</p>:<>
+        {complete?null:!canUseApp?<p role="status">{user.installation==='not_installed'?'请通过页面顶部的“未安装APP”授权 Jike Hackathon 访问你的 GitHub 项目。':user.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。'} <button type="button" onClick={session.refresh}>重新核验账号</button>{activityRoute&&user.installation==='not_installed'&&<button type="button" onClick={()=>{installIntent.current=user.id;session.refresh()}}>核验并安装 APP</button>}</p>:<>
         <div className={styles.divider}/>
         <div className={styles.fieldGrid}>
           <div className={styles.field}><label htmlFor="repository-name">项目名称 <small>（必填）</small></label>
