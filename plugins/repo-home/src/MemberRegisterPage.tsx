@@ -6,6 +6,8 @@ import { useRepoAccess } from '../../github-access/src/useRepoAccess'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router'
 import { safeHttps, validLogin, validateMemberInput } from './domain.mjs'
+import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
+import {ExternalIcon,PlusIcon,SettingsActionIcon} from '../../shared/src/Presentation'
 import { repoHomeStatus, type MemberCapability, type MemberSubmitResult,
   type RepoHomeApi } from './service'
 import styles from './RepoHome.module.css'
@@ -17,7 +19,7 @@ const memberKinds=['venture-member','venture-config','venture-init'] as const
 type Fields = { name: string; githubUsername: string; role: string; bio: string; avatarUrl: string;
   links: Array<{ label: string; url: string }> }
 const initial = (): Fields => ({ name: '', githubUsername: '', role: '', bio: '', avatarUrl: '',
-  links: [{ label: '', url: '' }, { label: '', url: '' }, { label: '', url: '' }] })
+  links: [] })
 type FieldKey = keyof Omit<Fields, 'links'> | `links.${number}.label` | `links.${number}.url`
 type FieldErrors = Partial<Record<FieldKey, string>>
 
@@ -73,6 +75,8 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const login = loginHref(base + '/members/register')
   const [fields, setFields] = useState<Fields>(initial)
+  const [previewUrl,setPreviewUrl]=useState<string|null>(null),[failedPreview,setFailedPreview]=useState<string|null>(null)
+  const addLinkButton=useRef<HTMLButtonElement>(null),newLinkFocus=useRef<number|null>(null),returnLinkFocus=useRef(false)
   const [capability, setCapability] = useState<MemberCapability | null>(null)
   const [authStatus, setAuthStatus] = useState<number | null>(null)
   const [error, setErrorText] = useState(''),[problem,setProblem]=useState<Problem|null>(null)
@@ -81,6 +85,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   // After the first submit, diagnostics follow current field values.
   const fieldErrors: FieldErrors = submitAttempted ? validateVisibleFields(fields) : {}
   const fieldRefs = useRef<Partial<Record<FieldKey, HTMLInputElement | HTMLTextAreaElement | null>>>({})
+  useEffect(()=>{if(returnLinkFocus.current){returnLinkFocus.current=false;addLinkButton.current?.focus()}else if(newLinkFocus.current!==null){fieldRefs.current[`links.${newLinkFocus.current}.label`]?.focus();newLinkFocus.current=null}},[fields.links.length])
   const [result, setResult] = useState<MemberSubmitResult | null>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
   const [revision, setRevision] = useState(0)
@@ -91,7 +96,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
   const capAbort=useRef<AbortController|null>(null)
   const writes=useVentureWrites(configApi.getAppSession,owner,repo,memberKinds,fixture,actor=>{
     if(actor)savedFields.current={actor,fields:liveFields.current}
-    capAbort.current?.abort();setFields(initial());setResult(null);setCapability(null);setError('')
+    capAbort.current?.abort();setFields(initial());setPreviewUrl(null);setFailedPreview(null);newLinkFocus.current=null;returnLinkFocus.current=false;setSubmitAttempted(false);setResult(null);setCapability(null);setError('')
   })
   const record=writes.records['venture-member'],pending=writes.pending
   const writeOutcomeUnknown=record?.state==='pending'||record?.state==='pending_pr'
@@ -121,7 +126,6 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     if (first) {
       setError('')
       const field = fieldRefs.current[first]
-      field?.closest('details')?.setAttribute('open','')
       field?.focus()
       return
     }
@@ -160,16 +164,27 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     setFields(previous => ({ ...previous, links: previous.links.map((entry, i) =>
       i === index ? { ...entry, [key]: value } : entry) }))
   }
+  const avatarCandidate=fields.avatarUrl.trim()
+  const previewCandidate=safeHttps(avatarCandidate)?safeConfiguredImageUrl(avatarCandidate):null
+  const displayedAvatar=previewUrl===previewCandidate&&failedPreview!==previewUrl?previewUrl:null
+  function addLink(){
+    if(fields.links.length>=3)return
+    newLinkFocus.current=fields.links.length
+    setFields(previous=>previous.links.length>=3?previous:{...previous,links:[...previous.links,{label:'',url:''}]})
+  }
+  function removeLink(index:number){
+    returnLinkFocus.current=true
+    setFields(previous=>({...previous,links:previous.links.filter((_,i)=>i!==index)}))
+  }
   const resultUrl = result ? trustedMemberResultUrl(result, owner, repo) : null
   if(!projectReady)return null
   return <section className={[styles.page, styles.registerPage].join(' ')}>
     <nav className={styles.registerBreadcrumb} aria-label="成员登记导航">
-      <Link to={base}>项目</Link><span aria-hidden="true">/</span>
-      <Link to={base + '/members'}>团队成员</Link><span aria-hidden="true">/</span><span>添加成员</span>
+      <Link to={base}>项目</Link><span aria-hidden="true">/</span><Link to={base + '/members'}>团队成员</Link>
     </nav>
     <header className={styles.registerHeader}>
-      <h1>添加团队成员</h1>
-      <p>将成员添加到 <strong>{owner}/{repo}</strong>。</p>
+      <h1>添加成员</h1>
+      <p>填写成员的公开资料，姓名为必填项。</p>
       
     </header>
     {result && <section className={styles.submitResult} role="status" aria-live="polite">
@@ -208,33 +223,49 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
     {!capability&&Object.entries(fields).some(([key,value])=>key==='links'?fields.links.some(link=>link.label||link.url):Boolean(value))&&<section aria-label="保留的成员草稿"><p>当前不能提交，成员草稿已保留。</p><dl><dt>姓名</dt><dd>{fields.name}</dd><dt>GitHub 用户名</dt><dd>{fields.githubUsername}</dd><dt>项目角色</dt><dd>{fields.role}</dd><dt>个人介绍</dt><dd>{fields.bio}</dd><dt>头像链接</dt><dd>{fields.avatarUrl}</dd>{fields.links.map((link,index)=><div key={index}><dt>链接 {index+1} 名称</dt><dd>{link.label}</dd><dt>链接地址</dt><dd>{link.url}</dd></div>)}</dl></section>}
     {capability && <><p className={styles.registerOperator}>当前账号：<strong>@{capability.user.login}</strong>{capability.mode === 'pr' ? ' · 管理员审核合并后生效。' : ''}</p>
       <form className={styles.memberForm} onSubmit={submit} noValidate>
-        <section className={styles.registerGroup} aria-labelledby="member-identity-heading">
-          <h2 id="member-identity-heading"><span aria-hidden="true">01</span> 成员身份</h2>
-          <label>姓名（必填）<input required value={fields.name} maxLength={60}
+        <section className={styles.registerGroup} aria-labelledby="member-avatar-heading">
+          <h2 id="member-avatar-heading">成员头像（选填）</h2>
+          <div className={styles.registerAvatarRow}>
+            <span className={styles.registerAvatar} aria-label="成员头像预览">{displayedAvatar?<img src={displayedAvatar} alt="" referrerPolicy="no-referrer" onError={()=>setFailedPreview(displayedAvatar)}/>:Array.from(fields.name.trim())[0]?.toUpperCase()||'?'}</span>
+            <div>
+              <a href="https://mini-tools.uk/upload?lang=zh-CN" target="_blank" rel="noopener noreferrer">推荐图床 Mini Tools <ExternalIcon/></a>
+              <p>建议 1:1 图片；上传后复制图片直链并粘贴。</p>
+            </div>
+          </div>
+
+          <label>头像链接（选填）<input type="url" placeholder="https://…" value={fields.avatarUrl}
+            ref={node => { fieldRefs.current.avatarUrl = node }}
+            aria-invalid={Boolean(fieldErrors.avatarUrl)}
+            aria-describedby={fieldErrors.avatarUrl ? 'member-error-avatar' : undefined}
+            onChange={e => {setPreviewUrl(null);setFailedPreview(null);change('avatarUrl', e.target.value)}} />
+            {fieldErrors.avatarUrl && <small id="member-error-avatar" className={styles.fieldError}>{fieldErrors.avatarUrl}</small>}
+          </label>
+          {previewCandidate&&<button type="button" onClick={()=>{setFailedPreview(null);setPreviewUrl(previewCandidate)}}>预览头像</button>}
+          {failedPreview&&failedPreview===previewUrl&&<small role="status">头像预览加载失败，仍可修改链接。</small>}
+        </section>
+        <section className={styles.registerGroup} aria-label="成员资料">
+          <label>姓名（必填）<input required value={fields.name} maxLength={60} placeholder="输入成员姓名"
             ref={node => { fieldRefs.current.name = node }}
             aria-invalid={Boolean(fieldErrors.name)}
             aria-describedby={fieldErrors.name ? 'member-error-name' : undefined}
             onChange={e => change('name', e.target.value)} />
             {fieldErrors.name && <small id="member-error-name" className={styles.fieldError}>{fieldErrors.name}</small>}
           </label>
-          <label>GitHub 用户名（选填）<input value={fields.githubUsername} maxLength={39}
+          <label>GitHub 用户名（选填）<input value={fields.githubUsername} maxLength={39} placeholder="输入 GitHub 用户名"
             ref={node => { fieldRefs.current.githubUsername = node }}
             aria-invalid={Boolean(fieldErrors.githubUsername)}
             aria-describedby={fieldErrors.githubUsername ? 'member-error-github' : undefined}
             onChange={e => change('githubUsername', e.target.value)} />
             {fieldErrors.githubUsername && <small id="member-error-github" className={styles.fieldError}>{fieldErrors.githubUsername}</small>}
           </label>
-          <label>项目角色（选填）<input value={fields.role} maxLength={40}
+          <label>项目角色（选填）<input value={fields.role} maxLength={40} placeholder="例如：产品设计"
             ref={node => { fieldRefs.current.role = node }}
             aria-invalid={Boolean(fieldErrors.role)}
             aria-describedby={fieldErrors.role ? 'member-error-role' : undefined}
             onChange={e => change('role', e.target.value)} />
             {fieldErrors.role && <small id="member-error-role" className={styles.fieldError}>{fieldErrors.role}</small>}
           </label>
-        </section>
-        <section className={styles.registerGroup} aria-labelledby="member-public-heading">
-          <h2 id="member-public-heading"><span aria-hidden="true">02</span> 公开资料</h2>
-          <label>个人介绍（纯文本，选填）<textarea value={fields.bio} maxLength={280}
+          <label>个人介绍（纯文本，选填）<textarea value={fields.bio} maxLength={280} placeholder="简单介绍成员…"
             ref={node => { fieldRefs.current.bio = node }}
             aria-invalid={Boolean(fieldErrors.bio)}
             aria-describedby={fieldErrors.bio ? 'member-error-bio' : undefined}
@@ -242,20 +273,13 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
             {fieldErrors.bio && <small id="member-error-bio" className={styles.fieldError}>{fieldErrors.bio}</small>}
           </label>
         </section>
-        <details className={styles.secondaryDetails}><summary>头像与个人链接（选填）</summary>
-          <label>头像链接（选填）<input type="url" value={fields.avatarUrl}
-            ref={node => { fieldRefs.current.avatarUrl = node }}
-            aria-invalid={Boolean(fieldErrors.avatarUrl)}
-            aria-describedby={fieldErrors.avatarUrl ? 'member-error-avatar' : undefined}
-            onChange={e => change('avatarUrl', e.target.value)} />
-            {fieldErrors.avatarUrl && <small id="member-error-avatar" className={styles.fieldError}>{fieldErrors.avatarUrl}</small>}
-          </label>
-        <fieldset className={styles.registerLinks}><legend><span aria-hidden="true">03</span> 个人链接（最多三条，选填）</legend>
+        <fieldset className={styles.registerLinks}><legend>个人链接（选填）</legend>
+          <p>展示个人主页、作品集或社交媒体账号。</p>
           {fields.links.map((link, index) => {
             const labelKey = `links.${index}.label` as const
             const urlKey = `links.${index}.url` as const
             return <div className={styles.linkFields} key={index}>
-              <label>链接 {index + 1} 名称<input value={link.label} maxLength={24}
+              <label>链接 {index + 1} 名称<input value={link.label} maxLength={24} placeholder="例如：个人主页"
                 ref={node => { fieldRefs.current[labelKey] = node }}
                 aria-invalid={Boolean(fieldErrors[labelKey])}
                 aria-describedby={fieldErrors[labelKey] ? `member-error-link-${index}-label` : undefined}
@@ -263,7 +287,7 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
                 {fieldErrors[labelKey] && <small className={styles.fieldError} id={`member-error-link-${index}-label`}>
                   {fieldErrors[labelKey]}</small>}
               </label>
-              <label>链接地址<input type="url" value={link.url}
+              <label>链接地址<input type="url" value={link.url} placeholder="https://…"
                 ref={node => { fieldRefs.current[urlKey] = node }}
                 aria-invalid={Boolean(fieldErrors[urlKey])}
                 aria-describedby={fieldErrors[urlKey] ? `member-error-link-${index}-url` : undefined}
@@ -271,13 +295,15 @@ export default function MemberRegisterPage({ api,configApi,fixture=false }: { ap
                 {fieldErrors[urlKey] && <small className={styles.fieldError} id={`member-error-link-${index}-url`}>
                   {fieldErrors[urlKey]}</small>}
               </label>
+              <button type="button" aria-label={'移除个人链接 '+(index+1)} onClick={()=>removeLink(index)}><SettingsActionIcon name="trash"/></button>
             </div>
           })}
+          <button ref={addLinkButton} type="button" disabled={fields.links.length>=3} onClick={addLink}><PlusIcon/> 添加个人链接</button>
+          <small>已添加 {fields.links.length}/3 条链接</small>
         </fieldset>
-        </details>
         <p>姓名、照片和外部链接将公开展示，请在提交前取得相关成员的同意。</p>
-        <div className={[styles.actions, styles.registerActions].join(' ')}><button type="submit" disabled={!writes.ready||pending || writeOutcomeUnknown || relatedLocked || result?.status === 'pending_pr'}>
-          {pending ? '正在提交…' : '提交成员资料'}</button><Link to={base + '/members'}>取消</Link></div>
+        <div className={[styles.actions, styles.registerActions].join(' ')}><Link to={base + '/members'}>取消</Link><button type="submit" disabled={!writes.ready||pending || writeOutcomeUnknown || relatedLocked || result?.status === 'pending_pr'}>
+          {pending ? '正在提交…' : '添加成员'}</button></div>
       </form></>}
 
   </section>
