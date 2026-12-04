@@ -3,7 +3,7 @@ import { createTopicPageApi } from '../../topic-page/src/service'
 import { createParticipationApi,parseReceipt,definitiveRejection,type ParticipationReceipt } from '../../topic-page/src/participation-service'
 import { parseCreationReceipt,type CreationActor,type CreationReceipt } from './domain.mjs'
 import type { TopicCreationRoute } from '../../repo-issues/src/target.mjs'
-export type ActivityIntent={owner:string;repo:string;expectedTopic:string;sourceId:number;sourceHead:string;actorId:number;expectedLogin:string;name:string;description:string}
+export type ActivityIntent={owner:string;repo:string;expectedTopic:string;sourceId:number;sourceHead:string;actorId:number;expectedLogin:string;name:string;description:string;initializeInteraction?:true}
 export type ActivityCreated={repository:CreationReceipt;association:{state:'ready';names:string[];proof:string}|{state:'not_ready';failure?:RequestFailure}}
 const proofValue=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=10000
 const keys=(p:Record<string,unknown>,fields:string[])=>Object.keys(p).length===fields.length&&Object.keys(p).every(k=>fields.includes(k))

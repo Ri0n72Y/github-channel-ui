@@ -1,4 +1,5 @@
 import {createActivityCreationApi} from './activity-creation-service'
+import {createRepoConfigApi} from '../../repo-config/src/service'
 import {readSessionPayload,parseAppSession,type AccountInstallationState} from '../../github-access/src/access'
 import {browserRequest,readResponse,record,requestFailure,readRateLimitDetails,type RequestFn} from '../../shared/src/browser-http'
 import {validCreationActor,creationPath,validDescription,parseCreationReceipt,type CreationActor,type CreationReceipt} from './domain.mjs'
@@ -61,7 +62,8 @@ export function createRepositoryCreateApi(request:RequestFn=browserRequest){
     if(!['repository_unavailable','installation_suspended','needs_installation','needs_repository_authorization'].includes(String(data?.state)))throw Error('仓库核查响应无法确认')
     return false
   }
-  return Object.freeze({getSession,create,check,activity:createActivityCreationApi(request)})
+  const config=createRepoConfigApi(request)
+  return Object.freeze({getSession,create,check,activity:createActivityCreationApi(request),interaction:{get:config.get,initialize:config.initialize}})
 }
 export type RepositoryCreateApi=ReturnType<typeof createRepositoryCreateApi>
 export const repositoryCreateApi=createRepositoryCreateApi()

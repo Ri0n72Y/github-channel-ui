@@ -17,7 +17,7 @@ function getRequest(view,fields={},loggedIn=true){
     {headers:cookie?{cookie}:{}})
 }
 function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'],items,personalStatus=200,grant='write',config}={}){
-  const state={names:[...initial],grant,personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],creates:[],createMode:'ok',listed,otherBinding:false}
+  const state={names:[...initial],grant,issuesGrant:'write',contentsGrant:'write',personalStatus,actor:account,target:project,installation:17,mode:'ok',puts:[],creates:[],createMode:'ok',listed,otherBinding:false}
   const calls=[]
   const fixture=topicReadFixture({config:config??'topic: labourchain\nwhitelist: '+whitelist+'\n',
     projects:projects??(whitelist?{'registered.yml':'repository: member/project\n'}:{}),
@@ -29,7 +29,7 @@ function setup({whitelist=false,listed=true,projects,initial=['existing','alpha'
       if(path==='/user'){assert.equal(auth,'Bearer user-token');return json(state.actor)}
       if(path==='/users/member/installation'){
         http.assertApp(auth)
-        return state.personalStatus===200?json({id:17,account,suspended_at:null,permissions:{administration:state.grant}}):json({},state.personalStatus,state.personalStatus===429?{'Retry-After':'21'}:{})
+        return state.personalStatus===200?json({id:17,account,suspended_at:null,permissions:{administration:state.grant,issues:state.issuesGrant,contents:state.contentsGrant}}):json({},state.personalStatus,state.personalStatus===429?{'Retry-After':'21'}:{})
       }
       if(path==='/user/repos'&&method==='POST'){
         assert.equal(auth,'Bearer user-token')
@@ -267,6 +267,23 @@ test('activity create uses exact referer, current source, personal grant and pro
  s.state.grant='read'
  assert.equal((await activityPost(s,'create_topic_repository',{proof,confirmed:true})).status,403)
  assert.deepEqual(s.state.creates,[])
+})
+test('activity default interaction requires existing grants only before creation and binds the consent proof',async()=>{
+ for(const key of ['issuesGrant','contentsGrant']){
+  const s=setup();s.state[key]='read'
+  const denied=await activityPost(s,'preview_create_topic',{initializeInteraction:true});assert.equal(denied.status,403);assert.equal((await denied.json()).state,'initialization_grant_required');assert.deepEqual(s.state.creates,[])
+  s.state[key]='write'
+  const preview=await activityPost(s,'preview_create_topic',{initializeInteraction:true});assert.equal(preview.status,200);const {proof}=await preview.json()
+  s.state[key]='read'
+  assert.equal((await activityPost(s,'create_topic_repository',{initializeInteraction:true,proof,confirmed:true})).status,403)
+  assert.deepEqual(s.state.creates,[])
+  s.state[key]='write'
+  assert.equal((await activityPost(s,'create_topic_repository',{proof,confirmed:true})).status,403,'new proof cannot be downgraded')
+  const created=await activityPost(s,'create_topic_repository',{initializeInteraction:true,proof,confirmed:true});assert.equal(created.status,201,await created.clone().text())
+  const body=await created.json();s.state[key]='read'
+  const joined=await activityPost(s,'join_created_repository',{initializeInteraction:true,proof:body.association.proof,targetId:77,confirmed:true})
+  assert.equal(joined.status,200,await joined.clone().text());assert.equal(s.state.creates.length,1);assert.equal(s.state.puts.length,1)
+ }
 })
 test('activity creation real 201 and stable target proof precede independent full Topics PUT with readback',async()=>{
  const s=setup(),proof=await activityPreview(s)

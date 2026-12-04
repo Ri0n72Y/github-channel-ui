@@ -17,22 +17,20 @@ const fields=[['name','姓名',60],['role','角色',40],['bio','成员简介',28
 export default function VentureSettingsFields({draft,source,owner,repo,disabled,changed,onChange,hideProfile=false}:{hideProfile?:boolean;draft:VentureSettingsDraft;source:VentureConfig;owner:string;repo:string;disabled:boolean;changed:boolean;onChange:(next:VentureSettingsDraft)=>void}){
  const base='/'+owner+'/'+repo
  const [editing,setEditing]=useState<string|null>(null)
- const [sourceOpen,setSourceOpen]=useState(false)
  function updateMember(id:string,patch:(member:Member)=>Member){
   if(disabled)return
   onChange({...draft,team:draft.team.map(member=>member.id===id?patch(member):member)})
  }
  return <>
-  <section className={styles.panel} aria-labelledby="venture-profile-heading">
-   <h2 id="venture-profile-heading">{hideProfile?'动态发布设置':'项目资料'}</h2>
-   {!hideProfile&&<>
+  <section className={styles.panel} aria-label={hideProfile?'高级维护':'项目资料'}>
+   {!hideProfile&&<><h2 id="venture-profile-heading">项目资料</h2>
    <label className={styles.formField} htmlFor="venture-display-name">项目名称（必填）<input id="venture-display-name" required value={draft['display-name']??repo} disabled={disabled} onChange={e=>onChange({...draft,'display-name':e.target.value})}/></label>
    {!validVentureDisplayName(draft['display-name']??repo)&&<p role="alert">项目名称必须为1–100字且不能包含控制字符。</p>}
    <VentureDescriptionField id="venture-description" value={draft.description??''} original={source.description??''} disabled={disabled} onChange={description=>onChange({...draft,description})}/>
    <VentureImageFields images={draftImages(draft)} owner={owner} repo={repo} disabled={disabled} onChange={(field,value)=>onChange(changeDraftImage(draft,field,value))}/>
    </>}
-   <button type="button" disabled={disabled} aria-expanded={sourceOpen} onClick={()=>setSourceOpen(v=>!v)}><SettingsActionIcon name="edit"/>更换动态发布位置</button>
-   {sourceOpen&&<div className={styles.formField}><label htmlFor="venture-updates">当前项目的讨论编号或 GitHub 链接</label><input id="venture-updates" disabled={disabled} value={String(draft.updates)} onChange={e=>onChange({...draft,updates:e.target.value})}/><a href={'https://github.com/'+owner+'/'+repo+'/issues/'+source.updates} target="_blank" rel="noreferrer">查看当前动态发布位置</a></div>}
+   <details className={styles.secondaryDetails}><summary>高级维护 · 更换动态发布位置</summary>
+   <div className={styles.formField}><label htmlFor="venture-updates">当前项目的讨论编号或 GitHub 链接</label><input id="venture-updates" disabled={disabled} value={String(draft.updates)} onChange={e=>onChange({...draft,updates:e.target.value})}/><a href={'https://github.com/'+owner+'/'+repo+'/issues/'+source.updates} target="_blank" rel="noreferrer">查看当前动态发布位置</a></div></details>
   </section>
   <section className={styles.panel} aria-labelledby="venture-team-heading">
    <div className={styles.panelHead}><h2 id="venture-team-heading">团队成员（{draft.team.length}）</h2><RepositoryLink to={base+'/members'} onClick={e=>{if(changed&&!window.confirm('离开将放弃未保存的修改，继续？'))e.preventDefault()}}>查看团队</RepositoryLink></div>

@@ -469,7 +469,9 @@ test('Config combined form save retains all fields; definitive rejection and mai
   assert.equal(buttonWith(app.host,'移除频道 todo'),undefined)
   await act(async()=>buttonWith(app.host,'移除频道 review').click());assert.ok(buttonWith(app.host,'移除频道 review'))
   window.confirm=()=>true
-  await act(async()=>buttonWith(app.host,'更换动态发布位置').click())
+  assert.equal(app.host.querySelector('#venture-current-heading'),null)
+  const maintenance=app.host.querySelector('#venture-updates').closest('details');assert.equal(maintenance.open,false)
+  await act(async()=>maintenance.querySelector('summary').click());assert.equal(maintenance.open,true)
   await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/other/repo/issues/99'))
   assert.equal(save().disabled,true)
   await act(async()=>input(app.host.querySelector('#venture-updates'),'https://github.com/sample/repo/issues/99'))
@@ -4086,6 +4088,31 @@ test('Venture stored initialization remains read-only and actor scoped across in
   assert.doesNotMatch(j.app.host.textContent,new RegExp(operation));assert.equal(buttonWith(j.app.host,'核查原初始化'),undefined)
   assert.deepEqual(readWriteCheck(scope),original);assert.equal(j.posts().length,1)
  }finally{await j.app.close()}
+})
+
+test('Venture bound initialization recovery checks ready config without repeating initialization and requires explicit release',async()=>{
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+ const {putWriteCheck,readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-init'},original={state:'pending',operation,defaultBranch:'main',repositoryId:10,issueNumber:22,source:'https://github.com/sample/repo/issues/22'}
+ putWriteCheck(scope,original)
+ let repositoryId=11
+ const j=await configJourney({read:()=>Response.json({...configSnapshot(),repositoryId}),write:entry=>{
+  assert.deepEqual(entry.body,{action:'check_initialize',owner:'sample',repo:'repo',actorId:123,branch:'main',confirmed:true,operation,reconcileOnly:true,expectedRepoId:10})
+  return Response.json({state:'operation_ready',operation,repositoryId:10,issueNumber:22,issueUrl:original.source,outcomeUnknown:true})
+ }})
+ const confirm=window.confirm
+ try{
+  assert.equal(buttonWith(j.app.host,'核查已开通项目的原操作'),undefined)
+  assert.deepEqual(readWriteCheck(scope),original);assert.equal(j.posts().length,0)
+  repositoryId=10;await act(async()=>j.app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  await act(async()=>buttonWith(j.app.host,'核查已开通项目的原操作').click());await flush()
+  assert.equal(j.posts().length,1);assert.deepEqual(readWriteCheck(scope),original)
+  const release=buttonWith(j.app.host,'人工核查后解除原操作锁');assert.ok(release)
+  window.confirm=()=>false;await act(async()=>release.click());assert.deepEqual(readWriteCheck(scope),original)
+  window.confirm=()=>true;await act(async()=>release.click());await flush()
+  assert.equal(readWriteCheck(scope),null);assert.equal(j.posts().length,1)
+  assert.equal(buttonWith(j.app.host,'继续开通项目互动'),undefined)
+ }finally{window.confirm=confirm;await j.app.close()}
 })
 
 test('Topic report prior pending record remains visible for read-only check without obtaining proof',async()=>{

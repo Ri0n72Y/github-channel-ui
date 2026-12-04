@@ -38,6 +38,24 @@ export function createRepositoryCreationFixture(session:RequestFn,query:URLSearc
       }
       return Response.json({state:'rejected',error:'Fixture 确认无效',outcomeUnknown:false},{status:400})
     }
+    if(u.pathname==='/api/repo-config'){
+      if(!bound)throw Error('Fixture：尚未关联活动')
+      const actor=Number(u.searchParams.get('actorId'))
+      const head='a'.repeat(40),next='c'.repeat(40),file='d'.repeat(40),importId='b'.repeat(64)
+      if(method==='GET'&&u.searchParams.get('expectedRepoId')===String(bound.id)&&u.searchParams.get('owner')===bound.owner&&u.searchParams.get('repo')===bound.repo){
+        return Response.json({state:'config_missing',repositoryId:bound.id,branch:'main',headSha:head,fileSha:null,capability:{state:'ready',user:{id:actor,login:bound.owner},canInitialize:true},importPreview:{data:{team:[]},importId,source:'main'}},{headers:{'X-LabourChain-Repository-Access':'installed'}})
+      }
+      if(method==='POST'){
+        const body=JSON.parse(String(init.body))
+        if(body.action==='initialize'&&body.autoFresh===true&&body.expectedRepoId===bound.id&&body.owner===bound.owner&&body.repo===bound.repo&&body.confirmed===true&&body.branch==='main'&&body.expectedHeadSha===head&&body.expectedFileSha===null&&body.importId===importId){
+          const issueUrl=bound.html_url+'/issues/22'
+          if(query.get('createCase')==='init-unknown')return Response.json({state:'partial_failure',error:'Fixture：结果待核查',operation:body.operation,outcomeUnknown:true})
+          return Response.json({state:'sync_pending',branch:'main',headSha:next,commitSha:next,fileSha:file,operation:body.operation,issueNumber:22,issueUrl,
+            activation:{repositoryId:bound.id,actorId:body.actorId,operation:body.operation,branch:'main',headSha:next,fileSha:file,issueId:222,issueNumber:22}})
+        }
+      }
+      throw Error('Fixture：开通参数无效')
+    }
     if(u.pathname==='/api/repos'&&method==='GET'){
       const owner=u.searchParams.get('owner'),name=u.searchParams.get('repo')
       return created.has(String(name).toLowerCase())?Response.json({state:'connected',repository:{owner,name,full_name:owner+'/'+name}}):Response.json({state:'repository_unavailable'})

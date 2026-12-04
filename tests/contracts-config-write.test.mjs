@@ -138,6 +138,7 @@ function mockFetcher(options = {}) {
     if(path===BASE+'/branches/main'&&options.legacy)return respond(200,{name:'main',commit:{sha:legacyHead}})
     if(path===BASE+'/contents/team-member.json'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file(JSON.stringify({version:1,members:[{id:'old-member',name:'Old Member'}]}),'f'.repeat(40)),path:'team-member.json'})}
     if(path===BASE+'/contents/labourchain.config.yaml'&&options.legacy){assert.equal(parsed.searchParams.get('ref'),legacyHead);return respond(200,{...file('namespaces:\n  channel: [review]\n  status: [todo]\n','0'.repeat(40)),path:'labourchain.config.yaml'})}
+    if([BASE+'/contents/team-member.json',BASE+'/contents/labourchain.config.yaml'].includes(path)&&method==='GET')return respond(404,{})
     if (path.startsWith(BASE + '/branches/')) {
       const name = path.slice((BASE + '/branches/').length)
       const entry = branches.get(name)
@@ -221,7 +222,7 @@ function mockFetcher(options = {}) {
       if(options.createUnknown)throw Error('network interrupted after issue created')
       return respond(201,operationIssue)
     }
-    if(path===BASE+'/issues/22'&&method==='GET')return operationIssue?respond(200,operationIssue):respond(404,{})
+    if(path===BASE+'/issues/22'&&method==='GET')return options.finalIssueFailure&&completedPutCount>0?respond(503,{}):operationIssue?respond(200,operationIssue):respond(404,{})
     if(path===BASE+'/issues/22/lock'&&method==='PUT'){
       if(++lockAttempts===1&&options.lockFailure)return respond(503,{message:'lock unavailable'})
       operationIssue={...operationIssue,locked:true};return respond(204,null)
@@ -246,7 +247,7 @@ function mockFetcher(options = {}) {
       return respond(201,comment)
     }
     if (path === BASE + '/issues' && method === 'GET') {
-      const ordinary=mainContent===null||fixed?{id:101,body:null,...currentIssue}:currentIssue
+      const ordinary=mainContent===null||fixed||operationIssue?{id:101,body:null,...currentIssue}:currentIssue
       return respond(200,operationIssue?(options.duplicateOperation?[ordinary,operationIssue,{...operationIssue,id:223,number:23}]:[ordinary,operationIssue]):[ordinary])
     }
     if (path === BASE + '/issues/1' && method === 'GET') return respond(200, currentIssue)
@@ -560,6 +561,48 @@ test('Venture initialization preserves existing profile and legacy main data whi
   assert.deepEqual(parsed.config,{version:2,updates:22,...preview.data,...(content===null?{}:{'display-name':'Project',description:''})})
  }
 })
+test('activity fresh initialization binds repository, preserves stages and measures actual controlled requests',async()=>{
+ const narrow=async(mock,extra={})=>createRepoConfigHandler({fetcher:mock.fetcher}).fetch(productionRequest('https://example.test/api/repo-config?'+new URLSearchParams({owner:OWNER,repo:REPO,view:'import',actorId:7,expectedRepoId:10,...extra}),{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+ for(const opts of [{defaultBranch:'main'},{defaultBranch:'develop'},{defaultBranch:'develop',finalIssueFailure:true},{defaultBranch:'develop',protected:true}]){
+  const mock=mockFetcher({content:null,protected:false,...opts})
+  const response=await narrow(mock),preview=await response.json()
+  assert.equal(response.status,200,JSON.stringify(preview));assert.equal(preview.repositoryId,10);assert.equal(preview.capability.user.id,7);assert.equal(preview.state,'config_missing');assert.equal(preview.fileSha,null)
+  assert.deepEqual(preview.importPreview.data,{team:[]});assert.deepEqual(writes(mock.calls),[])
+  assert.ok(!mock.calls.some(c=>c.path.endsWith('/access_tokens')))
+  const previewCalls=mock.calls.slice(),payload={...savePayload,branch:opts.defaultBranch,action:'initialize',expectedFileSha:null,operation,importId:preview.importPreview.importId,expectedRepoId:10,autoFresh:true}
+  const rejected=await submit(mock,{...payload,expectedRepoId:11});assert.ok(rejected.status>=400);assert.deepEqual(writes(mock.calls),[])
+  const before=mock.calls.length
+  const result=await submit(mock,payload),body=await result.json()
+  assert.equal(result.status,200,JSON.stringify(body))
+  const calls=mock.calls.slice(before),count=arr=>({GET:arr.filter(c=>c.method==='GET').length,T:arr.filter(c=>c.path.endsWith('/access_tokens')).length,W:writes(arr).length})
+  console.info('activity-init controlled HTTP',JSON.stringify({branch:opts.defaultBranch,mode:opts.finalIssueFailure?'final-read-failure':opts.protected?'protected':'direct',preflight:count(previewCalls),initialize:count(calls),paths:Object.fromEntries([...new Set(calls.map(x=>x.method+' '+x.path))].map(key=>[key,calls.filter(x=>x.method+' '+x.path===key).length]))}))
+  if(opts.protected){assert.equal(body.state,'awaiting_pr_merge');assert.equal(body.activation,undefined);assert.equal(mock.getMainContent(),null)}
+  else{
+   checkWrites(mock,[['POST',BASE+'/issues'],['PUT',BASE+'/issues/22/lock'],['PUT',BASE+'/contents/venture.config.yaml']])
+   assert.equal(mock.getOperation().locked,true)
+   if(opts.finalIssueFailure){assert.equal(body.state,'partial_failure');assert.equal(body.issueNumber,22);assert.equal(body.commitSha,COMMIT_SHA);assert.equal(body.activation,undefined)}
+   else{
+    assert.equal(body.state,'sync_pending');assert.deepEqual(body.activation,{repositoryId:10,actorId:7,operation,branch:opts.defaultBranch,headSha:COMMIT_SHA,fileSha:NEW_FILE_SHA,issueId:222,issueNumber:22})
+    const check={owner:OWNER,repo:REPO,action:'check_initialize',actorId:7,branch:opts.defaultBranch,confirmed:true,operation,reconcileOnly:true,expectedRepoId:10}
+    const confirmed=await submit(mock,check);assert.equal(confirmed.status,200,await confirmed.clone().text())
+    assert.deepEqual(await confirmed.json(),{state:'operation_ready',operation,repositoryId:10,issueNumber:22,issueUrl:'https://github.com/'+OWNER+'/'+REPO+'/issues/22',outcomeUnknown:true})
+    for(const change of [{expectedRepoId:11},{actorId:8},{branch:'other'},{operation:'c48c4b68-3376-4fda-8d8c-d20b1488ff8b'}])assert.ok((await submit(mock,{...check,...change})).status>=400)
+    assert.equal(writes(mock.calls).length,3)
+   }
+  }
+ }
+ for(const options of [{content:null,legacy:true},{content:'version: 2\nkind: profile\ndisplay-name: Existing\n',rootFiles:{}},{content:null,appPermissions:{contents:'read',issues:'write'}}]){
+  const mock=mockFetcher({protected:false,...options})
+  const preview=await narrow(mock),value=await preview.json()
+  assert.ok(preview.status>=400||!value.importPreview||value.capability.canInitialize===false)
+  const result=await submit(mock,{...savePayload,action:'initialize',operation,importId:'a'.repeat(64),expectedFileSha:options.content===null?null:mock.getFileSha(),expectedRepoId:10,autoFresh:true})
+  assert.ok(result.status>=400);assert.deepEqual(writes(mock.calls),[])
+ }
+ for(const extra of [{expectedRepoId:11},{actorId:8}]){
+  const mock=mockFetcher({content:null,protected:false});assert.ok((await narrow(mock,extra)).status>=400);assert.deepEqual(writes(mock.calls),[])
+ }
+})
+
 test('Venture lock or unknown create interruption resumes only the verified original Issue, never creates a second Issue',async()=>{
  for(const failure of [{lockFailure:true},{createUnknown:true}]){
   const mock=mockFetcher({content:null,protected:false,...failure})

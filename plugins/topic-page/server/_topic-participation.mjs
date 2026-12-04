@@ -117,7 +117,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     let data;try{data=await response.json()}catch{deny('GitHub 响应无效',502)}
     return {data,response}
   }
-  async function personal(actor){
+  async function personal(actor,requireInteraction=false){
     const result=await personalRepositoryEvidence(actor,fetcher)
     const installation=result.installation
     // Verify actual installation grant, never infer it from user repository permissions.
@@ -129,6 +129,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         deny('安装身份无法确认',502)
     }
     if(details.permissions?.administration!=='write')deny('当前暂不支持为项目添加主题，请联系平台管理者',403,'administration_required')
+    if(requireInteraction){const missing=['issues','contents'].filter(key=>details.permissions?.[key]!=='write');if(missing.length)deny('开通项目互动需要现有 '+missing.map(key=>key==='issues'?'Issues:write':'Contents:write').join('、')+' 权限',403,'initialization_grant_required')}
     return installation.id
   }
   function pageList(installation,token,page){return personalRepositoryPage(get,installation,token,page)}
@@ -280,7 +281,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         if(new Set(keys).size!==keys.length)deny('参与请求字段重复',400)
         p=parsed.body;view=creationActions.includes(p?.action)?p.action:'join_topic'
         if(creationActions.includes(view)){
-          const keys=['action',...sourceFields,...creationFields,...(view==='preview_create_topic'?[]:['proof','confirmed']),...(view==='join_created_repository'?['targetId']:[])]
+          const keys=['action',...sourceFields,...creationFields,...(p?.initializeInteraction===true?['initializeInteraction']:[]),...(view==='preview_create_topic'?[]:['proof','confirmed']),...(view==='join_created_repository'?['targetId']:[])]
           if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||Object.keys(p).some(k=>!keys.includes(k))||
             !validCreationActor({id:p.actorId,login:p.expectedLogin})||!creationPath(p.expectedLogin,p.name)||!validDescription(p.description)||
             !topicName(p.expectedTopic)||!validId(p.sourceId)||typeof p.sourceHead!=='string'||!(/^[a-f0-9]{40}$/i.test(p.sourceHead))||
@@ -317,20 +318,20 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         const names=await readTopics(path)
         return reply(receipt(s,project(data),names.includes(s.config.topic)?'already_associated':'not_found',names))
       }
-      const installation=await personal(actor)
+      const installation=await personal(actor,p.initializeInteraction===true&&['preview_create_topic','create_topic_repository'].includes(view))
       if(creationActions.includes(view)){
         const s=await fresh(p),stamp=sourceStamp(s),targetName=full(actor.login,p.name)
         if(s.repository.id!==p.sourceId||s.headSha!==p.sourceHead||s.config.topic!==p.expectedTopic||targetName===stamp.name)
           deny('活动信息已更新，请重新确认',409,'source_changed')
         if(!registered(s,{full_name:targetName}))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
-        const binding={actor:actor.id,session:fingerprint(token),source:stamp,targetName,description:hash(p.description)}
+        const binding={actor:actor.id,session:fingerprint(token),source:stamp,targetName,description:hash(p.description),...(p.initializeInteraction===true?{initializeInteraction:true}:{})}
         if(view==='preview_create_topic'){
           requireUnbound(await scanBindings(actor,token,installation,s,request.signal))
           return reply({state:'create_ready',sourceId:s.repository.id,sourceHead:s.headSha,topic:s.config.topic,targetName,
             proof:seal({...binding,exp:clock()+TTL},'topic-create',config.key)})
         }
         const proof=unseal(p.proof,view==='create_topic_repository'?'topic-create':'topic-create-join',config.key)
-        if(!proof||!Number.isSafeInteger(proof.exp)||proof.exp<=clock()||!Object.entries(binding).every(([key,value])=>same(proof[key],value)))
+        if(!proof||proof.initializeInteraction!==p.initializeInteraction||!Number.isSafeInteger(proof.exp)||proof.exp<=clock()||!Object.entries(binding).every(([key,value])=>same(proof[key],value)))
           deny('确认已过期或不匹配，请重新选择',403,'invalid_proof')
         if(view==='create_topic_repository'){
           requireUnbound(await scanBindings(actor,token,installation,s,request.signal))

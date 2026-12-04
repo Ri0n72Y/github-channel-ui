@@ -29,6 +29,7 @@ export type ConfigCapability = ReadFailureDetails & {
 }
 export type ConfigSnapshot = ReadEvidence & ReadFailureDetails & {
   state: string
+  repositoryId?:number
   branch?: string
   headSha?: string
   fileSha?: string | null
@@ -44,6 +45,7 @@ export type ConfigSnapshot = ReadEvidence & ReadFailureDetails & {
 }
 export type ConfigActionResult = {
   state: string
+  activation?:{repositoryId:number;actorId:number;operation:string;branch:string;headSha:string;fileSha:string;issueId:number;issueNumber:number}
   error?: string
   prUrl?: string
   prNumber?: number
@@ -75,10 +77,10 @@ import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, re
   responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type ConfigViewKind='venture'|'import'|'capability'
-export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null}
+export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null;expectedRepoId?:number;autoFresh?:true}
 export type ModuleSummary=ReadEvidence&{branch:string;modules:Record<'venture'|'labourchain'|'topic',({implemented:boolean;state:string}&ReadFailureDetails)>}
 export interface RepoConfigApi extends Partial<ProfileApi> {
-  readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind,actor?:number)=>Promise<ConfigSnapshot>
+  readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind,actor?:number,expectedRepoId?:number)=>Promise<ConfigSnapshot>
   readonly getSummary:(owner:string,repo:string,signal:AbortSignal,actor?:number)=>Promise<ModuleSummary>
   readonly getSessionActor:(signal:AbortSignal)=>Promise<number|null>
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
@@ -86,7 +88,7 @@ export interface RepoConfigApi extends Partial<ProfileApi> {
   readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
   readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
-  readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>Promise<ConfigActionResult>
+  readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal,expectedRepoId?:number)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly editUpdate?:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
 }
@@ -170,8 +172,9 @@ function parseSnapshot(value:unknown):ConfigSnapshot{
   const namespaces=config?record(config.namespaces):null
   const imported=s.importPreview===undefined?null:responseObject(s.importPreview)
   if(imported&&(!record(imported.data)||typeof imported.importId!=='string'||!/^[a-f0-9]{64}$/.test(imported.importId)||typeof imported.source!=='string'))throw configError('Venture 迁移预览无效',502)
+  if(s.repositoryId!==undefined&&!stableActor(s.repositoryId))throw configError('项目身份响应无效',502)
   return {
-    state:s.state,...parseReadFailureDetails(s),
+    state:s.state,...parseReadFailureDetails(s),...(stableActor(s.repositoryId)?{repositoryId:s.repositoryId}:{}),
     ...(optionalString(s.branch,'branch')===undefined?{}:{branch:s.branch as string}),
     ...(s.headSha===null||optionalString(s.headSha,'headSha')===undefined?{}:{headSha:s.headSha as string}),
     ...(s.fileSha===null?{fileSha:null}:optionalString(s.fileSha,'fileSha')===undefined?
@@ -331,17 +334,20 @@ const sameRepo=(url:unknown,owner:string,repo:string,suffix:RegExp):url is strin
 }
 const SHA=/^[a-f0-9]{40}$/i
 export function definitiveVentureRejection(error:unknown){return error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false}
-function parseResult(value:unknown,action:string,owner:string,repo:string,operation?:string,issueNumber?:number,createOnlyChannel?:string):ConfigActionResult{
+function parseResult(value:unknown,action:string,owner:string,repo:string,operation?:string,issueNumber?:number,createOnlyChannel?:string,binding?:{actorId:number;branch:string;expectedRepoId?:number;autoFresh?:true}):ConfigActionResult{
   const data=responseObject(value)
   let result:ConfigActionResult
   if(action==='check_initialize'){
-    if(data.operation!==operation||data.outcomeUnknown!==true||!['operation_found','operation_not_found'].includes(String(data.state)))throw Error('初始化核查结果无效')
+    const bound=binding?.expectedRepoId
+    if(data.operation!==operation||data.outcomeUnknown!==true||data.repositoryId!==bound||
+      !['operation_found','operation_not_found',...(bound?['operation_ready']:[])].includes(String(data.state)))throw Error('初始化核查结果无效')
+    const keys=['state','operation','outcomeUnknown',...(bound?['repositoryId']:[])]
     if(data.state==='operation_not_found'){
-      if(Object.keys(data).some(k=>!['state','operation','outcomeUnknown'].includes(k)))throw Error('初始化核查结果矛盾')
+      if(Object.keys(data).some(k=>!keys.includes(k)))throw Error('初始化核查结果矛盾')
       return {state:'operation_not_found',operation,outcomeUnknown:true}
     }
-    if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||Object.keys(data).some(k=>!['state','operation','outcomeUnknown','issueNumber','issueUrl'].includes(k)))throw Error('原运营 Issue 来源无效')
-    return {state:'operation_found',operation,issueNumber:data.issueNumber,issueUrl:data.issueUrl,outcomeUnknown:true}
+    if(!stableActor(data.issueNumber)||!sameRepo(data.issueUrl,owner,repo,new RegExp('^/issues/'+data.issueNumber+'$'))||Object.keys(data).some(k=>![...keys,'issueNumber','issueUrl'].includes(k)))throw Error('原运营 Issue 来源无效')
+    return {state:String(data.state),operation,issueNumber:data.issueNumber,issueUrl:data.issueUrl,outcomeUnknown:true}
   }
   if(action==='publish_update'||action==='edit_update'){
     if(data.state==='partial_failure'){
@@ -375,15 +381,28 @@ function parseResult(value:unknown,action:string,owner:string,repo:string,operat
       result.issueNumber=data.issueNumber;result.issueUrl=data.issueUrl
     }else if(result.state!=='partial_failure')throw Error('初始化结果缺少运营 Issue')
   }
+  if(binding?.autoFresh){
+    if(result.state==='sync_pending'){
+      const a=responseObject(data.activation)
+      if(Object.keys(a).sort().join(',')!=='actorId,branch,fileSha,headSha,issueId,issueNumber,operation,repositoryId'||
+        a.repositoryId!==binding.expectedRepoId||a.actorId!==binding.actorId||a.operation!==operation||a.branch!==binding.branch||
+        a.branch!==result.branch||a.headSha!==result.headSha||typeof a.headSha!=='string'||!SHA.test(a.headSha)||
+        a.fileSha!==result.fileSha||typeof a.fileSha!=='string'||!SHA.test(a.fileSha)||!stableActor(a.issueId)||a.issueNumber!==result.issueNumber||!stableActor(a.issueNumber)||!stableActor(a.repositoryId)||!stableActor(a.actorId)||typeof a.operation!=='string'||typeof a.branch!=='string')
+        throw Error('互动开通回执与原项目不匹配')
+      result.activation={repositoryId:a.repositoryId,actorId:a.actorId,operation:a.operation,branch:a.branch,headSha:a.headSha,fileSha:a.fileSha,issueId:a.issueId,issueNumber:a.issueNumber}
+    }else if(!['partial_failure','awaiting_pr_merge'].includes(result.state)||data.activation!==undefined)throw Error('互动开通结果矛盾')
+  }else if(data.activation!==undefined)throw Error('意外的互动开通回执')
   return result
 }
 function params(owner:string,repo:string,extra:Record<string,string>={}){return new URLSearchParams({owner,repo,...extra}).toString()}
 export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateTopicSource?:(owner:string,repo:string)=>void):Readonly<RepoConfigApi>{
   const scope=(owner:string,repo:string,actor:number)=>'repo-config:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor
-  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture',actor?:number){
-    const url='/api/repo-config?'+params(owner,repo,{view})
+  async function get(owner:string,repo:string,signal:AbortSignal,view:ConfigViewKind='venture',actor?:number,expectedRepoId?:number){
+    if(expectedRepoId!==undefined&&(view!=='import'||!stableActor(actor)||!stableActor(expectedRepoId)))throw configError('活动开通预检参数无效',400)
+    const url='/api/repo-config?'+params(owner,repo,{view,...(expectedRepoId===undefined?{}:{actorId:String(actor),expectedRepoId:String(expectedRepoId)})})
     const {body,response}=await (actor!==undefined?readScopedResponse(request,scope(owner,repo,actor),url,signal):readResponse(request,url,signal))
     const snapshot=parseSnapshot(body)
+    if(expectedRepoId!==undefined&&(snapshot.repositoryId!==expectedRepoId||snapshot.capability?.user?.id!==actor))throw configError('活动开通预检身份不匹配',502)
     if(actor!==undefined){noteReadRateLimit(request,scope(owner,repo,actor),snapshot);if(snapshot.capability)noteReadRateLimit(request,scope(owner,repo,actor),snapshot.capability)}
     return withRepositoryAccess(snapshot,repositoryAccess(response))
   }
@@ -401,7 +420,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
     if(actor!==undefined)for(const module of Object.values(parsed))noteReadRateLimit(request,scope(owner,repo,actor),module)
     return withRepositoryAccess({branch:data.branch,modules:parsed},repositoryAccess(response))
   }
-  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|Pick<VentureWriteContext,'actorId'|'branch'>|undefined,fields:Record<string,unknown>,signal:AbortSignal){
+  async function mutate(owner:string,repo:string,action:string,context:VentureWriteContext|Pick<VentureWriteContext,'actorId'|'branch'|'expectedRepoId'|'autoFresh'>|undefined,fields:Record<string,unknown>,signal:AbortSignal){
     if(!context||!stableActor(context.actorId)||typeof context.branch!=='string'||(!(action==='check_initialize'&&fields.reconcileOnly===true)&&(!('expectedHeadSha' in context)||!SHA.test(context.expectedHeadSha))))
       throw requestFailure('请重新核验当前账号与 Venture 版本',409,{outcomeUnknown:false})
     const invalidate=()=>{if(['save_config','initialize','resume_initialize'].includes(action))invalidateTopicSource?.(owner,repo)}
@@ -425,7 +444,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
       invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
     }
-    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
+    try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined,context);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
     catch(error){invalidate();throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}
   }
   return Object.freeze({...createProfileApi(request,invalidateTopicSource),get,getSummary,getAppSession:(signal:AbortSignal)=>readAppSession(signal,request),getSessionActor:(signal:AbortSignal)=>readVentureActor(signal,request),
@@ -437,8 +456,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
       mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
     checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'check_initialize',context,{operation,importId},signal),
-    checkOriginalInitialization:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal)=>
-      mutate(owner,repo,'check_initialize',{actorId,branch},{operation,reconcileOnly:true},signal),
+    checkOriginalInitialization:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal,expectedRepoId?:number)=>
+      mutate(owner,repo,'check_initialize',{actorId,branch,...(expectedRepoId===undefined?{}:{expectedRepoId})},{operation,reconcileOnly:true},signal),
     publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'publish_update',context,{issueNumber,content},signal),
     editUpdate:(owner:string,repo:string,issueNumber:number,commentId:number,expectedBody:string,expectedUpdatedAt:string,content:string,signal:AbortSignal,context:VentureWriteContext)=>
