@@ -201,10 +201,11 @@ export function topicParticipationScopes(owner:string,repo:string,actor:number,f
 export function ventureDeletionRecords(owner:string,repo:string,actor:number,fixture:boolean):{scope:WriteCheckScope;record:WriteCheck}[]{
  try{
   const prefix=PREFIX+(fixture?'fixture:':'');const result:{scope:WriteCheckScope;record:WriteCheck}[]=[]
+  // Exact canonical key prefix: ignore corruption in unrelated features, actors or repositories.
+  const target=prefix+JSON.stringify([actor,owner.toLowerCase(),repo.toLowerCase(),'venture-update-delete']).slice(0,-1)
   for(let i=0;i<window.sessionStorage.length;i++){
-   const key=window.sessionStorage.key(i);if(!key?.startsWith(prefix))continue
-   if(!fixture&&key.startsWith(PREFIX+'fixture:'))continue
-   const p=JSON.parse(key.slice(prefix.length));if(!Array.isArray(p)||p[0]!==actor||p[1]!==owner.toLowerCase()||p[2]!==repo.toLowerCase()||p[3]!=='venture-update-delete')continue
+   const key=window.sessionStorage.key(i);if(!key?.startsWith(target))continue
+   const p=JSON.parse(key.slice(prefix.length));if(!Array.isArray(p)||p[0]!==actor||p[1]!==owner.toLowerCase()||p[2]!==repo.toLowerCase()||p[3]!=='venture-update-delete')throw Error(WRITE_CHECK_ERROR)
    const scope:WriteCheckScope={actor,owner,repo,kind:'venture-update-delete',issue:p[4],commentId:p[6],fixture}
    if(writeCheckKey(scope)!==key)throw Error(WRITE_CHECK_ERROR)
    const record=readWriteCheck(scope);if(record)result.push({scope,record})

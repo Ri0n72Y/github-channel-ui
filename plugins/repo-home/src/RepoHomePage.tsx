@@ -221,7 +221,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
           </header>
         </div>
       </>}
-        <VentureUpdates visible={projectReady} owner={owner} repo={repo} repositoryId={data?.repository.id} api={configApi} fixture={creationFixture}
+        <VentureUpdates visible={projectReady} owner={owner} repo={repo} repositoryId={data?.repository.id} recoveryActor={admin&&participation.actor?participation.actor:undefined} api={configApi} fixture={creationFixture}
           admin={projectReady&&admin} feed={feed} accessBlocked={!!accessReason||readOnly||values.home!=='installed'} loading={feedLoading} error={feedError} errorDetails={feedFailure??undefined} onReload={()=>{manualFeedScope.current=scope;setFeedRevision(n=>n+1)}}/>
         {data&&projectReady&&<div className={styles.readingBody}>{readme()}</div>}
     </div>

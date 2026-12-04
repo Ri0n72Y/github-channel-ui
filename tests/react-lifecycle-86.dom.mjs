@@ -2221,7 +2221,7 @@ test('floor players are user-activated, suppress historical mixed media and keep
  }finally{await app.close()}
  for(const [props,images,players] of [
    [{body:image+'\n'+image,mediaContext:'issue-floor'},2,0],
-   [{body:image+'\n'+image,mediaContext:'venture-update'},1,0],
+   [{body:image+'\n'+image,mediaContext:'venture-update'},2,0],
    [{body:unknown+'\n'+image,mediaContext:'issue-floor'},0,1],
    [{body:'@[video](http://example.test/a.mp4)\n'+image,mediaContext:'issue-floor'},1,0],
    [{body:yt+'\n'+image,mediaContext:'issue-floor',compact:true},0,0],
@@ -3565,7 +3565,7 @@ test('registered Venture edit uses original author and version, media input and 
   const attachments=()=>form.querySelector('[aria-label="已添加的媒体"]')
   const typeUrl=value=>act(async()=>input(urlField(),value))
   const openTool=kind=>act(async()=>tool(kind).click())
-  const submitMedia=kind=>click(form,'添加'+kind+'链接')
+  const submitMedia=kind=>click(form,buttonWith(form,'替换'+kind+'链接')?'替换'+kind+'链接':'添加'+kind+'链接')
   const initialVisible=body().value
   const base='Before\n\nAfter',first='https://cdn.example.test/first.png',second='https://cdn.example.test/second.png',movie='https://cdn.example.test/one.mp4',movie2='https://cdn.example.test/two.webm'
   const mark=url=>'![图片]('+url+')',movieMark=url=>'@[video]('+url+')'
@@ -3640,8 +3640,8 @@ test('registered Venture edit uses original author and version, media input and 
    await openTool('图片');assert.equal(urlField().value,'');await click(form,'放弃链接')
    await act(async()=>input(body(),secondBody))
    await openTool('图片');await typeUrl(first);await submitMedia('图片')
-   assert.equal(body().value,secondBody+'\n\n'+mark(first));assert.equal(attachments().querySelectorAll('button[aria-label="移除图片"]').length,2)
-   await act(async()=>attachments().querySelectorAll('button[aria-label="移除图片"]')[1].click())
+   assert.equal(body().value,secondBody+'\n\n'+mark(first));assert.equal(attachments().querySelectorAll('button[aria-label^="移除图片 "]').length,2)
+   await act(async()=>attachments().querySelector('button[aria-label="移除图片 2"]').click())
    assert.equal(body().value,secondBody+'\n\n');await act(async()=>input(body(),secondBody))
    await openTool('视频');assert.equal(urlField().value,movie)
    window.confirm=()=>false;await submitMedia('视频');assert.equal(body().value,secondBody)
@@ -4966,7 +4966,7 @@ test('registered Venture deletion preserves exact target and discovers unknown r
  const url='https://github.com/sample/repo/issues/12',time='2026-11-30T00:00:00Z'
  const row=(id,authorId,body)=>({id,authorId,author:'member',body,createdAt:time,updatedAt:time,url:url+'#issuecomment-'+id})
  const images=Array.from({length:9},(_,i)=>'![photo '+i+'](https://cdn.example.test/'+i+'.png)').join('\n')
- let rows=[row(77,999,'Other member\n\n'+images),row(78,999,'Second comment')],actor=123,mode='unknown',posts=[]
+ let rows=[row(77,999,'Other member\n\n'+images),row(78,999,'Second comment')],actor=123,mode='unknown',posts=[],feedFail=false,sourceReady=true
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
   if(u.pathname==='/api/github-session')return Response.json(sessionWire(true,actor))
@@ -4974,11 +4974,11 @@ test('registered Venture deletion preserves exact target and discovers unknown r
   assert.equal(u.pathname,'/api/repo-feed');assert.equal(init.method,'POST')
   const body=JSON.parse(init.body);posts.push(body);assert.equal(body.action,'delete_update');assert.equal(body.expectedRepoId,50)
   const original=rows.find(x=>x.id===body.commentId);assert.equal(body.expectedBody,original.body);assert.equal(body.expectedUpdatedAt,time)
-  rows=rows.filter(x=>x.id!==body.commentId)
+  if(mode!=='readback_failed')rows=rows.filter(x=>x.id!==body.commentId)
   if(mode==='unknown')throw Error('controlled lost delete response')
-  return Response.json({state:'deleted',deletion:{actorId:actor,repositoryId:50,issueNumber:12,commentId:body.commentId,url:original.url,readback:true}})
+  return Response.json({state:'deleted',deletion:{actorId:actor,repositoryId:50,issueNumber:12,commentId:body.commentId,url:original.url,readback:mode!=='readback_failed'}})
  })
- const homeApi={...fixtureProjectApi,getHome:async(o,r)=>{const d=await fixtureProjectApi.getHome(o,r);return {...d,repository:{...d.repository,id:50}}},getFeed:async()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url}),getCapability:async()=>{throw Error('member capability irrelevant')}}
+ const homeApi={...fixtureProjectApi,getHome:async(o,r)=>{const d=await fixtureProjectApi.getHome(o,r);return {...d,repository:{...d.repository,id:50},...(sourceReady?{}:{venture:{state:'source_invalid'}})}},getFeed:async()=>{if(feedFail)throw Error('controlled delete readback failure');return {state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:rows,issue:{number:12,locked:true,state:'open'},url}},getCapability:async()=>{throw Error('member capability irrelevant')}}
  const issueApi={getSession:async()=>true,getAppSession:async()=>appSession(true,actor),verify:async(o,r)=>({...verifiedRepo(o,r),user:{id:actor,login:'operator'}})}
  const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
  const originalConfirm=window.confirm,scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update-delete',issue:12,commentId:77}
@@ -4991,9 +4991,19 @@ test('registered Venture deletion preserves exact target and discovers unknown r
   assert.ok([...gallery.querySelectorAll('img')].every(img=>img.getAttribute('referrerpolicy')==='no-referrer'&&img.getAttribute('loading')==='lazy'))
   const dialog=gallery.querySelector('dialog');dialog.showModal=()=>dialog.setAttribute('open','');dialog.close=()=>dialog.removeAttribute('open')
   const preview=gallery.querySelector('button[aria-label="预览图片 1"]')
+  await act(async()=>preview.querySelector('img').dispatchEvent(new Event('error')))
+  assert.ok(preview.closest('figure').querySelector('a[href="https://cdn.example.test/0.png"]'))
   await act(async()=>preview.click());assert.equal(dialog.open,true);assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/0.png')
+  await act(async()=>dialog.querySelector('img').dispatchEvent(new Event('error')))
+  await act(async()=>buttonWith(dialog,'重试加载图片').click())
+  assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/0.png')
   await act(async()=>dialog.dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true})))
   assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/1.png')
+  const touch=(type,x,y)=>{const e=new Event(type,{bubbles:true});Object.defineProperties(e,{touches:{value:type==='touchstart'?[{identifier:1,clientX:x,clientY:y}]:[]},changedTouches:{value:[{identifier:1,clientX:x,clientY:y}]}});dialog.querySelector('img').dispatchEvent(e)}
+  await act(async()=>{touch('touchstart',180,40);touch('touchend',70,44)})
+  assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/2.png')
+  await act(async()=>{touch('touchstart',180,40);touch('touchend',170,140)})
+  assert.equal(dialog.querySelector('img').getAttribute('src'),'https://cdn.example.test/2.png')
   await act(async()=>dialog.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
   assert.equal(dialog.open,false);assert.equal(document.activeElement,preview)
   assert.ok(menu());await act(async()=>menu().click());assert.equal(buttonWith(app.host,'编辑动态'),undefined)
@@ -5004,7 +5014,25 @@ test('registered Venture deletion preserves exact target and discovers unknown r
   assert.match(app.host.textContent,/原动态删除结果仍需核查/);assert.ok(app.host.querySelector('a[href="'+url+'#issuecomment-77"]'))
   actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();assert.doesNotMatch(app.host.textContent,/原动态删除结果仍需核查/)
   actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush();await click('已核查，解除该条删除锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,1)
-  mode='success';await act(async()=>menu().click());await click('删除动态');await flush();assert.equal(posts.length,2);assert.match(app.host.textContent,/动态已删除/)
-  assert.equal(readWriteCheck({...scope,commentId:78})?.state,'confirmed')
+  window.sessionStorage.setItem('labourchain:write-check:v1:[123,"other","repo","comment",broken','invalid')
+  window.sessionStorage.setItem('labourchain:write-check:v1:[123,"sample","repo","venture-update-edit",broken','invalid')
+  assert.equal(ventureDeletionRecords('sample','repo',123,false).length,0)
+  mode='readback_failed';feedFail=true;await act(async()=>menu().click());await click('删除动态');await flush();assert.equal(posts.length,2);assert.match(app.host.textContent,/动态已删除/)
+  const second={...scope,commentId:78}
+  assert.deepEqual(readWriteCheck(second),{state:'confirmed',source:url+'#issuecomment-78',repositoryId:50,deletionReadbackPending:true})
+  actor=123;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.match(app.host.textContent,/动态已删除/);assert.ok(app.host.querySelector('a[href="'+url+'#issuecomment-78"]'))
+  feedFail=false;await click('已核查，保留删除记录');await flush()
+  assert.deepEqual(readWriteCheck(second),{state:'confirmed',source:url+'#issuecomment-78',repositoryId:50})
+  assert.equal(menu(),null);assert.equal(posts.length,2)
+  await app.close();app=await open();await flush();assert.equal(menu(),null);assert.equal(posts.length,2)
+  assert.match(app.host.textContent,/原动态删除已确认/)
+  const broken='labourchain:write-check:v1:[123,"sample","repo","venture-update-delete",broken'
+  window.sessionStorage.setItem(broken,'invalid')
+  assert.throws(()=>ventureDeletionRecords('sample','repo',123,false));window.sessionStorage.removeItem(broken)
+  rows=[];await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
+  assert.doesNotMatch(app.host.textContent,/原动态删除已确认/);assert.equal(posts.length,2)
+  sourceReady=false;await app.close();app=await open();await flush()
+  const recovery=app.host.querySelector('[aria-label="动态删除核查"]');assert.ok(recovery);assert.ok(recovery.querySelector('a[href="'+url+'#issuecomment-78"]'));assert.equal(recovery.querySelector('button'),null);assert.equal(menu(),null);assert.equal(posts.length,2)
  }finally{window.confirm=originalConfirm;await app.close()}
 })

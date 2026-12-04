@@ -45,20 +45,37 @@ function ImageBlock({ url, alt }: { url: string; alt: string }) {
 // Keep the existing URL policy and render only the selected preview on demand.
 function VentureImageGrid({nodes}:{nodes:MediaNode[]}){
  const [index,setIndex]=useState<number|null>(null),[failed,setFailed]=useState<Record<number,string>>({})
- const dialog=useRef<HTMLDialogElement>(null),trigger=useRef<HTMLButtonElement|null>(null)
- const close=()=>{dialog.current?.close();setIndex(null);trigger.current?.focus()}
+ const [previewFailed,setPreviewFailed]=useState(false),[retry,setRetry]=useState(0)
+ const dialog=useRef<HTMLDialogElement>(null),trigger=useRef<HTMLButtonElement|null>(null),closeButton=useRef<HTMLButtonElement>(null)
+ const gesture=useRef<{x:number;y:number;id:number}|null>(null)
+ const close=()=>{gesture.current=null;dialog.current?.close();setIndex(null);trigger.current?.focus()}
  const selected=index===null?null:nodes[index]
  useEffect(()=>{if(index!==null&&!dialog.current?.open)dialog.current?.showModal()},[index])
- const step=(delta:number)=>setIndex(i=>i===null?null:(i+delta+nodes.length)%nodes.length)
+ const resetPreview=()=>{setPreviewFailed(false);setRetry(0);gesture.current=null}
+ const step=(delta:number)=>{resetPreview();setIndex(i=>i===null?null:(i+delta+nodes.length)%nodes.length)}
+ function showImageCards(){
+  return nodes.map((node,i)=>{
+   const openLightboxOnSlide=()=>{resetPreview();setIndex(i)}
+   return <figure key={node.start+':'+node.href} className={styles.galleryCell}>
+    <button type="button" aria-label={'预览图片 '+(i+1)} onClick={e=>{trigger.current=e.currentTarget;openLightboxOnSlide()}}>
+     {failed[i]===node.href?<span>图片加载失败</span>:<img src={node.href!} alt={node.alt??''} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(old=>({...old,[i]:node.href!}))}/>}
+    </button>{failed[i]===node.href&&<figcaption><a href={node.href!} target="_blank" rel="noopener noreferrer">查看图片来源</a></figcaption>}
+   </figure>
+  })
+ }
  return <div className={styles.ventureGallery} data-columns={nodes.length===2||nodes.length===4?2:3}>
-  {nodes.map((node,i)=><figure key={node.start+':'+node.href} className={styles.galleryCell}>
-   <button type="button" aria-label={'预览图片 '+(i+1)} onClick={e=>{trigger.current=e.currentTarget;setIndex(i)}}>
-    {failed[i]===node.href?<span>图片加载失败</span>:<img src={node.href!} alt={node.alt??''} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(old=>({...old,[i]:node.href!}))}/>}
-   </button><figcaption><a href={node.href!} target="_blank" rel="noopener noreferrer">查看图片来源</a></figcaption>
-  </figure>)}
+  {showImageCards()}
   <dialog ref={dialog} className={styles.galleryDialog} aria-label="图片预览" onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}else if(e.key==='Escape'){e.preventDefault();close()}}}>
-   {selected&&<><div className={styles.galleryControls}><button type="button" onClick={()=>step(-1)}>上一张</button><span>{index!+1} / {nodes.length}</span><button type="button" onClick={()=>step(1)}>下一张</button><button type="button" autoFocus onClick={close}>关闭预览</button></div>
-    {failed[index!]===selected.href?<p role="status">图片加载失败</p>:<img key={selected.href} src={selected.href!} alt={selected.alt??''} referrerPolicy="no-referrer" onError={()=>setFailed(old=>({...old,[index!]:selected.href!}))}/>}
+   {selected&&<><div className={styles.galleryControls}><button type="button" onClick={()=>step(-1)}>上一张</button><span aria-live="polite">{index!+1} / {nodes.length}</span><button type="button" onClick={()=>step(1)}>下一张</button><button ref={closeButton} type="button" autoFocus onClick={close}>关闭预览</button></div>
+    <div className={styles.galleryPreview} onTouchStart={e=>{const p=e.touches[0];gesture.current=e.touches.length===1&&p?{x:p.clientX,y:p.clientY,id:p.identifier}:null}} onTouchCancel={()=>{gesture.current=null}} onTouchEnd={e=>{
+      const start=gesture.current;gesture.current=null
+      const end=Array.from(e.changedTouches).find(p=>p.identifier===start?.id)
+      if(!start||!end||e.touches.length)return
+      const dx=end.clientX-start.x,dy=end.clientY-start.y
+      if(Math.abs(dx)>=48&&Math.abs(dx)>Math.abs(dy)*1.5)step(dx<0?1:-1)
+    }}>
+     {previewFailed?<div role="status"><p>图片加载失败</p><button type="button" onClick={()=>{setPreviewFailed(false);setRetry(n=>n+1);closeButton.current?.focus()}}>重试加载图片</button></div>:<img key={index+':'+retry} src={selected.href!} alt={selected.alt??''} referrerPolicy="no-referrer" draggable={false} onError={()=>setPreviewFailed(true)}/>}
+    </div>
     <a href={selected.href!} target="_blank" rel="noopener noreferrer">查看图片来源</a>
    </>}
   </dialog>

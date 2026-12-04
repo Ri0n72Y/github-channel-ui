@@ -47,11 +47,11 @@ function EditMenu({disabled,onEdit,onDelete}:{disabled:boolean;onEdit?:()=>void;
    <div id={id} hidden={!open} className={styles.editMenuPanel}>{open&&<>{onEdit&&<button type="button" ref={action} disabled={disabled} onClick={()=>{setOpen(false);trigger.current?.focus();onEdit()}}>编辑动态</button>}{onDelete&&<button type="button" ref={onEdit?undefined:action} disabled={disabled} onClick={()=>{setOpen(false);trigger.current?.focus();onDelete()}}>删除动态</button>}</>}</div>
  </div>
 }
-export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admin=false,visible=true,feed,accessBlocked,loading,error,errorDetails,onReload}:{owner:string;repo:string;repositoryId?:number;api:RepoConfigApi;fixture:boolean;admin?:boolean;visible?:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;errorDetails?:ProblemDetails;onReload:()=>void;}){
+export default function VentureUpdates({owner,repo,repositoryId,recoveryActor,api,fixture,admin=false,visible=true,feed,accessBlocked,loading,error,errorDetails,onReload}:{owner:string;repo:string;repositoryId?:number;recoveryActor?:number;api:RepoConfigApi;fixture:boolean;admin?:boolean;visible?:boolean;feed:RepoFeedPage|null;accessBlocked:boolean;loading:boolean;error:string;errorDetails?:ProblemDetails;onReload:()=>void;}){
  const [draft,setDraft]=useState(''),[cap,setCap]=useState<ConfigSnapshot|null>(null),[problem,setProblem]=useState<Problem|null>(null),[receipt,setReceipt]=useState<Receipt|null>(null)
  const [publishNotice,setPublishNotice]=useSuccessNotice(),[editNotice,setEditNotice]=useSuccessNotice()
  const [deleteNotice,setDeleteNotice]=useSuccessNotice()
- const [deleteReceipt,setDeleteReceipt]=useState<(Receipt&{readback:boolean})|null>(null),[deleteProblem,setDeleteProblem]=useState<Problem|null>(null)
+ const [deleteReceipt,setDeleteReceipt]=useState<(Receipt&{readback:boolean;repositoryId:number})|null>(null),[deleteProblem,setDeleteProblem]=useState<Problem|null>(null)
  const [deletions,setDeletions]=useState<ReturnType<typeof ventureDeletionRecords>>([]),[deleteLedgerError,setDeleteLedgerError]=useState(false),[deleteRevision,setDeleteRevision]=useState(0)
  const feedHeading=useRef<HTMLHeadingElement>(null)
  const capAbort=useRef<AbortController|null>(null)
@@ -62,7 +62,7 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
  const editArea=useRef<HTMLTextAreaElement>(null),focusReturn=useRef<{actor:number;id:number}|null>(null),authorNodes=useRef(new Map<number,HTMLElement>())
  const hadAdmin=useRef(false);if(admin)hadAdmin.current=true
  const writes=useVentureWrites(hadAdmin.current?api.getAppSession:anonymousVentureActor,owner,repo,kinds,fixture,()=>{
-   capAbort.current?.abort();setCap(null);setDraft('');setProblem(null);focusReturn.current=null;setPublishNotice(null);setEditNotice(null);setDeleteNotice(null);setDeleteReceipt(null);setDeleteProblem(null);setDeletions([]);setDeleteLedgerError(false)
+   capAbort.current?.abort();setCap(null);setDraft('');setProblem(null);focusReturn.current=null;setPublishNotice(null);setEditNotice(null);setDeleteNotice(null);setDeleteProblem(null);setDeletions([]);setDeleteLedgerError(false)
    editFlight.current?.abort();editFlight.current=null;mutation.current=null;setEditPending(false);setEditProblem(null);setEditLedger({key:'',records:{},error:''})
  })
  useEffect(()=>()=>{editFlight.current?.abort();mutation.current=null},[])
@@ -72,7 +72,7 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
  const currentReceipt=receipt?.actor===writes.actor&&!writes.checking?receipt:null
  const readbackProblem=!!error||feed?.state==='snapshot_incomplete'
  useEffect(()=>{
-   if(!writes.checking&&writes.actor!==null){setReceipt(value=>value&&value.actor!==writes.actor?null:value);setEdit(value=>value&&value.actor!==writes.actor?null:value);setEditReceipt(value=>value&&value.actor!==writes.actor?null:value)}
+   if(!writes.checking&&writes.actor!==null){setReceipt(value=>value&&value.actor!==writes.actor?null:value);setEdit(value=>value&&value.actor!==writes.actor?null:value);setEditReceipt(value=>value&&value.actor!==writes.actor?null:value);setDeleteReceipt(value=>value&&value.actor!==writes.actor?null:value)}
  },[writes.actor,writes.checking])
  useEffect(()=>{
    setCap(null)
@@ -106,12 +106,14 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
  const deletionIdentity=stableActor(repositoryId)?repositoryId:undefined
  const deletionScope=(actor:number,issue:number,commentId:number):WriteCheckScope=>({actor,owner,repo,kind:'venture-update-delete',issue,commentId,fixture})
  const deleteAllowed=!!allowed&&editReady&&!!api.deleteUpdate&&!!deletionIdentity&&cap?.repositoryId===deletionIdentity&&!deleteLedgerError
- const deletionFor=(id:number)=>deletions.find(d=>d.scope.issue===feed?.issue?.number&&d.scope.commentId===id&&d.record.repositoryId===deletionIdentity)
+ const verifiedDeletionActor=visible?(admin&&!writes.checking?writes.actor:null):recoveryActor??null
+ const visibleDeleteReceipt=verifiedDeletionActor!==null&&deleteReceipt?.actor===verifiedDeletionActor&&deleteReceipt.repositoryId===deletionIdentity?deleteReceipt:null
+ const deletionFor=(id:number)=>deletions.some(d=>d.scope.actor===verifiedDeletionActor&&d.scope.issue===feed?.issue?.number&&d.scope.commentId===id&&d.record.repositoryId===deletionIdentity)||!!visibleDeleteReceipt&&feed?.items.some(item=>item.id===id&&item.url===visibleDeleteReceipt.url)
  useEffect(()=>{
    setDeletions([]);setDeleteLedgerError(false)
-   if(writes.checking||!writes.actor||!admin||!deletionIdentity)return
-   try{setDeletions(ventureDeletionRecords(owner,repo,writes.actor,fixture).filter(d=>d.record.repositoryId===deletionIdentity))}catch{setDeleteLedgerError(true)}
- },[owner,repo,fixture,writes.actor,writes.checking,admin,deletionIdentity,deleteRevision,feed?.items])
+   if(!verifiedDeletionActor||!deletionIdentity)return
+   try{setDeletions(ventureDeletionRecords(owner,repo,verifiedDeletionActor,fixture).filter(d=>d.record.repositoryId===deletionIdentity))}catch{setDeleteLedgerError(true)}
+ },[owner,repo,fixture,verifiedDeletionActor,deletionIdentity,deleteRevision,feed?.items])
  useEffect(()=>{if(visibleEdit)editArea.current?.focus()},[visibleEdit?.actor,visibleEdit?.original.id])
  useEffect(()=>{
    const pending=focusReturn.current
@@ -186,7 +188,7 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
      if(result.state!=='deleted'||!d||d.actorId!==ctx.actorId||d.repositoryId!==deletionIdentity||d.issueNumber!==issue||d.commentId!==item.id||d.url!==item.url){setDeleteProblem({summary:'动态删除结果未知，请核查原动态，不要重复提交。',diagnostic:result.error});return}
      let stored=true
      try{putWriteCheck(scope,{state:'confirmed',source:item.url,repositoryId:deletionIdentity,...(!d.readback?{deletionReadbackPending:true as const}:{})})}catch{stored=false}
-     const confirmed={actor:ctx.actorId,url:item.url,stored,readback:d.readback}
+     const confirmed={actor:ctx.actorId,url:item.url,stored,readback:d.readback,repositoryId:deletionIdentity}
      setDeleteReceipt(confirmed);if(stored&&d.readback)setDeleteNotice(confirmed)
      setDeleteRevision(n=>n+1);setCap(null);feedHeading.current?.focus();onReload()
    }catch(e){
@@ -202,8 +204,17 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
  }
  function unlockDeletion(entry:ReturnType<typeof ventureDeletionRecords>[number]){
    if(!admin||!writes.ready||writes.checking||writes.actor!==entry.scope.actor||entry.record.repositoryId!==deletionIdentity||operationPending||mutation.current)return
-   if(!window.confirm('确认已在 GitHub 人工核查这条动态，解除删除核查锁？不会自动再次删除。'))return
-   try{const record=readWriteCheck(entry.scope);if(record?.state!=='pending'&&!record?.deletionReadbackPending)return;clearWriteCheck(entry.scope);setDeleteProblem(null);setDeleteRevision(n=>n+1);onReload()}catch{setDeleteLedgerError(true)}
+   const known=entry.record.state==='confirmed'||visibleDeleteReceipt?.url===entry.record.source
+   if(!window.confirm(known?'确认已在 GitHub 核查已删除的动态？保留删除记录，不会再次删除。':'确认已在 GitHub 人工核查这条动态，解除删除核查锁？不会自动再次删除。'))return
+   try{
+     const record=readWriteCheck(entry.scope)
+     if(!record||record.repositoryId!==deletionIdentity||record.source!==entry.record.source||record.state!=='pending'&&!record.deletionReadbackPending)return
+     if(record.state==='confirmed'||known){
+       putWriteCheck(entry.scope,{state:'confirmed',source:record.source,repositoryId:deletionIdentity})
+       setDeleteReceipt(old=>old&&old.url===record.source&&old.actor===entry.scope.actor&&old.repositoryId===deletionIdentity?{...old,stored:true,readback:true}:old)
+     }else clearWriteCheck(entry.scope)
+     setDeleteProblem(null);setDeleteRevision(n=>n+1);onReload()
+   }catch{setDeleteLedgerError(true)}
  }
  function cancelEdit(){
    if(mutation.current)return
@@ -243,7 +254,16 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
    }catch(e){if(writes.isCurrent(job)){if(definitiveVentureRejection(e))writes.clear('venture-update',job);setProblem(writeProblem('发布动态',problemDetails(e),!definitiveVentureRejection(e)));setCap(null)}}
    finally{writes.finish(job);if(mutation.current===job.controller)mutation.current=null}
  }
- if(!visible)return null
+ const deletionReadProblem=!visible||readbackProblem||!!feed&&!['ready','closed'].includes(feed.state)
+ const staleDeleted=(id:number)=>!!feed?.items.some(item=>item.id===id)
+ const recoveryEntries=deletions.filter(d=>d.scope.actor===verifiedDeletionActor&&d.record.repositoryId===deletionIdentity&&
+   (d.record.state==='pending'||d.record.deletionReadbackPending||d.record.state==='confirmed'&&(deletionReadProblem||staleDeleted(d.scope.commentId!))))
+ const deletionRecovery=verifiedDeletionActor!==null&&deletionIdentity&&<>
+   {deleteLedgerError&&<p role="alert">{WRITE_CHECK_ERROR}</p>}
+   {visibleDeleteReceipt&&(!visibleDeleteReceipt.stored||!visibleDeleteReceipt.readback||deletionReadProblem||deleteNotice===visibleDeleteReceipt)&&<p role="status">{!visibleDeleteReceipt.stored?'动态已删除，但核查记录保存失败。':!visibleDeleteReceipt.readback?'动态已删除，后续读取尚未确认，请核查。':'动态已删除'}{(!visibleDeleteReceipt.stored||!visibleDeleteReceipt.readback||deletionReadProblem)&&<> · <a href={visibleDeleteReceipt.url} target="_blank" rel="noopener noreferrer">核查原动态</a></>}</p>}
+   {recoveryEntries.map(d=><div key={d.record.source} role="alert"><p>{d.record.state==='confirmed'?'原动态删除已确认，后续读取尚未确认，请核查。':'原动态删除结果仍需核查，禁止重复删除。'}</p><a href={d.record.source} target="_blank" rel="noopener noreferrer">核查原动态</a>{visible&&(d.record.state==='pending'||d.record.deletionReadbackPending)&&<button type="button" disabled={!writes.ready||operationPending} onClick={()=>unlockDeletion(d)}>{d.record.state==='confirmed'||visibleDeleteReceipt?.url===d.record.source?'已核查，保留删除记录':'已核查，解除该条删除锁'}</button>}</div>)}
+ </>
+ if(!visible)return verifiedDeletionActor!==null&&deletionIdentity&&(recoveryEntries.length||visibleDeleteReceipt||deleteLedgerError)?<section className={styles.section} aria-label="动态删除核查">{deletionRecovery}</section>:null
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<ProblemNotice problem={readProblem('读取动态',{...errorDetails,error})}/>}
@@ -257,9 +277,7 @@ export default function VentureUpdates({owner,repo,repositoryId,api,fixture,admi
   {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><div className={styles.composerHeading}><TimelineAvatar name={cap?.capability?.user?.id===writes.actor?cap.capability.user.login:null} url={writes.actorAvatarUrl}/><label htmlFor="venture-update-content">发布动态</label></div>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<VentureComposerMedia key={JSON.stringify([writes.actor,owner,repo,feed?.issue?.number])} id="venture-update-content" placeholder="分享项目进展、想法或成果…" body={draft} onChange={setDraft} disabled={operationPending}><button type="submit" disabled={operationPending||!draft.trim()||!!mediaProblem(draft,'venture-update')}><SettingsActionIcon name="send"/>发布动态</button></VentureComposerMedia></form>}
   <div className={styles.sectionHead}><h2 id="feed-heading" ref={feedHeading} tabIndex={-1}>项目动态</h2><div className={styles.timelineActions}><button className={styles.iconAction} type="button" disabled={loading||operationPending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
   {admin&&deleteProblem&&<ProblemNotice problem={deleteProblem}/>}
-  {admin&&deleteLedgerError&&<p role="alert">{WRITE_CHECK_ERROR}</p>}
-  {admin&&!writes.checking&&deleteReceipt?.actor===writes.actor&&(!deleteReceipt.stored||!deleteReceipt.readback||readbackProblem||deleteNotice===deleteReceipt)&&<p role="status">{!deleteReceipt.readback?'动态已删除，后续读取尚未确认，请核查。':!deleteReceipt.stored?'动态已删除，但核查记录保存失败。':'动态已删除'}{(!deleteReceipt.stored||!deleteReceipt.readback||readbackProblem)&&<> · <a href={deleteReceipt.url} target="_blank" rel="noopener noreferrer">核查原动态</a></>}</p>}
-  {admin&&!writes.checking&&deletions.filter(d=>d.scope.actor===writes.actor&&(d.record.state==='pending'||d.record.deletionReadbackPending)).map(d=><div key={d.record.source} role="alert"><p>{d.record.deletionReadbackPending?'原动态删除已确认，后续读取尚未确认，请核查。':'原动态删除结果仍需核查，禁止重复删除。'}</p><a href={d.record.source} target="_blank" rel="noopener noreferrer">核查原动态</a><button type="button" disabled={!writes.ready||operationPending} onClick={()=>unlockDeletion(d)}>已核查，解除该条删除锁</button></div>)}
+  {deletionRecovery}
   {editProblem&&activeEdit&&<><ProblemNotice problem={editProblem}/><p><a href={activeEdit.original.url} target="_blank" rel="noopener noreferrer">核查原动态</a></p></>}
   {editKey&&editLedger.key===editKey&&editLedger.error&&<p role="alert">{editLedger.error}</p>}
   {visibleEditReceipt&&(!visibleEditReceipt.stored||readbackProblem||editNotice===visibleEditReceipt)&&<p role="status">{visibleEditReceipt.stored?'动态已编辑':'动态已编辑，但核查记录保存失败。请在 GitHub 核查。'}{(!visibleEditReceipt.stored||readbackProblem)&&<> · <a href={visibleEditReceipt.url} target="_blank" rel="noopener noreferrer">核查已编辑动态</a></>}</p>}

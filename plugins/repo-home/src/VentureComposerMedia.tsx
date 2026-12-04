@@ -11,7 +11,7 @@ function shortName(node:MediaNode){
 }
 // Project valid standalone terminal attachments. Its original
 // marker, separator and trailing whitespace remain an exact suffix of the raw
-// body. Inline/mid-body, invalid or multiple markers need raw editing: hiding
+// body. Inline/mid-body or invalid markers need raw editing: hiding
 // them would obscure where subsequent text edits belong.
 function bodyProjection(body:string){
  const {nodes,tooLong}=analyzeFloorMedia(body)
@@ -62,13 +62,13 @@ export default function VentureComposerMedia({body,onChange,disabled,bodyDisable
  const trigger=(kind:Kind)=>kind==='image'?imageButton.current:videoButton.current
  useEffect(()=>{if(mode&&!disabled)input.current?.focus()},[mode,disabled])
  function close(kind:Kind,discard:boolean){
-  if(discard)setValues(old=>({...old,[kind]:''}))
+  if(discard||replacement)setValues(old=>({...old,[kind]:''}))
   setMode(null);setReplacement(null);setError('');trigger(kind)?.focus()
  }
  function toggle(kind:Kind){
   if(disabled)return
   if(mode===kind){close(kind,false);return}
-  setReplacement(null);setError('');setMode(kind)
+  if(replacement)setValues(old=>({...old,[replacement.node.kind as Kind]:''}));setReplacement(null);setError('');setMode(kind)
  }
  function add(kind:Kind){
   if(disabled||!values[kind].trim())return
@@ -105,20 +105,20 @@ export default function VentureComposerMedia({body,onChange,disabled,bodyDisable
   {fallback&&projection&&<p role="status">正文格式已变化，请在原文中核对媒体标记。</p>}
   {raw&&projection&&<div className={styles.composerRawActions}><button type="button" disabled={disabled||readOnly} onClick={()=>{setRaw(false);setFallback(false);area.current?.focus()}}>返回正文</button></div>}
   {nodes.length>0&&<div className={styles.mediaAttachments} aria-label="已添加的媒体">
-   {nodes.map(node=><div key={node.start+':'+node.end} className={styles.mediaAttachment}>
-    <SettingsActionIcon name={node.kind==='video'?'video':'image'}/><span>{node.kind==='video'?'视频':'图片'} · {shortName(node)}</span>
-    <button type="button" disabled={disabled} onClick={()=>{const kind=node.kind==='video'?'video':'image';setReplacement({node,body});setValues(old=>({...old,[kind]:node.url??''}));setError('');setMode(kind);input.current?.focus()}}>替换</button>
-    <button type="button" disabled={disabled} onClick={()=>{if(!disabled){onChange(removeNode(body,node));trigger(node.kind==='video'?'video':'image')?.focus()}}} aria-label={'移除'+(node.kind==='video'?'视频':'图片')}><SettingsActionIcon name="trash"/></button>
+   {nodes.map((node,index)=><div key={node.start+':'+node.end} className={styles.mediaAttachment}>
+    <SettingsActionIcon name={node.kind==='video'?'video':'image'}/><span>{node.kind==='video'?'视频':'图片'+(nodes.length>1?' '+(index+1):'')} · {shortName(node)}</span>
+    <button type="button" disabled={disabled} aria-label={'替换'+(node.kind==='video'?'视频':'图片'+(nodes.length>1?' '+(index+1):''))} onClick={()=>{const kind=node.kind==='video'?'video':'image';setReplacement({node,body});setValues(old=>({...old,[kind]:node.url??''}));setError('');setMode(kind);input.current?.focus()}}>替换</button>
+    <button type="button" disabled={disabled} onClick={()=>{if(!disabled){onChange(removeNode(body,node));trigger(node.kind==='video'?'video':'image')?.focus()}}} aria-label={'移除'+(node.kind==='video'?'视频':'图片'+(nodes.length>1?' '+(index+1):''))}><SettingsActionIcon name="trash"/></button>
    </div>)}
   </div>}
   <div id={id} hidden={!mode} className={styles.mediaPanel}>
    {mode&&<>
-    <label htmlFor={id+'-url'}>{labels[mode]} HTTPS 链接</label>
-    {mode==='image'?<p><a href="https://mini-tools.uk/upload?lang=zh-CN" target="_blank" rel="noopener noreferrer">推荐图床 Mini Tools（新标签页）</a> · 上传后复制图片直链。图片大小不超过 5 MB（每张）。</p>:<p>粘贴支持站内播放的 HTTPS 视频链接；图片与视频不能同时提交。</p>}
+    <label htmlFor={id+'-url'}>{labels[mode]}链接</label>
+    {mode==='image'?<p><a href="https://mini-tools.uk/upload?lang=zh-CN" target="_blank" rel="noopener noreferrer">上传图片（新标签页）</a> · 上传后复制图片链接。图片大小不超过 5 MB（每张）。</p>:<p>粘贴支持站内播放的视频链接；图片与视频不能同时提交。</p>}
     <input ref={input} id={id+'-url'} type="text" inputMode="url" value={values[mode]} disabled={disabled}
      onChange={event=>{const value=event.target.value;setValues(old=>({...old,[mode]:value}));setError('')}}
      onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(mode,true)}else if(event.key==='Enter'){event.preventDefault();add(mode)}}}/>
-    <div className={styles.mediaPanelActions}><button type="button" disabled={disabled||!values[mode].trim()} onClick={()=>add(mode)}>添加{labels[mode]}链接</button><button type="button" disabled={disabled} onClick={()=>close(mode,true)}>放弃链接</button>
+    <div className={styles.mediaPanelActions}><button type="button" disabled={disabled||!values[mode].trim()} onClick={()=>add(mode)}>{replacement?'替换':'添加'}{labels[mode]}链接</button><button type="button" disabled={disabled} onClick={()=>close(mode,true)}>放弃链接</button>
     {!raw&&projection?.media&&<button type="button" disabled={disabled||readOnly} onClick={()=>{setRaw(true);setFallback(false);close(mode,false);area.current?.focus()}}>编辑 Markdown</button>}</div>
     {error&&<p role="alert">{error}</p>}
    </>}

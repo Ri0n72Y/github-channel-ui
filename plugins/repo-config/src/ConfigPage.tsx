@@ -274,6 +274,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     </section>}
     {formAllowed&&<section className={styles.settingsSave} aria-label="保存项目设置">
       <div className={styles.saveSummary}>
+      <p>{profileMode?'此处保存团队与频道设置。':'此处保存项目资料、团队与频道设置。'}</p>
       {validationError&&<p role="alert">{validationError}</p>}{downgrade&&<p role="alert">当前设置版本不能降级。</p>}
       {writes.pending?<p role="status">正在处理…</p>:changed&&<p role="status">有未保存的修改{changedGroups.length?'：'+changedGroups.join('、'):''}</p>}</div>
       <div className={styles.actions}><button type="button" disabled={!canSave} onClick={()=>void execute('venture-config')}><CheckIcon/>保存设置</button>{changed&&<button type="button" disabled={writes.pending||loading} onClick={()=>reload(true)}><SettingsActionIcon name="close"/>放弃修改</button>}</div>
