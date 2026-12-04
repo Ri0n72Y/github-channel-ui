@@ -183,7 +183,7 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<ProblemNotice problem={readProblem('读取动态',{...errorDetails,error})}/>}
-  {feed&&states[feed.state]&&<p role="status">{states[feed.state]}</p>}
+  {feed&&states[feed.state]&&<p role="status">{states[feed.state]}{feed.state==='snapshot_incomplete'&&feed.url&&<> <a href={feed.url} target="_blank" rel="noopener noreferrer">查看 GitHub 原文</a></>}</p>}
   {admin&&feed&&['config_missing','invalid_config','source_invalid','source_unlocked'].includes(feed.state)&&<p><Link to={'/'+owner+'/'+repo+'/config/venture'}>查看项目设置</Link></p>}
   
   {admin&&problem&&<ProblemNotice problem={problem}/>}{admin&&!problem&&cap?.capability?.error&&<ProblemNotice problem={readProblem('确认动态发布权限',cap.capability)}/>}{admin&&writes.error&&<ProblemNotice problem={{summary:'暂时无法确认账号或核查记录，不能发布。',diagnostic:writes.error}}/>}{currentReceipt&&<p role="status">{currentReceipt.stored?'动态已发布':'动态已发布，但核查记录保存失败。请在 GitHub 核查。'}</p>}

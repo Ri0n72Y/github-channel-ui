@@ -3359,19 +3359,37 @@ test('Venture publication binds pending original Issue across changed feed and a
  const Updates=(await server.ssrLoadModule('/plugins/repo-home/src/VentureUpdates.tsx')).default
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
- let actor=123,number=12,posts=[]
+ const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ let actor=123,number=12,posts=[],state='snapshot_incomplete',admin=false,reads=0,capReads=0
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
-  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  if(u.pathname==='/api/repo-config'){capReads++;return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})}
   assert.equal(u.pathname,'/api/repo-feed');posts.push(JSON.parse(init.body));throw Error('controlled lost response')
  })
- const feed=()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:'open'},url:'https://github.com/sample/repo/issues/'+number})
- const open=()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin:true,feed:feed(),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
+ const feedApi=createRepoHomeApi(async(address,init={})=>{
+  assert.equal(new URL(address,'https://local.test').pathname,'/api/repo-feed')
+  assert.equal(init.method??'GET','GET');reads++
+  return Response.json({state,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:state==='closed'?'closed':'open'},url:'https://github.com/sample/repo/issues/'+number},{headers:installedHeaders})
+ })
+ const open=async()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin,feed:await feedApi.getFeed('sample','repo',new AbortController().signal),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update'}
  let app=await open()
  try{
   await flush()
+  const link=number=>app.host.querySelector('a[href="https://github.com/sample/repo/issues/'+number+'"]')
+  const checkIncomplete=()=>{
+   assert.match(app.host.textContent,/无法完整读取运营动态/)
+   assert.ok(link(number));assert.equal(link(number).target,'_blank');assert.ok(link(number).relList.contains('noopener'))
+   assert.equal(app.host.querySelector('article,form'),null)
+  }
+  checkIncomplete();assert.equal(posts.length,0);assert.equal(capReads,0);assert.equal(reads,1)
+  await app.close();admin=true;app=await open();await flush()
+  checkIncomplete();assert.equal(readWriteCheck(scope),null);assert.equal(capReads,0);assert.equal(posts.length,0)
+  await app.close();state='closed';app=await open();await flush()
+  assert.equal(link(number),null);assert.equal(app.host.querySelector('form'),null);assert.equal(capReads,0)
+  await app.close();state='ready';app=await open();await flush()
+  assert.equal(link(number),null);assert.equal(reads,4)
   await act(async()=>input(app.host.querySelector('textarea'),'private draft to publish'))
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(posts.length,1);assert.equal(posts[0].issueNumber,12)
@@ -3383,7 +3401,12 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'),null)
   assert.equal(app.host.querySelector('form'),null);assert.equal(posts.length,1)
+  await app.close();state='snapshot_incomplete';app=await open();await flush()
+  checkIncomplete();assert.ok(link(12));assert.ok(link(27));assert.equal(posts.length,1)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
   actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  checkIncomplete();assert.equal(link(12),null);assert.equal(posts.length,1)
+  await app.close();state='ready';app=await open();await flush()
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'),null)
   assert.ok(app.host.querySelector('form'));assert.equal(app.host.querySelector('textarea').value,'')
   assert.equal(posts.length,1)
