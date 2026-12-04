@@ -2178,13 +2178,20 @@ test('floor players are user-activated, suppress historical mixed media and keep
   assert.equal(app.host.querySelector('video,iframe,img'),null)
   assert.match(app.host.textContent,/start[\s\S]*end/)
   assert.equal(app.host.querySelectorAll('[aria-label="楼层视频"]').length,1)
-  await act(async()=>buttonWith(app.host,'播放视频（外部来源）').click())
+  assert.doesNotMatch(app.host.textContent,/外部来源|cdn\.example\.test|打开视频/)
+  assert.equal(app.host.querySelector('a[href="https://cdn.example.test/a.mp4"]'),null)
+  await act(async()=>buttonWith(app.host,'播放视频').click())
   const v=app.host.querySelector('video')
-  assert.equal(v.getAttribute('src'),'https://cdn.example.test/a.mp4');assert.ok(v.controls);assert.equal(v.autoplay,false);assert.equal(v.getAttribute('preload'),'none')
+  assert.equal(v.getAttribute('src'),'https://cdn.example.test/a.mp4');assert.ok(v.controls);assert.equal(v.autoplay,true);assert.equal(v.getAttribute('preload'),'none');assert.ok(v.playsInline)
   assert.equal(app.host.querySelector('img,iframe'),null)
-  await act(async()=>v.dispatchEvent(new Event('error')))
+  assert.equal(document.activeElement,buttonWith(app.host,'关闭播放器'))
+  await act(async()=>buttonWith(app.host,'关闭播放器').click())
+  assert.equal(app.host.querySelector('video'),null);assert.equal(document.activeElement,buttonWith(app.host,'播放视频'))
+  await act(async()=>buttonWith(app.host,'播放视频').click())
+  await act(async()=>app.host.querySelector('video').dispatchEvent(new Event('error')))
   assert.equal(app.host.querySelector('video,img'),null);assert.match(app.host.textContent,/视频加载失败/)
-  assert.ok(app.host.querySelector('a[href="https://cdn.example.test/a.mp4"]'))
+  assert.ok(app.host.querySelector('a[href="https://cdn.example.test/a.mp4"]'));assert.equal(document.activeElement,buttonWith(app.host,'重试播放视频'))
+  await act(async()=>buttonWith(app.host,'重试播放视频').click());assert.ok(app.host.querySelector('video'));assert.doesNotMatch(app.host.textContent,/视频加载失败/)
  }finally{await app.close()}
  for(const [props,images,players] of [
    [{body:image+'\n'+image,mediaContext:'issue-floor'},2,0],
@@ -2208,12 +2215,15 @@ test('floor players are user-activated, suppress historical mixed media and keep
  }
  const embed=await mount('/','/',SafeMarkdown,{body:yt,mediaContext:'venture-update'})
  try{
-  await act(async()=>buttonWith(embed.host,'播放视频（外部来源）').click())
+  assert.equal(embed.host.querySelector('video,iframe,img,a'),null)
+  await act(async()=>buttonWith(embed.host,'播放视频').click())
   const frame=embed.host.querySelector('iframe')
-  assert.equal(frame.getAttribute('src'),'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=0&playsinline=1')
+  assert.equal(frame.getAttribute('src'),'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1')
   assert.equal(frame.getAttribute('sandbox'),'allow-scripts allow-same-origin')
   assert.equal(frame.getAttribute('referrerpolicy'),'strict-origin-when-cross-origin')
-  await act(async()=>buttonWith(embed.host,'关闭播放器').click());assert.equal(embed.host.querySelector('iframe'),null)
+  assert.match(frame.getAttribute('allow'),/autoplay/);assert.ok(frame.hasAttribute('allowfullscreen'))
+  assert.ok(embed.host.querySelector('a[aria-label="在原站播放"]'))
+  await act(async()=>buttonWith(embed.host,'关闭播放器').click());assert.equal(embed.host.querySelector('iframe,a'),null);assert.equal(document.activeElement,buttonWith(embed.host,'播放视频'))
  }finally{await embed.close()}
  const {FloorMediaInput}=await server.ssrLoadModule('/plugins/shared/src/FloorMediaInput.tsx')
  const {useState}=React
@@ -3349,19 +3359,37 @@ test('Venture publication binds pending original Issue across changed feed and a
  const Updates=(await server.ssrLoadModule('/plugins/repo-home/src/VentureUpdates.tsx')).default
  const {createRepoConfigApi}=await server.ssrLoadModule('/plugins/repo-config/src/service.ts')
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
- let actor=123,number=12,posts=[]
+ const {createRepoHomeApi}=await server.ssrLoadModule('/plugins/repo-home/src/service.ts')
+ let actor=123,number=12,posts=[],state='snapshot_incomplete',admin=false,reads=0,capReads=0
  const api=createRepoConfigApi(async(address,init={})=>{
   const u=new URL(address,'https://local.test')
   if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'operator'},accountInstallation:{state:'installed'}})
-  if(u.pathname==='/api/repo-config')return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})
+  if(u.pathname==='/api/repo-config'){capReads++;return Response.json({...configSnapshot(),capability:{...configSnapshot().capability,user:{id:actor,login:'operator'},canPublish:true}},{headers:installedHeaders})}
   assert.equal(u.pathname,'/api/repo-feed');posts.push(JSON.parse(init.body));throw Error('controlled lost response')
  })
- const feed=()=>({state:'ready',repositoryAccess:'installed',branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:'open'},url:'https://github.com/sample/repo/issues/'+number})
- const open=()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin:true,feed:feed(),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
+ const feedApi=createRepoHomeApi(async(address,init={})=>{
+  assert.equal(new URL(address,'https://local.test').pathname,'/api/repo-feed')
+  assert.equal(init.method??'GET','GET');reads++
+  return Response.json({state,branch:'main',headSha:'a'.repeat(40),fileSha:'b'.repeat(40),page:1,hasMore:false,items:[],issue:{number,locked:true,state:state==='closed'?'closed':'open'},url:'https://github.com/sample/repo/issues/'+number},{headers:installedHeaders})
+ })
+ const open=async()=>mount('/sample/repo','/:owner/:repo',Updates,{owner:'sample',repo:'repo',api,fixture:false,admin,feed:await feedApi.getFeed('sample','repo',1,new AbortController().signal),accessBlocked:false,loading:false,error:'',onReload:()=>{}})
  const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-update'}
  let app=await open()
  try{
   await flush()
+  const link=number=>app.host.querySelector('a[href="https://github.com/sample/repo/issues/'+number+'"]')
+  const checkIncomplete=()=>{
+   assert.match(app.host.textContent,/无法完整读取运营动态/)
+   assert.ok(link(number));assert.equal(link(number).target,'_blank');assert.ok(link(number).relList.contains('noopener'))
+   assert.equal(app.host.querySelector('article,form'),null)
+  }
+  checkIncomplete();assert.equal(posts.length,0);assert.equal(capReads,0);assert.equal(reads,1)
+  await app.close();admin=true;app=await open();await flush()
+  checkIncomplete();assert.equal(readWriteCheck(scope),null);assert.equal(capReads,0);assert.equal(posts.length,0)
+  await app.close();state='closed';app=await open();await flush()
+  assert.equal(link(number),null);assert.equal(app.host.querySelector('form'),null);assert.equal(capReads,0)
+  await app.close();state='ready';app=await open();await flush()
+  assert.equal(link(number),null);assert.equal(reads,4)
   await act(async()=>input(app.host.querySelector('textarea'),'private draft to publish'))
   await act(async()=>formSubmit(app.host));await flush()
   assert.equal(posts.length,1);assert.equal(posts[0].issueNumber,12)
@@ -3371,9 +3399,14 @@ test('Venture publication binds pending original Issue across changed feed and a
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/Venture 写入结果未知，请核查 GitHub/)
   await app.close();number=27;app=await open();await flush()
   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'))
-  assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'))
+  assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/27"]'),null)
   assert.equal(app.host.querySelector('form'),null);assert.equal(posts.length,1)
+  await app.close();state='snapshot_incomplete';app=await open();await flush()
+  checkIncomplete();assert.ok(link(12));assert.ok(link(27));assert.equal(posts.length,1)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',issueNumber:12,source:'https://github.com/sample/repo/issues/12'})
   actor=124;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  checkIncomplete();assert.equal(link(12),null);assert.equal(posts.length,1)
+  await app.close();state='ready';app=await open();await flush()
   assert.equal(app.host.querySelector('a[href="https://github.com/sample/repo/issues/12"]'),null)
   assert.ok(app.host.querySelector('form'));assert.equal(app.host.querySelector('textarea').value,'')
   assert.equal(posts.length,1)
@@ -3411,7 +3444,8 @@ test('registered Venture edit uses original author and version, media input and 
  const open=()=>mount('/sample/repo','/:owner/:repo',Home,{api:homeApi,issueApi,configApi:api})
  let app=await open()
  const originalConfirm=window.confirm
- const card=id=>[...app.host.querySelectorAll('article')].find(node=>node.querySelector('a[href="'+url+'#issuecomment-'+id+'"]'))
+ const feedSection=()=>app.host.querySelector('[aria-labelledby="feed-heading"]')
+ const card=id=>[...feedSection().querySelectorAll('article')].find(node=>node.textContent.includes(rows.find(item=>item.id===id).body.split('\n')[0]))
  const editor=()=>app.host.querySelector('form[aria-label="编辑动态 77"]')
  const submit=()=>act(async()=>editor().dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  const click=(root,label)=>act(async()=>buttonWith(root,label).click())
@@ -3531,7 +3565,9 @@ test('registered Venture edit uses original author and version, media input and 
   await flush()
   const menu=id=>card(id).querySelector('button[aria-label="动态操作"]')
   const openEdit=async id=>{await act(async()=>menu(id).click());await click(card(id),'编辑动态')}
-  assert.ok(card(77)&&card(79));assert.ok(menu(77));assert.ok(menu(79));assert.equal(menu(78),null);assert.equal(menu(80),null)
+  assert.ok(card(77)&&card(79));assert.match(card(77).textContent,/Original/);assert.match(card(79).textContent,/Independent comment/)
+  assert.equal(feedSection().querySelector('a[href="'+url+'"],a[href^="'+url+'#issuecomment-"]'),null)
+  assert.ok(menu(77));assert.ok(menu(79));assert.equal(menu(78),null);assert.equal(menu(80),null)
   const img=card(77).querySelector('img[src="'+avatar+'"]');assert.ok(img);assert.equal(img.getAttribute('referrerpolicy'),'no-referrer')
   assert.equal(card(78).querySelector('img'),null)
   await act(async()=>img.dispatchEvent(new Event('error')));assert.equal(card(77).querySelector('img[src="'+avatar+'"]'),null)
@@ -3578,14 +3614,14 @@ test('registered Venture edit uses original author and version, media input and 
   assert.equal(area().value,edited);assert.equal(save().disabled,true)
   await click(editor(),'采用当前版本');assert.equal(area().value,edited);assert.equal(save().disabled,false)
   mode='unknown';await submit();await flush();assert.equal(posts.length,2);assert.equal(posts[1].expectedUpdatedAt,t1);assert.equal(posts[1].content,edited)
-  assert.deepEqual(readWriteCheck(scope),{state:'pending',source:url+'#issuecomment-77'});assert.equal(save().disabled,true)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending',source:url+'#issuecomment-77'});assert.equal(save().disabled,true);assert.ok(card(77).querySelector('a[href="'+url+'#issuecomment-77"]'))
   await submit();assert.equal(posts.length,2)
   assert.ok(app.host.querySelector('#venture-update-content'),'publish lock is independent')
   await app.close();app=await open();await flush()
   assert.ok(buttonWith(card(77),'已核查，解除该条编辑锁'));assert.ok(menu(79));assert.equal(posts.length,2)
   await click(card(77),'已核查，解除该条编辑锁');await flush();assert.equal(readWriteCheck(scope),null);assert.equal(posts.length,2)
   await openEdit(77);await act(async()=>input(area(),'Confirmed edit\n\n'+image));mode='success';await submit();await flush()
-  assert.equal(posts.length,3);assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'});assert.equal(editor(),null);assert.match(app.host.textContent,/动态已编辑/)
+  assert.equal(posts.length,3);assert.deepEqual(readWriteCheck(scope),{state:'confirmed',source:url+'#issuecomment-77'});assert.equal(editor(),null);assert.match(app.host.textContent,/动态已编辑/);assert.equal(feedSection().querySelector('a[href="'+url+'#issuecomment-77"]'),null)
   await openEdit(79)
   const independent=app.host.querySelector('form[aria-label="编辑动态 79"]')
   await act(async()=>input(independent.querySelector('textarea'),'actor one secret'));mode='late'

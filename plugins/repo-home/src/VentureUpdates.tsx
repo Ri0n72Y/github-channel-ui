@@ -3,7 +3,7 @@ import {ProblemNotice,problemDetails,readProblem,writeProblem,type Problem,type 
 import {useEffect,useId,useRef,useState} from 'react'
 import {Link} from 'react-router'
 import {anonymousVentureActor,useVentureWrites} from '../../shared/src/useVentureWrites'
-import {LocalTime,ExternalIcon,RefreshIcon,MoreIcon,SettingsActionIcon,CheckIcon} from '../../shared/src/Presentation'
+import {LocalTime,RefreshIcon,MoreIcon,SettingsActionIcon,CheckIcon} from '../../shared/src/Presentation'
 import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot} from '../../repo-config/src/service'
 import {SafeMarkdown} from './SafeMarkdown'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
@@ -183,25 +183,25 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
  return <section className={[styles.section,styles.feedSection].join(' ')} aria-labelledby="feed-heading">
   {loading&&<p role="status">正在加载动态…</p>}
   {error&&<ProblemNotice problem={readProblem('读取动态',{...errorDetails,error})}/>}
-  {feed&&states[feed.state]&&<p role="status">{states[feed.state]}</p>}
+  {feed&&states[feed.state]&&<p role="status">{states[feed.state]}{feed.state==='snapshot_incomplete'&&feed.url&&<> <a href={feed.url} target="_blank" rel="noopener noreferrer">查看 GitHub 原文</a></>}</p>}
   {admin&&feed&&['config_missing','invalid_config','source_invalid','source_unlocked'].includes(feed.state)&&<p><Link to={'/'+owner+'/'+repo+'/config/venture'}>查看项目设置</Link></p>}
   
   {admin&&problem&&<ProblemNotice problem={problem}/>}{admin&&!problem&&cap?.capability?.error&&<ProblemNotice problem={readProblem('确认动态发布权限',cap.capability)}/>}{admin&&writes.error&&<ProblemNotice problem={{summary:'暂时无法确认账号或核查记录，不能发布。',diagnostic:writes.error}}/>}{currentReceipt&&<p role="status">{currentReceipt.stored?'动态已发布':'动态已发布，但核查记录保存失败。请在 GitHub 核查。'}</p>}
-  {currentReceipt&&<p><a href={currentReceipt.url} target="_blank" rel="noopener noreferrer">查看原文</a></p>}
-  {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次发布来源</a></p>}
+  {currentReceipt&&(!currentReceipt.stored||!!error)&&<p><a href={currentReceipt.url} target="_blank" rel="noopener noreferrer">核查已发布动态</a></p>}
+  {record?.source&&(locked||!!error)&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">核查原发布位置</a></p>}
   {locked&&<div role="alert"><p>{currentReceipt?'发布已确认，本地核查记录保存失败。':'上次发布结果未知，请核查原 Issue，禁止重复提交。'}</p><button disabled={!admin||operationPending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查，确认允许手动再次提交？')&&writes.clear('venture-update'))writes.refresh()}}>已核查，解除锁定</button></div>}
   {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><div className={styles.composerHeading}><TimelineAvatar name={cap?.capability?.user?.id===writes.actor?cap.capability.user.login:null} url={writes.actorAvatarUrl}/><label htmlFor="venture-update-content">发布动态</label></div><VentureComposerBody key={'body:'+JSON.stringify([writes.actor,owner,repo,feed?.issue?.number])} id="venture-update-content" placeholder="分享项目进展、想法或成果…" body={draft} disabled={operationPending} onChange={setDraft}/>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<VentureComposerMedia key={JSON.stringify([writes.actor,owner,repo,feed?.issue?.number])} body={draft} onChange={setDraft} disabled={operationPending}><button type="submit" disabled={operationPending||!draft.trim()||!!mediaProblem(draft,'venture-update')}><SettingsActionIcon name="send"/>发布动态</button></VentureComposerMedia></form>}
-  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="查看原文" title="查看原文"><ExternalIcon/></a>}<button className={styles.iconAction} type="button" disabled={loading||operationPending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
-  {editProblem&&activeEdit&&<ProblemNotice problem={editProblem}/>}
+  <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}><button className={styles.iconAction} type="button" disabled={loading||operationPending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
+  {editProblem&&activeEdit&&<><ProblemNotice problem={editProblem}/><p><a href={activeEdit.original.url} target="_blank" rel="noopener noreferrer">核查原动态</a></p></>}
   {editKey&&editLedger.key===editKey&&editLedger.error&&<p role="alert">{editLedger.error}</p>}
-  {visibleEditReceipt&&<p role="status">{visibleEditReceipt.stored?'动态已编辑':'动态已编辑，但核查记录保存失败。请在 GitHub 核查。'} · <a href={visibleEditReceipt.url} target="_blank" rel="noopener noreferrer">查看编辑原文</a></p>}
+  {visibleEditReceipt&&<p role="status">{visibleEditReceipt.stored?'动态已编辑':'动态已编辑，但核查记录保存失败。请在 GitHub 核查。'}{(!visibleEditReceipt.stored||!!error)&&<> · <a href={visibleEditReceipt.url} target="_blank" rel="noopener noreferrer">核查已编辑动态</a></>}</p>}
   {activeEdit&&(!visibleEdit||!feed?.items.some(item=>item.id===activeEdit.original.id))&&<section aria-label="保留的动态编辑草稿"><p>当前动态不可读取，编辑草稿已保留。</p><pre>{activeEdit.body}</pre><button type="button" disabled={operationPending} onClick={cancelEdit}>取消编辑</button></section>}
   <div className={styles.feed}>{feed?.items.map(item=><article className={styles.ventureEvent} key={item.id}><TimelineAvatar name={item.author} url={item.authorId?item.authorAvatarUrl:undefined}/><div className={styles.timelineBody}>
     <div className={styles.timelineHeading}><div className={styles.cardMeta}><strong tabIndex={-1} ref={node=>{if(node)authorNodes.current.set(item.id,node);else authorNodes.current.delete(item.id)}}>{item.author||'未知作者'}</strong><span>发布于 <LocalTime value={item.createdAt}/></span>{item.createdAt!==item.updatedAt&&<span>编辑于 <LocalTime value={item.updatedAt}/></span>}</div>
     {editAllowed&&item.authorId===writes.actor&&item.body.length<=20000&&!editLedger.records[item.id]?.state?.includes('pending')&&visibleEdit?.original.id!==item.id&&<EditMenu key={editKey+':'+item.id} disabled={operationPending} onEdit={()=>openEdit(item)}/>}</div>
-    {editReady&&item.authorId===writes.actor&&editLedger.records[item.id]?.state==='pending'&&<div role="alert"><p>这条动态编辑结果尚未核查，禁止重复编辑。</p><button type="button" disabled={!editAllowed||operationPending} onClick={()=>unlockEdit(item)}>已核查，解除该条编辑锁</button></div>}
+    {editReady&&item.authorId===writes.actor&&editLedger.records[item.id]?.state==='pending'&&<div role="alert"><p>这条动态编辑结果尚未核查，禁止重复编辑。</p>{editLedger.records[item.id]?.source&&<a href={editLedger.records[item.id]?.source} target="_blank" rel="noopener noreferrer">核查原动态</a>}<button type="button" disabled={!editAllowed||operationPending} onClick={()=>unlockEdit(item)}>已核查，解除该条编辑锁</button></div>}
     {editItem(item)}
-    <SafeMarkdown body={item.body} article mediaContext="venture-update"/><a className={styles.feedSource} href={item.url} target="_blank" rel="noopener noreferrer">查看原文 <ExternalIcon/></a></div>
+    <SafeMarkdown body={item.body} article mediaContext="venture-update"/></div>
   </article>)}</div>
   {feed&&['ready','closed'].includes(feed.state)&&!feed.items.length&&!loading&&!error&&<p>暂无项目动态。</p>}
  </section>

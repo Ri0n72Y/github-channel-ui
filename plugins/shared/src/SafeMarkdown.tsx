@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {ExternalIcon,SettingsActionIcon} from './Presentation'
 import styles from './SafeMarkdown.module.css'
 import {selectedMedia,type MediaContext,type VideoSource} from './floor-media.mjs'
 const safeLink = (value: string) => {
@@ -47,16 +48,42 @@ function VideoBlock({ url }: { url: string }) {
     <a href={href} target="_blank" rel="noopener noreferrer">打开视频</a></aside>
 }
 function FloorVideo({source}:{source:VideoSource}){
-  const [active,setActive]=useState(false),[failed,setFailed]=useState(false)
-  return <section className={styles.floorVideo} aria-label="楼层视频">
-    <div className={styles.video}>
-      <strong>视频</strong><span>{new URL(source.href).hostname}</span>
-      {source.kind==='link'?<span>此链接暂不支持站内播放。</span>:<button type="button" onClick={()=>{setFailed(false);setActive(v=>!v)}}>{active?'关闭播放器':'播放视频（外部来源）'}</button>}
-      <a href={source.href} target="_blank" rel="noopener noreferrer">打开视频</a>
-    </div>
-    {active&&!failed&&source.kind==='direct'&&<video src={source.src} controls playsInline preload="none" onError={()=>{setFailed(true);setActive(false)}}/>}
-    {active&&source.kind==='embed'&&<iframe src={source.src} title={'来自 '+new URL(source.href).hostname+' 的视频播放器'} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin" allow="fullscreen; encrypted-media; picture-in-picture" allowFullScreen/>}
-    {failed&&<p role="status">视频加载失败，可打开原视频或手动重试。</p>}
+  const [active,setActive]=useState(false),[failure,setFailure]=useState('')
+  const root=useRef<HTMLElement>(null),preview=useRef<HTMLButtonElement>(null),close=useRef<HTMLButtonElement>(null),focus=useRef(false)
+  useEffect(()=>{
+    if(!focus.current)return
+    focus.current=false
+    ;(active?close.current:preview.current)?.focus()
+  },[active,failure])
+  function stop(message=''){
+    focus.current=!!root.current?.contains(document.activeElement)
+    setActive(false);setFailure(message)
+  }
+  function play(){
+    const width=preview.current?.getBoundingClientRect().width??0
+    if(source.kind==='embed'&&width>0&&width<200){
+      setFailure('当前区域过窄，请在原站播放。');return
+    }
+    focus.current=true;setFailure('');setActive(true)
+  }
+  // Only the recognized, rebuilt provider URL is used after user activation.
+  const embedUrl=active&&source.kind==='embed'?new URL(source.src):null
+  embedUrl?.searchParams.set('autoplay','1')
+  const external=<a className={styles.floorControl} href={source.href} target="_blank" rel="noopener noreferrer" aria-label="在原站播放" title="在原站播放"><ExternalIcon/></a>
+  return <section ref={root} className={styles.floorVideo} aria-label="楼层视频">
+    {source.kind==='link'?<div className={styles.floorRecovery}><span>暂不支持站内播放</span>{external}</div>:<>
+      {!active&&<button ref={preview} className={styles.floorPreview} type="button" aria-label={failure?'重试播放视频':'播放视频'} onClick={play}><span className={styles.floorPlay}><SettingsActionIcon name="play"/></span></button>}
+      {active&&<>
+        <div className={styles.floorControls}>
+          {/* Embedded providers cannot reliably report cross-origin playback failure. */}
+          {source.kind==='embed'&&external}
+          <button ref={close} className={styles.floorControl} type="button" aria-label="关闭播放器" title="关闭播放器" onClick={()=>stop()}><SettingsActionIcon name="close"/></button>
+        </div>
+        {source.kind==='direct'&&<video src={source.src} controls autoPlay playsInline preload="none" onError={()=>stop('视频加载失败')}/>}
+        {embedUrl&&<iframe src={embedUrl.href} title="视频播放器" loading="lazy" referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowFullScreen onError={()=>stop('视频加载失败')}/>}
+      </>}
+      {failure&&<div className={styles.floorRecovery}><span role="status">{failure}</span>{external}</div>}
+    </>}
   </section>
 }
 /** @summary Preserve inline media order without executing embedded HTML or unsafe links. */
