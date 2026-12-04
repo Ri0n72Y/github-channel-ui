@@ -197,7 +197,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
     const job=writes.begin(kind,initial,resume);if(!job)return
     setError('');setResult(null)
     try{
-      const next=kind==='venture-init'?await api.initialize(owner,repo,operation!,imported!.importPreview!.importId,issueNumber,job.controller.signal,{...context,...(initial.repositoryId===undefined?{}:{expectedRepoId:initial.repositoryId})}):
+      const next=kind==='venture-init'?await api.initialize(owner,repo,operation!,imported!.importPreview!.importId,issueNumber,job.controller.signal,{...context,confirmInitialMemberPublic:true,...(initial.repositoryId===undefined?{}:{expectedRepoId:initial.repositoryId})}):
         kind==='venture-config'?await api.save(owner,repo,prepared!.text,context.expectedHeadSha,context.expectedFileSha,job.controller.signal,context):
         await api.sync(owner,repo,snapshot.snapshotId!,createOnlyChannel?false:confirmed,job.controller.signal,context,createOnlyChannel)
       if(!writes.isCurrent(job))return

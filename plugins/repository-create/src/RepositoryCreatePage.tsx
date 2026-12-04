@@ -296,7 +296,7 @@ function CreationEntry({api,fixture=false}:Props){
       beginWriteCheck(scope,record);initial=record
       if(!current())return
       setPhase('开通项目互动与主页动态')
-      const next=await api.interaction.initialize(scope.owner,scope.repo,operation,imported.importId,undefined,signal,{...context,expectedRepoId:receipt.id,autoFresh:true})
+      const next=await api.interaction.initialize(scope.owner,scope.repo,operation,imported.importId,undefined,signal,{...context,expectedRepoId:receipt.id,autoFresh:true,confirmInitialMemberPublic:true})
       if(!current())return
       const verified=next.state==='sync_pending'&&!!next.activation
       const recordNext:WriteCheck={...record,state:verified?'confirmed':next.state==='awaiting_pr_merge'?'pending_pr':'pending',

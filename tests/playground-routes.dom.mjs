@@ -1064,7 +1064,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
    }
    assert.equal(method,'POST');actions.push('initialize');const p=JSON.parse(init.body),ledger=readWriteCheck(initScope)
    assert.match(p.operation,/^[a-f\d-]{36}$/i)
-   assert.deepEqual(p,{action:'initialize',owner:'member',repo:'demo',actorId:42,branch:'develop',expectedHeadSha:initHead,expectedFileSha:null,expectedRepoId:77,autoFresh:true,confirmed:true,operation:ledger.operation,importId})
+   assert.deepEqual(p,{action:'initialize',owner:'member',repo:'demo',actorId:42,branch:'develop',expectedHeadSha:initHead,expectedFileSha:null,expectedRepoId:77,autoFresh:true,confirmInitialMemberPublic:true,confirmed:true,operation:ledger.operation,importId})
    assert.deepEqual(ledger,{state:'pending',operation:p.operation,defaultBranch:'develop',repositoryId:77})
    if(mode==='init-denied')return Response.json({state:'permission_denied',error:'permission changed',outcomeUnknown:false},{status:403})
    if(mode==='init-unknown')throw Error('lost initialization response')

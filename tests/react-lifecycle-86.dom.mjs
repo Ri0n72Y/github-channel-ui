@@ -3388,7 +3388,7 @@ test('Venture original-operation no-number check preserves lock until independen
   assert.match(j.app.host.textContent,/作为项目管理者加入团队，用户名和角色公开展示/)
   await act(async()=>buttonWith(j.app.host,'核查原初始化').click());await flush()
   assert.equal(j.posts().length,1);assert.equal(j.posts()[0].body.action,'check_initialize')
-  assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined)
+  assert.equal(j.posts()[0].body.operation,operation);assert.equal(j.posts()[0].body.issueNumber,undefined);assert.equal(j.posts()[0].body.confirmInitialMemberPublic,undefined)
   assert.deepEqual(readWriteCheck(scope),{state:'pending',operation,defaultBranch:'main'})
   const query='https://github.com/sample/repo/issues?q='+encodeURIComponent('is:issue '+operation)
   assert.ok(j.app.host.querySelector('a[href="'+query+'"]'))
@@ -3398,6 +3398,31 @@ test('Venture original-operation no-number check preserves lock until independen
   assert.equal(readWriteCheck(scope),null);assert.equal(j.posts().length,1)
   assert.equal(buttonWith(j.app.host,'确认开通'),undefined)
  }finally{window.confirm=()=>true;await j.app.close()}
+})
+test('Venture manual opening and original resume bind public member intent to the single explicit confirmation',async()=>{
+ const snapshot={...configSnapshot(),state:'config_missing',fileSha:null,configText:null,config:undefined,plan:null,capability:{...configSnapshot().capability,canInitialize:true}}
+ const operation='c48c4b68-3376-4fda-8d8c-d20b1488ff8a'
+ const {putWriteCheck,readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const scope={actor:123,owner:'sample',repo:'repo',kind:'venture-init'}
+ for(const resume of [false,true]){
+  window.sessionStorage.clear()
+  if(resume)putWriteCheck(scope,{state:'pending',operation,defaultBranch:'main',issueNumber:22})
+  const j=await configJourney({read:entry=>Response.json({...snapshot,...(entry.query.view==='import'?{importPreview:{data:{team:[]},importId:'c'.repeat(64),source:'main'}}:{})}),write:()=>Response.json({state:'confirmation_required',error:'请重新读取并确认公开',outcomeUnknown:false},{status:400})})
+  try{
+   await act(async()=>buttonWith(j.app.host,resume?'读取开通核查资料':'开通项目互动').click());await flush()
+   const submit=()=>buttonWith(j.app.host,resume?'继续开通项目互动':'确认开通')
+   let confirmations=0
+   window.confirm=message=>{confirmations++;assert.match(message,/公开本人的 GitHub 用户名及项目管理者角色/);return false}
+   await act(async()=>submit().click());assert.equal(j.posts().length,0)
+   window.confirm=()=>{confirmations++;return true}
+   await act(async()=>submit().click());await flush()
+   assert.equal(confirmations,2);assert.equal(j.posts().length,1)
+   const body=j.posts()[0].body;assert.equal(body.confirmInitialMemberPublic,true);assert.equal(body.action,resume?'resume_initialize':'initialize')
+   assert.equal(body.issueNumber,resume?22:undefined)
+   if(resume){assert.equal(body.operation,operation);assert.equal(readWriteCheck(scope).operation,operation)}
+   else assert.equal(readWriteCheck(scope),null)
+  }finally{window.confirm=()=>true;await j.app.close();window.sessionStorage.clear()}
+ }
 })
 test('Venture invalid source stays read only despite capability and valid replacement text',async()=>{
  const snapshot={...configSnapshot(),state:'invalid_config',configText:'version: [',error:'invalid source',plan:null}

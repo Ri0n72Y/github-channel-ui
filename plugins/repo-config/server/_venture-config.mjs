@@ -444,6 +444,10 @@ async function initialize(args,body,actor,cap,current,resume,checkOnly=false){
     return {state:'operation_found',operation,issueNumber:exact.number,issueUrl:exact.url,outcomeUnknown:true}
   }
   const team=initialTeam(imported.data.team,actor)
+  if(team!==imported.data.team&&body.confirmInitialMemberPublic!==true)
+    deny('请重新读取并确认公开本人 GitHub 用户名和项目管理者角色后继续开通',400,'confirmation_required')
+  // Validate the complete candidate, including the initial member, before any business write.
+  try{serializeVentureConfig({version:2,updates:Number.MAX_SAFE_INTEGER,...imported.data,team,...inheritedProfile(current)},args.owner,args.repo)}catch(error){deny(error.message,422,'invalid_import')}
   if(resume){
     if(!positive(body.issueNumber))deny('请提供已核查的运营 Issue 编号',409,'source_invalid')
     issue=validateInitIssue(await inspectIssue(args,body.issueNumber),args,actor,operation)

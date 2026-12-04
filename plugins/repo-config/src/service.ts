@@ -78,6 +78,7 @@ import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, re
 
 export type ConfigViewKind='venture'|'import'|'capability'
 export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null;expectedRepoId?:number;autoFresh?:true}
+export type VentureInitializeContext=VentureWriteContext & {confirmInitialMemberPublic?:true}
 export type ModuleSummary=ReadEvidence&{branch:string;modules:Record<'venture'|'labourchain'|'topic',({implemented:boolean;state:string}&ReadFailureDetails)>}
 export interface RepoConfigApi extends Partial<ProfileApi> {
   readonly get:(owner:string,repo:string,signal:AbortSignal,view?:ConfigViewKind,actor?:number,expectedRepoId?:number)=>Promise<ConfigSnapshot>
@@ -86,7 +87,7 @@ export interface RepoConfigApi extends Partial<ProfileApi> {
   readonly getAppSession:(signal:AbortSignal)=>Promise<AppSession>
   readonly save:(owner:string,repo:string,content:string,head:string,file:string|null,signal:AbortSignal,context?:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>Promise<ConfigActionResult>
-  readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
+  readonly initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureInitializeContext)=>Promise<ConfigActionResult>
   readonly checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
   readonly checkOriginalInitialization?:(owner:string,repo:string,operation:string,branch:string,actorId:number,signal:AbortSignal,expectedRepoId?:number)=>Promise<ConfigActionResult>
   readonly publish:(owner:string,repo:string,issueNumber:number,content:string,signal:AbortSignal,context:VentureWriteContext)=>Promise<ConfigActionResult>
@@ -438,7 +439,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
         ...(action!=='sync_labels'?{source_invalid:[409]}:{}),
         ...(initAction?{invalid_import:[422],snapshot_incomplete:[409]}:{}),
         ...(action==='save_config'||initAction?{invalid_config:[422]}:{}),
-        ...(action==='sync_labels'?{confirmation_required:[400]}:{})}
+        ...(['sync_labels','initialize','resume_initialize'].includes(action)?{confirmation_required:[400]}:{})}
       if(data?.outcomeUnknown===false&&typeof data.state==='string'&&Object.hasOwn(rejection,data.state)&&rejection[data.state].includes(response.status)&&typeof data.error==='string'&&data.error.trim()&&
         Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
         throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
@@ -452,7 +453,7 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
       mutate(owner,repo,'save_config',context,{content,expectedHeadSha:head,expectedFileSha:file},signal),
     sync:(owner:string,repo:string,previewId:string,confirmed:boolean,signal:AbortSignal,context?:VentureWriteContext,createOnlyChannel?:string)=>
       mutate(owner,repo,'sync_labels',context,{previewId,confirmRemovals:confirmed,...(createOnlyChannel?{createOnly:true,channel:createOnlyChannel}:{})},signal),
-    initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureWriteContext)=>
+    initialize:(owner:string,repo:string,operation:string,importId:string,issueNumber:number|undefined,signal:AbortSignal,context:VentureInitializeContext)=>
       mutate(owner,repo,issueNumber===undefined?'initialize':'resume_initialize',context,{operation,importId,...(issueNumber===undefined?{}:{issueNumber})},signal),
     checkInitialization:(owner:string,repo:string,operation:string,importId:string,signal:AbortSignal,context:VentureWriteContext)=>
       mutate(owner,repo,'check_initialize',context,{operation,importId},signal),
