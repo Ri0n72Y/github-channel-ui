@@ -4,8 +4,9 @@ import {SettingsActionIcon} from '../../shared/src/Presentation'
 import styles from './ConfigPage.module.css'
 type Images={version:1|2;banner?:string;cover?:string}
 type Field='banner'|'cover'
+type LocalPreview={media:ReactNode;caption:ReactNode}
 const fields=[{key:'banner',label:'项目横幅',help:'用于项目主页头部，参考比例 3:1–4:1。'},{key:'cover',label:'项目封面',help:'用于支持纵图的项目卡片，参考比例 3:4。'}] as const
-type ImageFieldProps={field:Field;label:string;help:string;value:string;owner:string;repo:string;disabled:boolean;onChange:(field:Field,value:string)=>void;children?:ReactNode;uploadAvailable:boolean;profileMode:boolean;localPreview?:ReactNode;discardSelection?:()=>boolean;currentValue?:string}
+type ImageFieldProps={field:Field;label:string;help:string;value:string;owner:string;repo:string;disabled:boolean;onChange:(field:Field,value:string)=>void;children?:ReactNode;uploadAvailable:boolean;profileMode:boolean;localPreview?:LocalPreview|null;discardSelection?:()=>boolean;currentValue?:string}
 function ImageField({field,label,help,value,owner,repo,disabled,onChange,children,uploadAvailable,profileMode,localPreview,discardSelection,currentValue}:ImageFieldProps){
  const [preview,setPreview]=useState(''),[failed,setFailed]=useState(''),[manual,setManual]=useState(false)
  useEffect(()=>{setPreview('');setFailed('')},[value])
@@ -17,12 +18,15 @@ function ImageField({field,label,help,value,owner,repo,disabled,onChange,childre
   if(!manual&&selected&&discardSelection&&!discardSelection())return
   setManual(!manual)
  }
- const previewArea=localPreview??(remote?(failed===url?<p role="status">图片加载失败，仍可保存链接。</p>:<img className={styles.imagePreview} src={url!} alt={label+'预览'} referrerPolicy="no-referrer" onError={()=>setFailed(url!)}/>):profileMode?<div className={styles.imagePlaceholder}>{url?'链接尚未预览':field==='cover'?'暂无封面':'暂无横幅'}</div>:null)
+ const previewArea=localPreview?.media??(remote?(failed===url?<p role="status">图片加载失败，仍可保存链接。</p>:<img className={styles.imagePreview} src={url!} alt={label+'预览'} referrerPolicy="no-referrer" onError={()=>setFailed(url!)}/>):profileMode?<div className={styles.imagePlaceholder}>{url?'链接尚未预览':field==='cover'?'暂无封面':'暂无横幅'}</div>:null)
  return <div className={styles.imageField} role="group" aria-labelledby={id+'-heading'}>
   <strong id={id+'-heading'} tabIndex={-1}>{label}</strong>
   <p>{help}</p>
   <div className={profileMode?styles.imageLayout:undefined}>
-   {profileMode&&<div className={styles.imageVisual}>{previewArea}</div>}
+   {profileMode&&<div className={styles.imageVisual}>
+    <div className={styles.imageFrame+' '+(field==='cover'?styles.coverFrame:styles.bannerFrame)}>{previewArea}</div>
+    {localPreview?.caption}
+   </div>}
    <div className={styles.imageControls}>
     {children}
     {uploadAvailable&&<button type="button" disabled={disabled} aria-expanded={manualVisible} aria-controls={manualId} onClick={toggleManual}><SettingsActionIcon name="link"/>手动填写 URL<SettingsActionIcon name="chevron"/></button>}
@@ -39,7 +43,7 @@ function ImageField({field,label,help,value,owner,repo,disabled,onChange,childre
   </div>
  </div>
 }
-export default function VentureImageFields({images,owner,repo,disabled,onChange,extra,bannerNotice=false,uploadAvailable=false,localPreview,discardSelection,currentImages}:{images:Images;owner:string;repo:string;disabled:boolean;onChange:(field:Field,value:string)=>void;extra?:(field:Field)=>ReactNode;bannerNotice?:boolean;uploadAvailable?:boolean;localPreview?:(field:Field)=>ReactNode;discardSelection?:(field:Field)=>boolean;currentImages?:Images}){
+export default function VentureImageFields({images,owner,repo,disabled,onChange,extra,bannerNotice=false,uploadAvailable=false,localPreview,discardSelection,currentImages}:{images:Images;owner:string;repo:string;disabled:boolean;onChange:(field:Field,value:string)=>void;extra?:(field:Field)=>ReactNode;bannerNotice?:boolean;uploadAvailable?:boolean;localPreview?:(field:Field)=>LocalPreview|null;discardSelection?:(field:Field)=>boolean;currentImages?:Images}){
  const render=(field:typeof fields[number])=><ImageField key={field.key} field={field.key} label={field.label} help={field.help} value={images[field.key]??''} owner={owner} repo={repo} disabled={disabled} onChange={onChange} profileMode={!!extra} uploadAvailable={uploadAvailable} localPreview={localPreview?.(field.key)} currentValue={currentImages?.[field.key]} discardSelection={discardSelection?()=>discardSelection(field.key):undefined}>{extra?.(field.key)}</ImageField>
  return <div className={styles.imageFields}>
   {fields.filter(field=>field.key==='cover').map(render)}

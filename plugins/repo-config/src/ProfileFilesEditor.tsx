@@ -338,12 +338,12 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  function selectedPreview(slot:'cover'|'banner'){
   if(picked?.slot!==slot)return null
   const selected=picked
-  return <div><img key={selected.url} className={styles.imagePreview} src={selected.url} alt="本地待上传图片预览" onLoad={event=>{
+  return {media:<img key={selected.url} className={styles.imagePreview} src={selected.url} alt="本地待上传图片预览" onLoad={event=>{
    const {naturalWidth:w,naturalHeight:h}=event.currentTarget
    if(prepare.current)return
    if(!w||!h||w>4096||h>4096||w*h>16000000){setPicked(old=>old?.url===selected.url?null:old);setImageError({slot,message:'图片尺寸超出限制'});return}
    setPicked(old=>old?.url===selected.url?{...old,decoded:true}:old)
-  }} onError={()=>{if(!prepare.current){setPicked(old=>old?.url===selected.url?null:old);setImageError({slot,message:'图片无法解码'})}}}/><p role="status">待上传 · {selected.file.name}（{selected.file.size} 字节）</p></div>
+  }} onError={()=>{if(!prepare.current){setPicked(old=>old?.url===selected.url?null:old);setImageError({slot,message:'图片无法解码'})}}}/>,caption:<p role="status">待上传 · {selected.file.name}（{selected.file.size} 字节）</p>}
  }
  function imageUpload(slot:'cover'|'banner'){
   const kind=slot==='cover'?'venture-cover':'venture-banner',label=slot==='cover'?'封面':'横幅'
@@ -367,7 +367,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   </div>
  }
  if(!enabled)return null
- return <section className={styles.panel+' '+styles.profileFiles} aria-label={readmeOnly?'活动详细介绍':'项目资料与详细介绍'}>
+ return <section className={styles.panel+' '+styles.profileFiles+(readmeOnly?'':' '+styles.profileSettings)} aria-label={readmeOnly?'活动详细介绍':'项目资料与详细介绍'}>
   <dialog ref={uploadDialog} className={styles.uploadDialog} aria-modal="true" aria-busy="true" aria-labelledby="profile-upload-status" onCancel={event=>event.preventDefault()}>
    <p id="profile-upload-status" role="status" tabIndex={-1}><SettingsActionIcon name="upload"/>正在上传图片，请勿离开页面</p>
   </dialog>
@@ -389,18 +389,18 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {active.snapshot.protectedBranch&&<p role="status">当前分支需要审核，详细介绍{!readmeOnly&&'与图片'}暂不能在这里直接提交。{!readmeOnly&&!active.snapshot.canSaveProfile&&' 当前资料也不满足维护申请条件。'}</p>}
    {!active.snapshot.protectedBranch&&!active.snapshot.canSaveFiles&&<p role="status">当前 GitHub App 未授予 Contents 写入权限，资料文件仅供读取。</p>}
 
-   {!readmeOnly&&(active.profile?<>
+   {!readmeOnly&&(active.profile?<div className={styles.profileFieldGroup}>
     <label className={styles.formField}>项目名称（必填）<input id="profile-display-name" disabled={!editProfile} value={active.profile['display-name']} onChange={e=>changeField('display-name',e.target.value)}/></label>
     <p className={styles.fieldHint}>项目名称只改变站内显示，不改变 GitHub 仓库地址。</p>
-   </>:<p role="status">当前项目资料无法安全编辑。详细介绍和图片可独立维护。</p>)}
-   {!readmeOnly&&<section aria-label="GitHub 仓库简介">
+   </div>:<p role="status">当前项目资料无法安全编辑。详细介绍和图片可独立维护。</p>)}
+   {!readmeOnly&&<section className={styles.profileFieldGroup} aria-label="GitHub 仓库简介">
     <VentureDescriptionField id="profile-description" value={active.description??''} original={baseline?.description??''} disabled={!editDescription} onChange={value=>{if(editDescription)setEditor(old=>old?{...old,description:value}:old)}}/>
     {active.description===null?<p role="status">仓库简介无法核验。</p>:!active.snapshot.canSaveDescription?<p role="status">当前 GitHub App 未获仓库管理写入权限，可前往 GitHub 修改简介。</p>:null}
     {active.descriptionConflict&&<p role="alert">仓库简介已变化，请重新读取后再修改。</p>}
     <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editDescription||!descriptionDirty||!validVentureDescriptionChange(active.description??'')} onClick={()=>void submitDescription()}><CheckIcon/>保存项目介绍</button></div>
     {descriptionReceipt?.actor===writes.actor&&descriptionReceipt.repositoryId===active.snapshot.repositoryId&&descriptionReceipt.value===active.snapshot.repositoryDescription&&<p role="status">项目介绍已保存至 GitHub 仓库。</p>}
    </section>}
-   <section aria-label={readmeOnly?'活动详细介绍内容':'项目详细介绍'}>{!readmeOnly&&<h3>项目详细介绍</h3>}
+   <section className={readmeOnly?undefined:styles.profileFieldGroup} aria-label={readmeOnly?'活动详细介绍内容':'项目详细介绍'}>{!readmeOnly&&<h3>项目详细介绍</h3>}
     {active.readme===null?<p role="status">根 README.md 无法安全读取或超过64KiB，请在 GitHub 核实。</p>:<>
       {active.snapshot.readme?.state==='missing'&&<p>暂无详细介绍，保存后将创建介绍。</p>}
       <label className={styles.formField}>详细介绍内容<textarea id="profile-readme" rows={12} value={active.readme} disabled={!editReadme} onChange={e=>{const value=e.target.value;setEditor(old=>old&&old.readme!==null?{...old,readme:readmeEdit(old.readme,value)}:old)}}/></label>
@@ -415,12 +415,12 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload} uploadAvailable={active.snapshot.canSaveFiles} localPreview={selectedPreview} discardSelection={discardSelection}
     currentImages={{version:2,cover:visibleReceipts.find(r=>r.url&&r.path.startsWith('cover.')&&r.url===active.profile?.cover)?.url??baseline?.profile?.cover,banner:visibleReceipts.find(r=>r.url&&r.path.startsWith('banner.')&&r.url===active.profile?.banner)?.url??baseline?.profile?.banner}}
     bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.')&&(r.state==='awaiting_pr_merge'||r.state==='file_unknown'||r.state==='partial_failure'))}/>
-   {active.profile&&<>
+   {active.profile&&<div className={styles.profileFieldGroup}>
     {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
     <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}><CheckIcon/>保存项目资料</button></div>
     {profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
     {active.profileConflict&&conflictActions('venture.config.yaml',active.profileConflict,'项目资料')}
-   </>}
+   </div>}
    {recoveryFor('venture-config')}{receiptFor('venture.config.yaml')}</>}
   </>}
  </section>
