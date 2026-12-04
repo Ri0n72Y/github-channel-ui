@@ -63,6 +63,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,{actor:number;result:ProfileResult}>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
  const read=useRef<AbortController|null>(null),check=useRef<AbortController|null>(null),prepare=useRef(false)
  const uploadDialog=useRef<HTMLDialogElement|null>(null),uploadRelease=useRef<(()=>void)|null>(null)
+ const uploadFocus=useRef<{actor:number;repositoryId:number;owner:string;repo:string;slot:'cover'|'banner';previous:HTMLElement|null;head?:string}|null>(null)
  const active=enabled&&writes.canUseApp&&writes.actor!==null&&(!readmeOnly||writes.actor===expectedActor&&editor?.snapshot.repositoryId===expectedRepositoryId)&&editor?.snapshot.actorId===writes.actor?editor:null
  const live=useRef<Editor|null>(active);live.current=active
  const actorRef=useRef(writes.actor);actorRef.current=writes.actor
@@ -121,6 +122,19 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  },[open,writes.canUseApp,writes.actor,interactionHead,interactionLoading,writes.pending,enabled,expectedActor,readmeOnly])
  const pickedCurrent=!!picked&&!!active&&sameFile(picked.base,active.snapshot,picked.slot+'.'+picked.format)&&picked.base.headSha===active.snapshot.headSha
  const blocked=!active||loading||preparing||writes.pending||!writes.ready||active.revision!==writes.revision||active.stale||interactionDirty||interactionLoading||readmeOnly&&active.snapshot.headSha!==interactionHead
+ // Restore after both readbacks, rather than racing the parent's revision.
+ useEffect(()=>{
+  const ticket=uploadFocus.current,dialog=uploadDialog.current
+  if(!ticket)return
+  if(ticket.actor!==writes.actor||ticket.owner!==owner||ticket.repo!==repo||active&&active.snapshot.repositoryId!==ticket.repositoryId){uploadFocus.current=null;return}
+  if(!active||!dialog?.isConnected||preparing||loading||interactionLoading||writes.pending||dialog.open)return
+  if(ticket.head&&!active.stale&&interactionHead&&interactionHead!==active.snapshot.headSha)return
+  const picker=document.getElementById('profile-image-pick-'+ticket.slot),heading=document.getElementById('venture-image-'+ticket.slot+'-heading'),focused=document.activeElement
+  if(focused&&focused!==document.body&&focused!==document.documentElement&&!dialog.contains(focused)&&focused!==ticket.previous&&focused!==picker&&focused!==heading){uploadFocus.current=null;return}
+  const target=[ticket.previous,picker,heading].find(node=>node instanceof HTMLElement&&node.isConnected&&!node.matches(':disabled')&&!node.closest('[hidden],details:not([open])'))
+  uploadFocus.current=null
+  if(target instanceof HTMLElement)target.focus()
+ },[active,preparing,loading,interactionLoading,interactionHead,writes.actor,writes.pending,owner,repo])
  const configLocked=['venture-init','venture-config','venture-member','venture-channel-sync'].some(kind=>lock(writes,kind as VentureWriteKind))
  const editProfile=!!active?.profile&&active.snapshot.canSaveProfile&&!active.profileConflict&&!blocked&&!configLocked
  const editReadme=active?.readme!==null&&active?.snapshot.canSaveFiles===true&&!active.readmeConflict&&!blocked&&!lock(writes,'venture-readme')
@@ -163,7 +177,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   const candidate=uploadDialog.current
   if(!candidate||candidate.open||typeof candidate.showModal!=='function')throw Error('当前浏览器无法安全阻断上传期间的操作，请使用支持的浏览器。')
   const dialog:HTMLDialogElement=candidate
-  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
+  const previous=document.activeElement instanceof HTMLElement&&dialog.parentElement?.contains(document.activeElement)?document.activeElement:null
+  const source=live.current
+  uploadFocus.current=null
   dialog.showModal()
   dialog.querySelector<HTMLElement>('[role="status"]')?.focus()
   const leave=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''}
@@ -174,7 +190,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   window.addEventListener('keydown',keys,true)
   window.addEventListener('keyup',keys,true)
   window.addEventListener('beforeunload',leave)
-  function release(){
+  function release(head?:string){
    if(uploadRelease.current!==release)return
    uploadRelease.current=null
    for(const type of events)window.removeEventListener(type,outside,true)
@@ -182,13 +198,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    window.removeEventListener('keyup',keys,true)
    window.removeEventListener('beforeunload',leave)
    if(dialog.open)dialog.close()
-   // A successful upload removes the old upload button; restore focus to the file picker then.
-   window.setTimeout(()=>{
-    if(!dialog.isConnected||uploadRelease.current)return
-    const target=previous?.isConnected&&!previous.matches(':disabled')?previous:document.getElementById('profile-image-pick-'+slot)
-    if(target instanceof HTMLElement&&!target.matches(':disabled'))target.focus()
-    else document.getElementById('venture-image-'+slot+'-heading')?.focus()
-   })
+   if(source&&dialog.isConnected)uploadFocus.current={actor:source.snapshot.actorId,repositoryId:source.snapshot.repositoryId,owner,repo,slot,previous,head}
   }
   uploadRelease.current=release
   return release
@@ -203,7 +213,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   const imageSlot=action.action==='upload_profile_image'?action.slot:null
   const upload=imageSlot?{slot:imageSlot,deadline:Date.now()+90000}:undefined
   const report=(message:string)=>imageSlot?setImageError({slot:imageSlot,message}):setError(message)
-  let release:(()=>void)|undefined
+  let release:((head?:string)=>void)|undefined,focusHead:string|undefined
   try{
    if(imageSlot){setImageError(null);release=beginUpload(imageSlot)}
    const bytes=typeof sourceBytes==='function'?await waitUpload(sourceBytes(),upload?.deadline,'读取图片超时，未提交文件。'):sourceBytes
@@ -229,7 +239,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
      next={...prior,profile:{...prior.profile,[action.slot]:result.url}};setEditor(next);setPicked(null)
     }
     await load(actor,'after',result,next,upload)
-    if(result.state==='file_committed'&&writes.isCurrent(job))onSaved()
+    if(result.state==='file_committed'&&writes.isCurrent(job)){focusHead=result.headSha;onSaved()}
    }catch(e){
     if(writes.isCurrent(job)){
      if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear(kind,job)
@@ -237,7 +247,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     }
    }finally{writes.finish(job);if(upload)job.controller.abort()}
   }catch(e){if(actorRef.current===actor)report(errorText(e))}
-  finally{prepare.current=false;setPreparing(false);release?.()}
+  finally{prepare.current=false;release?.(focusHead);setPreparing(false)}
  }
  function changeField(key:keyof VentureProfileFields,value:string){
   if(!editProfile||prepare.current)return
@@ -310,8 +320,15 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){setRecovery(null);if(writes.actor!==null)void load(writes.actor,'session')}}}><CheckIcon/>人工核查后解除文件锁</button></div>
   })
  }
+ function imageReceiptMessage(result:ProfileResult){
+  const slot=result.path.startsWith('cover.')?'cover':result.path.startsWith('banner.')?'banner':null
+  if(!slot||!result.url)return '文件已保存'
+  if(active&&!active.stale&&!loading&&baseline?.profile?.[slot]===result.url)return '图片已上传，项目资料已引用'
+  if(active&&!active.stale&&active.profile?.[slot]===result.url)return '图片已上传，保存项目资料后生效'
+  return '图片文件已上传'
+ }
  function receiptFor(path:string){
-    return visibleReceipts.filter(r=>r.path===path||(path==='cover'&&r.path.startsWith('cover.'))||(path==='banner'&&r.path.startsWith('banner.'))).map(visibleReceipt=><div key={visibleReceipt.path} role="status" className={styles.profileReceipt}><p>{fileLabel(visibleReceipt.path)}：{visibleReceipt.state==='file_committed'?(visibleReceipt.url?'图片已上传，保存项目资料后生效':'文件已保存'):visibleReceipt.state==='file_unchanged'?'文件内容未变化':visibleReceipt.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':'修改结果尚未确认，请先核查'}</p>
+    return visibleReceipts.filter(r=>r.path===path||(path==='cover'&&r.path.startsWith('cover.'))||(path==='banner'&&r.path.startsWith('banner.'))).map(visibleReceipt=><div key={visibleReceipt.path} role="status" className={styles.profileReceipt}><p>{fileLabel(visibleReceipt.path)}：{visibleReceipt.state==='file_committed'?(imageReceiptMessage(visibleReceipt)):visibleReceipt.state==='file_unchanged'?'文件内容未变化':visibleReceipt.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':'修改结果尚未确认，请先核查'}</p>
    {visibleReceipt.commitSha&&<a href={github+'/commit/'+visibleReceipt.commitSha} target="_blank" rel="noreferrer">查看文件提交</a>}
    {visibleReceipt.prUrl&&<a href={visibleReceipt.prUrl} target="_blank" rel="noreferrer">查看修改申请</a>}
    {visibleReceipt.url&&<label className={styles.formField}>图片文件链接<input readOnly value={visibleReceipt.url} onFocus={e=>e.currentTarget.select()}/></label>}
@@ -397,7 +414,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    </section>
    {!readmeOnly&&<><VentureImageFields images={{version:2,banner:active.profile?.banner,cover:active.profile?.cover}} owner={owner} repo={repo} disabled={!editProfile} onChange={changeField} extra={imageUpload} uploadAvailable={active.snapshot.canSaveFiles} localPreview={selectedPreview} discardSelection={discardSelection}
     currentImages={{version:2,cover:visibleReceipts.find(r=>r.url&&r.path.startsWith('cover.')&&r.url===active.profile?.cover)?.url??baseline?.profile?.cover,banner:visibleReceipts.find(r=>r.url&&r.path.startsWith('banner.')&&r.url===active.profile?.banner)?.url??baseline?.profile?.banner}}
-    bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.'))}/>
+    bannerNotice={imageError?.slot==='banner'||picked?.slot==='banner'||active.profile?.banner!==baseline?.profile?.banner||lock(writes,'venture-banner')||visibleReceipts.some(r=>r.path.startsWith('banner.')&&(r.state==='awaiting_pr_merge'||r.state==='file_unknown'||r.state==='partial_failure'))}/>
    {active.profile&&<>
     {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
     <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}><CheckIcon/>保存项目资料</button></div>

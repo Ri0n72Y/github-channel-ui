@@ -3,11 +3,11 @@ import {ProblemNotice,problemDetails,readProblem,writeProblem,type Problem,type 
 import {useEffect,useId,useRef,useState} from 'react'
 import {Link} from 'react-router'
 import {anonymousVentureActor,useVentureWrites} from '../../shared/src/useVentureWrites'
-import {LocalTime,ExternalIcon,RefreshIcon,MoreIcon} from '../../shared/src/Presentation'
+import {LocalTime,ExternalIcon,RefreshIcon,MoreIcon,SettingsActionIcon,CheckIcon} from '../../shared/src/Presentation'
 import {ventureContext,definitiveVentureRejection,type RepoConfigApi,type ConfigSnapshot} from '../../repo-config/src/service'
 import {SafeMarkdown} from './SafeMarkdown'
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
-import {FloorMediaInput} from '../../shared/src/FloorMediaInput'
+import VentureComposerMedia from './VentureComposerMedia'
 import type {RepoFeedPage,VentureUpdate} from './service'
 import {beginWriteCheck,readWriteCheck,putWriteCheck,clearWriteCheck,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope} from '../../shared/src/write-check'
 import {requestStatus,requestState} from '../../shared/src/browser-http'
@@ -155,11 +155,12 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
    const disabled=!editAllowed||operationPending||lockedEdit||item.authorId!==writes.actor
    return <form className={styles.ventureComposer} aria-label={'编辑动态 '+item.id} onSubmit={e=>{e.preventDefault();void saveEdit()}}>
      <label>编辑动态正文<textarea ref={editArea} value={visibleEdit.body} maxLength={20000} disabled={operationPending} readOnly={!editAllowed||!!lockedEdit} onChange={e=>setEdit(old=>old&&({...old,body:e.target.value}))}/></label>
-     <FloorMediaInput key={editKey+':'+item.id} body={visibleEdit.body} onChange={next=>setEdit(old=>old&&({...old,body:next}))} context="venture-update" imageHelp disabled={!!disabled}/>
      {mediaError&&<p role="alert">{mediaError}</p>}
      {changed&&<p role="status">原动态已变化，编辑草稿已保留。 <button type="button" disabled={!!disabled} onClick={()=>{if(window.confirm('以已读取的最新版本作为编辑基线，保留当前草稿？'))setEdit(old=>old&&({...old,original:item}))}}>采用当前版本</button></p>}
-     <button type="submit" disabled={!!disabled||changed||!!mediaError||!visibleEdit.body.trim()||visibleEdit.body===visibleEdit.original.body}>保存修改</button>
-     <button type="button" disabled={operationPending} onClick={cancelEdit}>取消</button>
+     <VentureComposerMedia key={editKey+':'+item.id} body={visibleEdit.body} onChange={next=>setEdit(old=>old&&({...old,body:next}))} disabled={!!disabled}>
+      <button type="button" disabled={operationPending} onClick={cancelEdit}>取消</button>
+      <button type="submit" disabled={!!disabled||changed||!!mediaError||!visibleEdit.body.trim()||visibleEdit.body===visibleEdit.original.body}><CheckIcon/>保存修改</button>
+     </VentureComposerMedia>
    </form>
  }
  async function publish(){
@@ -189,7 +190,7 @@ export default function VentureUpdates({owner,repo,api,fixture,admin=false,visib
   {currentReceipt&&<p><a href={currentReceipt.url} target="_blank" rel="noopener noreferrer">查看原文</a></p>}
   {record?.source&&<p><a href={record.source} target="_blank" rel="noopener noreferrer">上次发布来源</a></p>}
   {locked&&<div role="alert"><p>{currentReceipt?'发布已确认，本地核查记录保存失败。':'上次发布结果未知，请核查原 Issue，禁止重复提交。'}</p><button disabled={!admin||operationPending||!writes.ready} onClick={()=>{if(window.confirm('已在 GitHub 核查，确认允许手动再次提交？')&&writes.clear('venture-update'))writes.refresh()}}>已核查，解除锁定</button></div>}
-  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><div className={styles.composerHeading}><TimelineAvatar name={cap?.capability?.user?.id===writes.actor?cap.capability.user.login:null} url={writes.actorAvatarUrl}/><label htmlFor="venture-update-content">发布动态</label></div><textarea id="venture-update-content" placeholder="分享项目进展…" value={draft} maxLength={20000} disabled={operationPending} onChange={e=>setDraft(e.target.value)}/><FloorMediaInput key={writes.actor??'none'} body={draft} onChange={setDraft} context="venture-update" imageHelp disabled={operationPending}/>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<button type="submit" disabled={operationPending||!draft.trim()||!!mediaProblem(draft,'venture-update')}>发布动态</button></form>}
+  {allowed&&!locked&&<form className={styles.ventureComposer} onSubmit={e=>{e.preventDefault();void publish()}}><div className={styles.composerHeading}><TimelineAvatar name={cap?.capability?.user?.id===writes.actor?cap.capability.user.login:null} url={writes.actorAvatarUrl}/><label htmlFor="venture-update-content">发布动态</label></div><textarea id="venture-update-content" placeholder="分享项目进展、想法或成果…" value={draft} maxLength={20000} disabled={operationPending} onChange={e=>setDraft(e.target.value)}/>{mediaProblem(draft,'venture-update')&&<p role="alert">{mediaProblem(draft,'venture-update')}</p>}<VentureComposerMedia key={JSON.stringify([writes.actor,owner,repo,feed?.issue?.number])} body={draft} onChange={setDraft} disabled={operationPending}><button type="submit" disabled={operationPending||!draft.trim()||!!mediaProblem(draft,'venture-update')}><SettingsActionIcon name="send"/>发布动态</button></VentureComposerMedia></form>}
   <div className={styles.sectionHead}><h2 id="feed-heading">项目动态</h2><div className={styles.timelineActions}>{feed?.url&&<a className={styles.iconAction} href={feed.url} target="_blank" rel="noopener noreferrer" aria-label="查看原文" title="查看原文"><ExternalIcon/></a>}<button className={styles.iconAction} type="button" disabled={loading||operationPending} onClick={onReload} aria-label="重新读取动态" title="重新读取动态"><RefreshIcon/></button></div></div>
   {editProblem&&activeEdit&&<ProblemNotice problem={editProblem}/>}
   {editKey&&editLedger.key===editKey&&editLedger.error&&<p role="alert">{editLedger.error}</p>}

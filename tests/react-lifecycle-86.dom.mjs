@@ -3421,7 +3421,7 @@ test('registered Venture edit uses original author and version, media input and 
   const img=card(77).querySelector('img[src="'+avatar+'"]');assert.ok(img);assert.equal(img.getAttribute('referrerpolicy'),'no-referrer')
   assert.equal(card(78).querySelector('img'),null)
   await act(async()=>img.dispatchEvent(new Event('error')));assert.equal(card(77).querySelector('img[src="'+avatar+'"]'),null)
-  assert.equal(app.host.querySelector('#venture-update-content').placeholder,'分享项目进展…')
+  assert.equal(app.host.querySelector('#venture-update-content').placeholder,'分享项目进展、想法或成果…')
   const reads=feedReads
   await act(async()=>menu(77).click());assert.equal(menu(77).getAttribute('aria-expanded'),'true')
   assert.equal(document.activeElement,buttonWith(card(77),'编辑动态'))
@@ -3432,11 +3432,22 @@ test('registered Venture edit uses original author and version, media input and 
   assert.equal(area().value,rows[0].body);assert.equal(document.activeElement,area())
   await act(async()=>input(area(),rows[0].body+'\n'+video));assert.equal(save().disabled,true);await submit();assert.equal(posts.length,0)
   await act(async()=>input(area(),rows[0].body))
+  assert.equal(editor().querySelector('input'),null)
+  const imageTool=()=>editor().querySelector('button[aria-label="图片工具"]'),videoTool=()=>editor().querySelector('button[aria-label="视频工具"]')
+  await act(async()=>imageTool().click());assert.equal(imageTool().getAttribute('aria-expanded'),'true')
   assert.equal(editor().querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]').target,'_blank')
-  await act(async()=>input(editor().querySelector('input'),'https://cdn.example.test/v.mp4'))
+  assert.equal(document.activeElement,editor().querySelector('input'))
+  await act(async()=>input(editor().querySelector('input'),'https://cdn.example.test/retained.png'))
+  await act(async()=>videoTool().click());assert.equal(editor().querySelector('a[href="https://mini-tools.uk/upload?lang=zh-CN"]'),null)
+  await act(async()=>imageTool().click());assert.equal(editor().querySelector('input').value,'https://cdn.example.test/retained.png')
+  await act(async()=>editor().querySelector('input').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+  assert.equal(editor().querySelector('input'),null);assert.equal(document.activeElement,imageTool());assert.equal(area().value,rows[0].body)
+  await act(async()=>videoTool().click());await act(async()=>input(editor().querySelector('input'),'https://cdn.example.test/v.mp4'))
   window.confirm=()=>false;await click(editor(),'添加视频链接');assert.equal(area().value,rows[0].body)
   window.confirm=()=>true;await click(editor(),'添加视频链接')
   const edited=area().value;assert.match(edited,/Original/);assert.ok(edited.includes(video));assert.ok(!edited.includes(image))
+  assert.equal(editor().querySelector('input'),null);assert.equal(document.activeElement,videoTool())
+  assert.ok(editor().querySelector('button[aria-label="移除视频"]'));assert.equal(feedReads,reads);assert.equal(posts.length,0)
   await submit();await flush();assert.equal(posts.length,1);assert.equal(posts[0].commentId,77);assert.equal(posts[0].expectedBody,rows[0].body);assert.equal(posts[0].expectedUpdatedAt,t0);assert.equal(posts[0].content,edited);assert.equal(area().value,edited);assert.equal(readWriteCheck(scope),null)
   rows=rows.map(x=>x.id===77?item(77,123,'External version',t1):x)
   await act(async()=>app.host.querySelector('button[aria-label="重新读取动态"]').click());await flush()
@@ -4218,7 +4229,7 @@ test('Profile and README saves are independent and an uncertain README remains l
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
  let repositoryDescription='Existing introduction',descriptionUnknown=false
- let imagePost=null,profileRead=null,coverSha=null
+ let imagePost=null,profileRead=null,interactionRead=null,coverSha=null
  const checks=[],posts=[]
  const api=createRepoConfigApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
@@ -4233,6 +4244,7 @@ test('Profile and README saves are independent and an uncertain README remains l
     checks.push(Object.fromEntries(url.searchParams))
     return Response.json({state:'file_check',actorId:actor,repositoryId:50,path:url.searchParams.get('path'),headSha:head,currentMatches:false},{headers:installedHeaders})
    }
+   if(interactionRead)await interactionRead(init.signal)
    return Response.json({state:'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:true,canSaveConfig:false}},{headers:installedHeaders})
   }
   const body=JSON.parse(init.body);posts.push(body)
@@ -4247,7 +4259,7 @@ test('Profile and README saves are independent and an uncertain README remains l
    return Response.json({state:'description_saved',actorId:actor,repositoryId:50,description:repositoryDescription})
   }
   if(body.action==='save_profile'){
-   profileText='version: 2\nkind: profile\ndisplay-name: Edited\n';head='c'.repeat(40);profileSha='d'.repeat(40)
+   profileText='version: 2\nkind: profile\ndisplay-name: Edited\n'+(body.profile.cover?'cover: '+JSON.stringify(body.profile.cover)+'\n':'');head=(body.profile.cover?'8':'c').repeat(40);profileSha=(body.profile.cover?'9':'d').repeat(40)
    return Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:head,commitSha:head,fileSha:profileSha})
   }
   assert.equal(body.action,'save_readme')
@@ -4447,12 +4459,16 @@ test('Profile and README saves are independent and an uncertain README remains l
    assert.equal(button('保存项目资料').disabled,true)
    await act(async()=>{upload.click();otherSave.click();button('保存项目资料').click()})
    assert.equal(posts.length,1);assert.equal(currentDialog().open,true)
+   const parentReady=deferred();let parentStarted=0
+   interactionRead=async()=>{parentStarted++;await parentReady.promise}
    profileRead=null;await act(async()=>readback.resolve())
+   await until(()=>!currentDialog().open&&parentStarted>0);assert.ok(picker().disabled)
+   interactionRead=null;await act(async()=>parentReady.resolve())
    await until(()=>!currentDialog().open&&!button('保存项目资料').disabled)
    assert.equal(coverValue(),validReceipt(firstCommit,firstFile).url)
    assert.equal(profileText.includes(coverValue()),false);assert.equal(posts.length,1)
    assert.match(app.host.textContent,/图片已上传，保存项目资料后生效/)
-   await until(()=>document.activeElement===picker()||document.activeElement===heading())
+   await until(()=>document.activeElement===picker())
    assert.equal(deadlines.size,0)
 
    // A definitive rejection clears this exact write lock, leaves the
@@ -4516,8 +4532,22 @@ test('Profile and README saves are independent and an uncertain README remains l
    assert.equal(coverValue(),validReceipt(lastCommit,lastFile).url)
    assert.equal(profileText.includes(coverValue()),false)
    assert.ok(button('保存项目资料').disabled);assert.equal(deadlines.size,0)
+
+   // A confirmed file upload is not a saved reference until the independent profile write.
+   await refreshFiles()
+   const savedCommit='7'.repeat(40),savedFile='a'.repeat(40)
+   imagePost=body=>{assertUpload(body,lastCommit,lastFile);head=savedCommit;coverSha=savedFile;return Response.json(validReceipt(savedCommit,savedFile))}
+   await selectFile();await click('上传封面')
+   await until(()=>!currentDialog().open&&!button('保存项目资料').disabled)
+   assert.match(app.host.textContent,/图片已上传，保存项目资料后生效/)
+   await click('保存项目资料')
+   await until(()=>button('保存项目资料').disabled&&app.host.textContent.includes('图片已上传，项目资料已引用'))
+   assert.equal(posts.length,7);assert.equal(posts[6].action,'save_profile')
+   assert.equal(posts[6].profile.cover,validReceipt(savedCommit,savedFile).url)
+   assert.doesNotMatch(app.host.textContent,/图片已上传，保存项目资料后生效/)
+   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/commit/'+savedCommit+'"]'))
   }finally{
-   imagePost=null;profileRead=null
+   imagePost=null;profileRead=null;interactionRead=null
    URL.createObjectURL=oldCreateURL;URL.revokeObjectURL=oldRevokeURL
    window.setTimeout=oldSetTimeout;window.clearTimeout=oldClearTimeout;Date.now=oldNow
   }

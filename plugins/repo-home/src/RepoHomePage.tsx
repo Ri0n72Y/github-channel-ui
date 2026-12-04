@@ -1,5 +1,5 @@
 import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
-import {SettingsIcon} from '../../shared/src/Presentation'
+import {SettingsIcon,SettingsActionIcon,ArrowRightIcon} from '../../shared/src/Presentation'
 import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
 import {parseReadFailureDetails,record,type ReadFailureDetails} from '../../shared/src/browser-http'
 import {retainSessionSnapshot} from '../../github-access/src/access'
@@ -36,10 +36,10 @@ export function safeRepoTitleCover(value: unknown, owner: string, repo: string):
   return safeConfiguredImageUrl(value)
 }
 
-function TitleCover({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false)
-  return failed ? null : <div className={styles.coverLayer} aria-hidden="true">
-    <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+function TitleCover({ url }: { url: string | null }) {
+  const [status,setStatus]=useState<'loading'|'loaded'|'failed'>('loading')
+  return <div className={styles.coverLayer} aria-hidden="true">
+    {url&&status!=='failed'&&<img src={url} alt="" referrerPolicy="no-referrer" data-loaded={status==='loaded'} onLoad={()=>setStatus('loaded')} onError={()=>setStatus('failed')}/>}
   </div>
 }
 
@@ -166,15 +166,15 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
       {data&&!projectReady&&<>
         <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
-          {cover&&<TitleCover key={cover} url={cover}/>}
+          <TitleCover key={cover??''} url={cover}/>
           <header className={styles.titleContent}>
             <div className={styles.titleIdentity}>{projectMark}<div className={styles.identityCopy}>
               <h1>{displayName}</h1>
               {intro&&<p className={styles.titleIntro}>{intro}</p>}
             </div></div>
             {(activityPath||profileEntry)&&<div className={styles.titleActions}>
-              {activityPath&&<RouterLink className={styles.primaryLink} to={activityPath}>查看活动</RouterLink>}
-              {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}>编辑项目信息</RouterLink>}
+              {activityPath&&<RouterLink className={styles.primaryLink} to={activityPath}><SettingsActionIcon name="link"/>查看活动</RouterLink>}
+              {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}><SettingsActionIcon name="edit"/>编辑项目信息</RouterLink>}
             </div>}
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
           </header>
@@ -193,16 +193,16 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {data&&projectReady&&<>
         {(readOnly||readUncertain||accessReason)&&<RepositoryReadNotice owner={owner} repo={repo} access={readOnly?'unconfirmed':'unknown'} onRetry={()=>setGeneration(n=>n+1)} retryDisabled={homeLoading||feedLoading} compact={!accessReason&&!homeLoading&&!feedLoading&&!feedError&&['ready','missing'].includes(data.readme.state)&&['ready','empty'].includes(data.team.state)&&['ready','closed'].includes(feed?.state??'')}/>}
         <div className={styles.titleCard} ref={titleCard} data-title-layout={layout}>
-          {cover&&<TitleCover key={cover} url={cover}/>}
+          <TitleCover key={cover??''} url={cover}/>
           <header className={styles.titleContent}>
             <div className={styles.titleIdentity}>{projectMark}
               <div className={styles.identityCopy}><h1>{displayName}</h1>{readyIntro&&<p className={styles.titleIntro}>{readyIntro}</p>}</div>
             </div>
             {admin&&<Link className={styles.settingsLink} to={base+'/config'} aria-label="项目设置" title="项目设置"><SettingsIcon/></Link>}
             <div className={styles.titleActions}>
-              <Link className={styles.primaryLink} to={base+'/channels'}>项目频道</Link>
-              {activityPath&&<RouterLink className={styles.secondaryLink} to={activityPath}>查看活动</RouterLink>}
-              {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}>编辑项目信息</RouterLink>}
+              <Link className={styles.primaryLink} to={base+'/channels'}><SettingsActionIcon name="channel"/>项目频道</Link>
+              {activityPath&&<RouterLink className={styles.secondaryLink} to={activityPath}><SettingsActionIcon name="link"/>查看活动</RouterLink>}
+              {profileEntry&&<RouterLink className={styles.secondaryLink} to={profileEntry+'?profile=1'}><SettingsActionIcon name="edit"/>编辑项目信息</RouterLink>}
             </div>
           </header>
           <section className={styles.teamPanel} aria-labelledby="team-heading" data-team-state={data.team.state}>
@@ -210,8 +210,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
             <TeamStatus team={data.team} base={base} branch={data.venture?.branch} onRetry={()=>setGeneration(n=>n+1)}/>
             {data.team.state==='ready'&&<TeamStrip members={data.team.members} base={base}/>}
             <div className={styles.teamActions}>
-              {(data.team.state==='ready'||data.team.state==='empty')&&<Link to={base+'/members'}>查看全部成员</Link>}
-              {admin&&<MemberManagementLink base={base} state={memberWrite.state}/>}
+              {(data.team.state==='ready'||data.team.state==='empty')&&<Link to={base+'/members'}><ArrowRightIcon/>查看全部成员</Link>}
+              {admin&&<MemberManagementLink base={base} state={memberWrite.state} icon/>}
             </div>
           </section>
         </div>

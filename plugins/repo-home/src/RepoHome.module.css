@@ -357,10 +357,12 @@
 }
 .homePage .titleCard > [role] {margin:12px}
 .coverLayer {
-  position:relative;aspect-ratio:1.75/1;overflow:hidden;
+  position:relative;flex:1 0 auto;aspect-ratio:1.75/1;overflow:hidden;
   border-radius:14px 14px 0 0;
+  background:repeating-linear-gradient(135deg,transparent 0 14px,var(--lc-stroke) 14px 15px,transparent 15px 29px),linear-gradient(145deg,var(--lc-accent-soft),var(--lc-surface-raised) 85%);
 }
-.coverLayer img {display:block;width:100%;height:100%;object-fit:cover;object-position:center}
+.coverLayer img {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:center;visibility:hidden}
+.coverLayer img[data-loaded='true']{visibility:visible}
 .coverLayer::after {content:"";position:absolute;inset:0;
   background:linear-gradient(to bottom,transparent 20%,var(--lc-surface));pointer-events:none}
 .homePage .titleContent {
@@ -382,11 +384,10 @@
   overflow-wrap:anywhere
 }
 .homePage .titleCard .branchNote {margin:0}
-.homePage .titleActions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));
-  gap:6px;margin:0;align-items:start}
+.homePage .titleActions {display:flex;flex-wrap:wrap;gap:8px;margin:0;align-items:center}
 .homePage .titleActions a {min-width:44px;min-height:44px;max-width:100%;padding:6px 10px;font-size:13px;
   line-height:1.35;overflow-wrap:anywhere}
-.homePage .titleActions .primaryLink {grid-column:1/-1}
+
 .homePage .titleCard .teamPanel {
   border:0;border-top:1px solid var(--lc-stroke);border-radius:0;
   box-shadow:none;background:transparent;margin:0;padding:8px 14px;
@@ -394,9 +395,9 @@
 .homePage .titleCard .teamPanel[data-team-state='ready'] {
   grid-template-columns:minmax(0,1fr);gap:6px;align-items:center;
 }
-.homePage .titleCard .teamPanel .teamActions {justify-content:flex-start;gap:4px;margin:0}
+.homePage .titleCard .teamPanel .teamActions {justify-content:flex-start;gap:8px;margin:0}
 .homePage .titleCard .teamPanel > h2 {font-size:16px}
-.homePage .titleCard .teamPanel > p {padding:0;max-width:none}
+.homePage .titleCard .teamPanel > p {padding:0;max-width:none;margin:4px 0}
 .homePage .titleCard .teamPanel > p[role] {padding:8px}
 .homePage .feedSection h2:focus-visible {outline:3px solid var(--lc-focus);outline-offset:3px}
 .homePage .feedSection h2 {scroll-margin-top:12px}
@@ -413,7 +414,7 @@
 }
 .titleCard[data-title-layout='wide'] .projectMark {width:72px;height:72px;font-size:34px}
 .titleCard[data-title-layout='wide'] .coverLayer {aspect-ratio:6/1}
-.homePage .titleCard[data-title-layout='wide'] .titleActions {grid-template-columns:repeat(2,minmax(0,1fr))}
+
 .homePage .titleCard[data-title-layout='wide'] .teamPanel[data-team-state='ready'] {
   grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:8px 24px;
 }
@@ -562,9 +563,9 @@
 .homePage .titleCard .titleContent{grid-template-columns:minmax(0,1fr) auto}
 .homePage .titleCard .titleIdentity{grid-column:1;grid-row:1}
 .homePage .titleCard .titleActions{grid-column:1/-1;grid-row:2}
-.homePage .titleCard:not(.unopenedCard)[data-title-layout='wide'] .titleContent{grid-template-columns:minmax(0,1fr) minmax(160px,.38fr) auto}
-.homePage .titleCard:not(.unopenedCard)[data-title-layout='wide'] .titleActions{grid-column:2;grid-row:1}
-.homePage .titleCard:not(.unopenedCard)[data-title-layout='wide'] .settingsLink{grid-column:3}
+.homePage .titleCard[data-title-layout='wide'] .titleContent{grid-template-columns:minmax(0,1fr) minmax(0,auto) auto;padding:14px 20px;gap:12px}
+.homePage .titleCard[data-title-layout='wide'] .titleActions{grid-column:2;grid-row:1;justify-content:flex-end}
+.homePage .titleCard[data-title-layout='wide'] .settingsLink{grid-column:3}
 .homePage .readingBody{max-width:80ch;width:100%;min-width:0;line-height:1.65;margin:16px 0;overflow-wrap:anywhere}
 .homePage .readingBody :is(pre,table){max-width:100%;overflow-x:auto}
 .homePage .readingBody img{max-width:100%}
@@ -583,7 +584,9 @@
 .homePage .timelineBody>.feedSource{display:inline-flex;align-items:center;gap:4px;min-height:44px}
 
 /* Prefer the requested Title proportions without clipping project or team content. */
-.homePage .titleCard{aspect-ratio:2/3;min-height:min-content}
+.homePage .titleCard{display:flex;flex-direction:column;aspect-ratio:2/3;min-height:min-content}
+.homePage .titleCard .titleContent,.homePage .titleCard .teamPanel,.homePage .unopenedReading{flex:none}
+.homePage .titleCard:is([data-title-layout='small'],[data-title-layout='narrow']) .titleActions .primaryLink{flex:1 0 100%}
 .homePage .titleCard[data-title-layout='medium'],.homePage .titleCard[data-title-layout='wide']{aspect-ratio:3/1}
 
 /* Title identity shares the existing cover, without clipping team/focus surfaces. */
@@ -595,7 +598,7 @@
 .homePage .coverLayer + .titleContent .projectMark{position:relative;margin-top:calc(var(--mark-size) / -2 - 14px)}
 .homePage .titleIdentity h1{overflow-wrap:anywhere}
 .homePage .titleCard:is([data-title-layout='small'],[data-title-layout='narrow']) .titleIdentity{flex-direction:column;gap:6px}
-.homePage .titleActions a{display:inline-flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;border:1px solid var(--lc-stroke-strong);border-radius:8px}
+.homePage .titleActions a{display:inline-flex;align-items:center;justify-content:center;gap:6px;text-align:center;text-decoration:none;border:1px solid var(--lc-stroke-strong);border-radius:8px}
 .homePage .titleActions .primaryLink{background:var(--lc-primary);color:var(--lc-on-primary);border-color:transparent}
 .homePage .titleActions .secondaryLink{color:var(--lc-link);background:var(--lc-surface)}
 .homePage .composerHeading{display:flex;align-items:center;gap:10px;font-weight:650}
@@ -608,3 +611,20 @@
 .homePage .editMenu .iconAction{display:grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border-color:transparent;background:transparent}
 .homePage .editMenuPanel:not([hidden]){position:absolute;inset-inline-end:0;top:100%;z-index:4;background:var(--lc-surface);border:1px solid var(--lc-stroke);border-radius:8px;padding:4px;box-shadow:var(--lc-shadow);min-width:112px}
 .homePage .editMenuPanel button{width:100%;white-space:nowrap}
+
+/* Venture-only composer toolbar. Other Issue/Channel editors keep their existing media inputs. */
+.homePage .composerMedia{display:grid;gap:8px;min-width:0}
+.homePage .composerToolbar,.homePage .mediaTools,.homePage .composerActions,.homePage .mediaPanelActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.homePage .composerToolbar{justify-content:space-between}
+.homePage .composerActions{margin-inline-start:auto;justify-content:flex-end}
+.homePage .composerActions button,.homePage .titleCard .teamActions a{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.homePage .mediaTools button,.homePage .mediaAttachment button[aria-label]{display:inline-grid;place-items:center;width:44px;height:44px;padding:0}
+.homePage .mediaTools button[aria-expanded='true']{background:var(--lc-accent-soft);border-color:var(--lc-focus)}
+.homePage .mediaPanel:not([hidden]){display:grid;gap:8px;padding:10px;border:1px solid var(--lc-stroke);border-radius:8px}
+.homePage .mediaPanel p{margin:0;font-size:13px;color:var(--lc-text-secondary)}
+.homePage .mediaPanel input{width:100%;padding:8px;border-radius:8px}
+.homePage .mediaAttachments{display:grid;gap:4px}
+.homePage .mediaAttachment{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 8px;border:1px solid var(--lc-stroke);border-radius:8px}
+.homePage .mediaAttachment span{flex:1 1 100px;overflow-wrap:anywhere;font-size:13px}
+.homePage .ventureComposer textarea{min-height:84px}
+.homePage .titleCard .teamActions a{min-height:44px}
