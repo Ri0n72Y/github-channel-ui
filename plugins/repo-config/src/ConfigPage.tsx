@@ -13,6 +13,7 @@ import {useVentureWrites} from '../../shared/src/useVentureWrites'
 import type {VentureWriteKind,WriteCheck} from '../../shared/src/write-check'
 import {definitiveVentureRejection,ventureContext,type ConfigActionResult,type ConfigSnapshot,type RepoConfigApi} from './service'
 import styles from './ConfigPage.module.css'
+import projectStyles from '../../shared/src/ProjectFields.module.css'
 import VentureSettingsFields from './VentureSettingsFields'
 const configKinds=['venture-init','venture-config','venture-channel-sync','venture-member'] as const
 const kinds=[...configKinds,'venture-readme','venture-cover','venture-banner','venture-description'] as const
@@ -222,7 +223,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
   }
   const normalReady=!loading&&!!snapshot&&['ready','sync_pending'].includes(snapshot.state)&&snapshot.repositoryAccess==='installed'&&writes.canUseApp&&!!cap&&formAllowed&&!anyLock&&!error&&!writes.error&&!snapshot.error&&!snapshot.capability?.error&&!recovery&&!result&&!saved&&!imported
   const refreshButton=<button type="button" className={styles.iconAction} aria-label="重新读取当前设置" title="重新读取当前设置" disabled={loading||writes.pending} onClick={()=>reload(true)}><RefreshIcon/></button>
-  return <section className={styles.page+' '+styles.venturePage} aria-label="项目互动设置">
+  return <section className={styles.page+' '+styles.venturePage+' '+projectStyles.layout} aria-label="项目互动设置">
     <nav className={styles.breadcrumb} aria-label="面包屑"><RepositoryLink to={base}>项目主页</RepositoryLink><span aria-hidden="true">/</span><RepositoryLink to={base+'/config'}>项目设置</RepositoryLink><span aria-hidden="true">/</span><span aria-current="page">项目互动</span></nav>
     <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>项目互动设置</h1>{helpHref&&<a href={helpHref}>配置操作手册</a>}{normalReady&&refreshButton}</header>
     {profileMode&&<ProfileFilesEditor api={api} owner={owner} repo={repo} writes={writes} interactionDirty={changed} interactionLoading={loading} interactionHead={snapshot?.headSha} onDirty={setProfileDirty} onSaved={()=>{setImported(null);setChecked(null);setRevision(n=>n+1)}} autoOpen={new URLSearchParams(location.search).get('profile')==='1'}/>}

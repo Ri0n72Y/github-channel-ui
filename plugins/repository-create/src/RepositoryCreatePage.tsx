@@ -16,6 +16,8 @@ import type {ParticipationMatch} from '../../topic-page/src/participation-servic
 import {activitySessionInvalidated,creationFailureText,type ActivityIntent} from './activity-creation-service'
 import {topicParticipationScopes} from '../../shared/src/write-check'
 import {ExternalIcon,PublicIcon,RefreshIcon,CheckIcon,PlusIcon} from '../../shared/src/Presentation'
+import {ProjectTextField,ProjectDescriptionMeta} from '../../shared/src/ProjectFields'
+import projectStyles from '../../shared/src/ProjectFields.module.css'
 import styles from './repository-create.module.css'
 type Item={scope:WriteCheckScope;record:WriteCheck}
 type Props={api:RepositoryCreateApi;fixture?:boolean}
@@ -335,8 +337,8 @@ function CreationEntry({api,fixture=false}:Props){
     try{if(readWriteCheck(scope)?.state!=='pending')return;clearWriteCheck(scope);loadRecords(user);setDiagnostic(null);setError('')}
     catch{setStorageError(WRITE_CHECK_ERROR)}
   }
-  if(invalidActivity)return <section className={styles.page} aria-label="创建项目"><p role="alert">活动创建地址无效，请从活动页面重新进入，或使用普通创建入口。</p><Link to="/repository-create">普通创建项目</Link></section>
-  return <section className={styles.page} aria-label="创建项目">
+  if(invalidActivity)return <section className={styles.page+' '+projectStyles.layout} aria-label="创建项目"><p role="alert">活动创建地址无效，请从活动页面重新进入，或使用普通创建入口。</p><Link to="/repository-create">普通创建项目</Link></section>
+  return <section className={styles.page+' '+projectStyles.layout} aria-label="创建项目">
     <nav className={styles.breadcrumb} aria-label="面包屑">
       {pending||complete?<span>{returnLabel}</span>:<button type="button" onClick={cancel}>{returnLabel}</button>}
       <span aria-hidden="true">/</span><span aria-current="page">创建项目</span>
@@ -391,25 +393,31 @@ function CreationEntry({api,fixture=false}:Props){
         {!complete&&matching?.record.state==='confirmed'&&<section role="status" className={styles.notice+' '+styles.confirmed}><strong>此目标已创建。</strong><div className={styles.row}><Link to={'/'+matching.scope.owner+'/'+matching.scope.repo} state={{creationHandoff:true}}>打开项目</Link><a href={matching.record.source} target="_blank" rel="noopener noreferrer">在 GitHub 查看 <ExternalIcon/></a></div></section>}
         {complete?null:!canUseApp?<p role="status">{user.installation==='not_installed'?'请通过页面顶部的“未安装APP”授权 Jike Hackathon 访问你的 GitHub 项目。':user.installation==='suspended'?'个人 APP 安装已暂停。':'个人 APP 安装状态待确认。'} <button type="button" onClick={session.refresh}>重新核验账号</button>{activityRoute&&user.installation==='not_installed'&&<button type="button" onClick={()=>{installIntent.current=user.id;session.refresh()}}>核验并安装 APP</button>}</p>:<>
         <div className={styles.divider}/>
-        <div className={styles.fieldGrid}>
-          <div className={styles.field}><label htmlFor="repository-name">项目名称 <small>（必填）</small></label>
-            <input ref={nameRef} id="repository-name" value={name} maxLength={100} required disabled={pending}
-              aria-invalid={Boolean(nameError)} aria-describedby={'repository-preview repository-name-help'+(nameError?' repository-name-error':'')}
-              onChange={e=>{setName(e.target.value);setNameError('')}}/>
+        <section className={styles.fieldGrid} aria-labelledby="creation-profile-heading">
+          <h2 id="creation-profile-heading">项目资料</h2>
+          <div className={styles.field}>
+            <ProjectTextField id="repository-name" label="项目名称（必填）">
+              <input ref={nameRef} id="repository-name" value={name} maxLength={100} required disabled={pending}
+                aria-invalid={Boolean(nameError)} aria-describedby={'repository-preview repository-name-help'+(nameError?' repository-name-error':'')}
+                onChange={e=>{setName(e.target.value);setNameError('')}}/>
+            </ProjectTextField>
             <small id="repository-preview" className={styles.wrap}>github.com/{user.login}/{name}</small>
             <small id="repository-name-help">1–100 个英文字母、数字、点、下划线或连字符</small>
             {nameError&&<p id="repository-name-error" className={styles.error} role="alert">{nameError}</p>}
           </div>
-          <div className={styles.field}><div className={styles.labelLine}><label htmlFor="repository-description">项目简介 <small>（选填）</small></label><small>{Array.from(description).length} / {DESCRIPTION_LIMIT}</small></div>
-            <textarea id="repository-description" value={description} rows={2} placeholder="你想做什么项目？" disabled={pending}
-              onChange={e=>setDescription(Array.from(e.target.value).slice(0,DESCRIPTION_LIMIT).join(''))}/>
+          <div className={styles.descriptionField}>
+            <ProjectTextField id="repository-description" label="项目介绍（选填）">
+              <textarea id="repository-description" value={description} rows={2} disabled={pending} aria-describedby="repository-description-meta"
+                onChange={e=>setDescription(Array.from(e.target.value).slice(0,DESCRIPTION_LIMIT).join(''))}/>
+            </ProjectTextField>
+            <ProjectDescriptionMeta id="repository-description-meta" value={description} limit={DESCRIPTION_LIMIT}/>
           </div>
-        </div>
+        </section>
         <div className={styles.divider}/>
         <div className={styles.options} role="group" aria-label="固定初始化选项"><span><span className={styles.success}><CheckIcon/></span> 项目介绍</span><span><span className={styles.success}><CheckIcon/></span> 项目讨论</span>{activityRoute&&<span><span className={styles.success}><CheckIcon/></span> 项目互动与主页动态</span>}</div>
         <div className={styles.footer}>
           <div className={styles.actions}>
-            {!pending&&<button className={styles.ghost} type="button" onClick={cancel}>取消</button>}
+            {!pending&&<button type="button" onClick={cancel}>取消</button>}
             <button type="submit" className={styles.primary} disabled={pending||checking||locked||permissionBlocked||Boolean(storageError)||!!activityRoute&&!activityReady}>{pending?'正在创建…':<><PlusIcon/> {activityRoute?'创建项目并参与活动':'创建项目'}</>}</button>
           </div>
         </div>

@@ -1,0 +1,5 @@
+/* Shared project-form dimensions and text-field presentation; no write behavior. */
+.layout{--lc-project-form-width:1120px;--lc-project-form-space:16px;--lc-project-form-mobile-space:12px}
+.field{display:grid;gap:6px;min-width:0;margin:0}
+.field :is(input,textarea){box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--lc-stroke-strong);border-radius:8px;background:var(--lc-surface-input);color:var(--lc-text);font:inherit}
+.meta{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;color:var(--lc-text-muted);font-size:12px}

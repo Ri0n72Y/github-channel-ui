@@ -1,18 +1,19 @@
-.page{box-sizing:border-box;width:min(calc(100% - 32px),1080px);margin:auto;padding:12px 0 36px;overflow-wrap:anywhere;color:var(--lc-text);font-size:14px;line-height:1.55}
+.page{box-sizing:border-box;width:min(calc(100% - 32px),var(--lc-project-form-width,1120px));margin:auto;padding:12px 0 64px;overflow-wrap:anywhere;color:var(--lc-text);font-size:14px;line-height:1.55}
 .page *{box-sizing:border-box;min-width:0}
 .page h1,.page p{margin:0}
 .page small{font-size:12px;color:var(--lc-text-muted)}
-.page :is(button,input,textarea){font:inherit;color:inherit;max-width:100%;min-height:44px;border:1px solid var(--lc-stroke-strong);border-radius:8px;padding:8px 12px;background:var(--lc-surface-input)}
+.page button{font:inherit;color:inherit;max-width:100%;min-width:44px;min-height:44px;border:1px solid var(--lc-stroke-strong);border-radius:8px;padding:8px 12px;background:var(--lc-surface-input)}
 .page button{cursor:pointer;white-space:normal;overflow-wrap:anywhere}
 .page button:disabled{opacity:.6;cursor:default}
-.page :is(a,button,input,textarea):focus-visible{outline:3px solid var(--lc-focus);outline-offset:2px}
+.page :is(a,button,input,textarea):focus-visible{outline:3px solid var(--lc-focus);outline-offset:3px}
 .page svg{flex:none;vertical-align:middle}
 .breadcrumb{display:flex;align-items:center;flex-wrap:wrap;gap:0 6px;font-size:13px;color:var(--lc-text-muted);margin-bottom:6px}
 .breadcrumb button,.breadcrumb span{min-height:44px;display:inline-flex;align-items:center}
 .page .breadcrumb button{border:0;background:none;padding:0;color:var(--lc-link);border-radius:2px}
-.heading{border-inline-start:4px solid var(--lc-primary);padding-inline-start:12px;margin:4px 0 14px}
-.heading h1{font-size:clamp(24px,3vw,30px);line-height:1.25;margin:3px 0 5px}
-.panelShell{container-type:inline-size;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);background:var(--lc-surface);padding:14px 16px;min-width:0}
+.heading{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border-inline-start:4px solid var(--lc-primary);padding-inline-start:12px;margin:4px 0 var(--lc-project-form-space)}
+.heading h1{flex:1 0 100%;font-size:clamp(24px,3vw,30px);line-height:1.25;margin:0}
+.heading p{flex:1 0 100%;color:var(--lc-text-muted)}
+.panelShell{container-type:inline-size;border:1px solid var(--lc-stroke);border-radius:var(--lc-radius);background:var(--lc-surface);padding:var(--lc-project-form-space);margin:var(--lc-project-form-space) 0;min-width:0}
 .panel{display:grid;gap:0;min-width:0}
 .panel>.error,.panel>.row,.panel>.login{margin-top:8px}
 .row,.account{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
@@ -21,14 +22,12 @@
 .accountText{display:grid;gap:1px;overflow-wrap:anywhere}
 .avatar{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border:1px solid var(--lc-stroke);border-radius:50%;background:var(--lc-surface-raised);font-weight:650;object-fit:cover}
 .tag{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--lc-stroke);border-radius:6px;background:var(--lc-surface-raised);font-size:12px;max-width:100%}
-.divider{border-top:1px solid var(--lc-stroke);margin:12px 0}
-.fieldGrid{display:grid;gap:12px 20px;grid-template-columns:minmax(0,1fr);align-items:start}
-.field{display:grid;gap:5px;min-width:0}
-.field label{font-weight:600}
-.field label small{font-weight:400}
-.field input,.field textarea{width:100%;min-width:0}
-.field textarea{min-height:84px;max-height:240px;resize:vertical;field-sizing:content;overflow-y:auto}
-.labelLine{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:4px}
+.divider{border-top:1px solid var(--lc-stroke);margin:var(--lc-project-form-space) 0}
+.fieldGrid{display:grid;gap:var(--lc-project-form-space);grid-template-columns:minmax(0,1fr);align-items:start;min-width:0}
+.fieldGrid h2{font-size:18px;line-height:1.35;margin:0}
+.field{display:grid;gap:8px;min-width:0}
+.descriptionField{display:grid;gap:3px;min-width:0}
+.descriptionField textarea{min-height:44px;max-height:240px;resize:vertical;field-sizing:content;overflow-y:auto}
 .page .wrap{color:var(--lc-link);overflow-wrap:anywhere}
 .options{display:flex;flex-wrap:wrap;gap:8px 20px}
 .options span{display:inline-flex;align-items:center;gap:6px;font-size:13px}
@@ -36,7 +35,9 @@
 .footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--lc-stroke)}
 .footer small{flex:1 1 280px}
 .actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-inline-start:auto}
-.page .primary{background:var(--lc-primary);color:var(--lc-on-primary);border-color:transparent;font-weight:650}
+.page .primary{background:var(--lc-primary);color:var(--lc-on-primary);border-color:transparent;font-weight:700}
+.page button:hover:not(:disabled){background:var(--lc-surface-raised);border-color:var(--lc-focus)}
+.page button.primary:hover:not(:disabled),.page .successActions a.primary:hover{background:var(--lc-primary-hover);border-color:transparent;color:var(--lc-on-primary)}
 .page .ghost{background:transparent;border-color:transparent}
 .error{color:var(--lc-error);font-size:13px}
 .page input[aria-invalid="true"]{border-color:var(--lc-error)}
@@ -49,9 +50,9 @@
 .page .icon{width:44px;padding:0;flex:0 0 44px;display:inline-flex;align-items:center;justify-content:center;font-size:20px}
 .login{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
 .login button,.login a{margin-inline-start:auto}
-@container(min-width:720px){.fieldGrid{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}}
-@container(max-width:350px){.actions{width:100%;margin:0}.actions button{flex:1 1 auto}.notice .row button:not(.icon){flex:1 1 auto}}
-@media(max-width:600px){.page{width:calc(100% - 24px);padding-top:10px}.panelShell{padding:12px}.heading{margin-bottom:12px}}
+@container(max-width:559px){.actions{width:100%;margin:0}.actions button{flex:1 1 100%;width:100%}}
+@container(max-width:350px){.notice .row button:not(.icon){flex:1 1 auto}}
+@media(max-width:600px){.page{width:calc(100% - 24px);padding-top:10px}.panelShell{padding:var(--lc-project-form-mobile-space)}}
 
 
 .page .successActions a{justify-content:center;padding:8px 14px;border:1px solid var(--lc-stroke-strong);border-radius:8px;text-decoration:none}

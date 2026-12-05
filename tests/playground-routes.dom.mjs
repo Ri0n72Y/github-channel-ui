@@ -731,17 +731,31 @@ test('Channel HTTP failure is not displayed as an empty successful page; retry u
   }finally{await view?.close();await runtime.dispose()}
 })
 
+function assertCreationProfileFields(host){
+ const name=host.querySelector('#repository-name'),description=host.querySelector('#repository-description')
+ assert.ok(name&&description)
+ assert.deepEqual([...name.labels].map(label=>label.textContent.trim()),['项目名称（必填）'])
+ assert.deepEqual([...description.labels].map(label=>label.textContent.trim()),['项目介绍（选填）'])
+ assert.equal(name.required,true);assert.equal(name.maxLength,100);assert.equal(description.required,false)
+ assert.equal(description.tagName,'TEXTAREA')
+ const controls=[...name.form.elements];assert.ok(controls.indexOf(name)<controls.indexOf(description))
+ const meta=host.querySelector('#'+description.getAttribute('aria-describedby'))
+ assert.match(meta.textContent,/用一句话介绍你的项目。/)
+ assert.match(meta.textContent,/0\/350/)
+ assert.match(host.querySelector('#repository-name-help').textContent,/1–100/)
+}
+
 test('Repository creation actual route: cancel, conflict, unknown remount, identity isolation and trusted navigation',isolatedFixture(async()=>{
  const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
  const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
  const {readWriteCheck,putWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
- let actor=42,login='sample',mode='conflict',posts=0,reads=0,sessionWait=null
+ let actor=42,login='sample',mode='conflict',posts=0,reads=0,sessionWait=null,lastRequest=null
  const api=createRepositoryCreateApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test')
   if(url.pathname==='/api/github-session'){if(sessionWait)await sessionWait;return Response.json(actor?{authenticated:true,user:{id:actor,login,avatarUrl:null},accountInstallation:{state:'installed'}}:{authenticated:false})}
   assert.equal(url.pathname,'/api/repos')
   if(init.method!=='POST'){reads++;return Response.json({state:'repository_unavailable'})}
-  posts++;const body=JSON.parse(init.body)
+  posts++;const body=JSON.parse(init.body);lastRequest=body
   assert.equal(body.actorId,actor);assert.equal(body.expectedLogin,login);assert.equal(body.confirmed,true)
   assert.equal(init.headers['X-LabourChain-Write'],'1')
   if(mode==='conflict')return Response.json({error:'该名称已被使用',state:'name_conflict',outcomeUnknown:false},{status:422})
@@ -767,7 +781,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
  const scope={actor:42,owner:'sample',repo:'demo',kind:'repository-create'}
  window.sessionStorage.clear()
  try{
-  view=await open();await expectLoaded(view.host,/@sample/,'creation actor')
+  view=await open();await expectLoaded(view.host,/@sample/,'creation actor');assertCreationProfileFields(view.host)
   await fill('#repository-name','demo');await fill('#repository-description','private draft')
   const proto=Object.getPrototypeOf(window.sessionStorage),originalSet=proto.setItem
   try{proto.setItem=function(){throw Error('blocked storage')};await submit();assert.equal(posts,0)}finally{proto.setItem=originalSet}
@@ -775,7 +789,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   await fill('#repository-name','demo')
   await fill('#repository-description','😀'.repeat(351))
   assert.equal(view.host.querySelector('#repository-description').value,'😀'.repeat(350))
-  assert.match(view.host.textContent,/350 \/ 350/)
+  assert.match(view.host.textContent,/350\/350/)
   await fill('#repository-description','private draft')
   const crumbs=()=>view.host.querySelector('nav[aria-label="面包屑"]')
   assert.equal(crumbs().querySelector('[aria-current="page"]').textContent,'创建项目')
@@ -792,11 +806,11 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   window.confirm=()=>true;await click('打开项目')
   assert.equal(view.host.querySelector('#repository-name'),null)
   await view.close();view=await open();await expectLoaded(view.host,/@sample/,'return after cancel')
-  await fill('#repository-name','demo');await fill('#repository-description','private draft')
+  await fill('#repository-name','demo');await fill('#repository-description','private draft\nsecond line')
   let releaseCreate
   mode=()=>new Promise(resolve=>{releaseCreate=resolve})
   await submit()
-  assert.equal(posts,1)
+  assert.equal(posts,1);assert.equal(lastRequest.description,'private draft\nsecond line')
   assert.equal(crumbs().querySelector('button'),null)
   assert.equal([...view.host.querySelectorAll('button')].some(b=>b.textContent==='取消'),false)
   assert.equal(view.host.querySelector('button[type=submit]').disabled,true)
@@ -1158,7 +1172,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   for(const [bindingMode,message] of [['binding-conflict',/暂时无法核验参赛项目/],['binding-unknown',/暂时无法核验参赛项目/]]){
    await reset();mode=bindingMode;await open();await expectLoaded(view.host,message,'direct creation gate');await fill();assert.equal(view.host.querySelector('button[type=submit]').disabled,true);await submit();assert.deepEqual(actions,[])
   }
-  await reset();mode='success';await open();await fill()
+  await reset();mode='success';await open();assertCreationProfileFields(view.host);await fill()
   window.confirm=message=>{confirmations++;assert.match(message,/本人作为项目管理者加入团队，GitHub 用户名和角色公开展示/);return false};await submit();assert.deepEqual(actions,['preview_create_topic']);assert.equal(readWriteCheck(createScope),null)
   window.confirm=()=>{confirmations++;return true};await submit();await expectLoaded(view.host,/项目已创建并成功关联主题/,'double receipt')
   assert.deepEqual(actions,['preview_create_topic',...fullChain]);assert.equal(confirmations,2);assert.equal(readWriteCheck(initScope).state,'confirmed');assert.equal(readWriteCheck(initScope).repositoryId,77)
