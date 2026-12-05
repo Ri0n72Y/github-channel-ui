@@ -16,3 +16,20 @@ export function subscribeSessionChanged(listener: () => void): () => void {
     window.removeEventListener('pageshow', onPageShow)
   }
 }
+
+/** One document-local epoch, shared by session consumers. No identity or authorization is cached here. */
+let generationSequence=0
+const generations=new WeakMap<Window,{id:number}>()
+export function currentSessionGeneration():number{
+  if(typeof window==='undefined')return 0
+  let entry=generations.get(window)
+  if(!entry){
+    const current={id:++generationSequence}
+    const advance=()=>{current.id=++generationSequence}
+    // Advance before ordinary subscribers re-read, including on BFCache restoration.
+    window.addEventListener(CHANGE,advance,true)
+    window.addEventListener('pageshow',event=>{if(event.persisted)advance()},true)
+    generations.set(window,current);entry=current
+  }
+  return entry.id
+}

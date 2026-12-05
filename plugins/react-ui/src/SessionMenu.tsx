@@ -1,6 +1,6 @@
 import {RATE_LIMIT_READ,readFailureText} from '../../shared/src/rate-limit-copy'
 import {ChevronDownIcon} from '../../shared/src/Presentation'
-import { loginHref, readSessionPayload,parseAppSession,retainSessionSnapshot,appSessionMessage,type AppSession } from '../../github-access/src/access'
+import { loginHref, readSessionPayload,parseAppSession,retainSessionSnapshot,sessionReadLimit,appSessionMessage,type AppSession } from '../../github-access/src/access'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
@@ -85,8 +85,15 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
     }
   },[open])
   useEffect(()=>{if(session.app?.installation==='installed'&&restoreFocus.current){restoreFocus.current=false;trigger.current?.focus()}},[session])
+  function retrySession(){
+    const limited=sessionReadLimit(request)
+    if(limited){setSession(old=>({...old,message:readFailureText(limited,RATE_LIMIT_READ)}));return}
+    emitSessionChanged()
+  }
   async function retryInstallation(){
     if(session.state!=='authenticated'||!session.app||!session.user||retryRead.current||pending)return
+    const limited=sessionReadLimit(request)
+    if(limited){setActionError(readFailureText(limited,RATE_LIMIT_READ));return}
     const previous=session.app,login=session.user.login
     const abort=new AbortController();retryRead.current=abort;activeRead.current?.abort()
     setRetrying(true);setActionError('')
@@ -138,7 +145,7 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
     {session.state==='error'&&<span className={styles.status} role="alert">
       <span className={styles.statusText} title={session.message??'登录状态加载失败'}>{session.message??'登录状态加载失败'}</span>
       <button type="button" className={styles.retry} aria-label="重试登录状态检查"
-        onClick={emitSessionChanged}>重试</button>
+        onClick={retrySession}>重试</button>
     </span>}
     {session.state==='anonymous'&&<a className={styles.login} href={login}>
       使用 GitHub 登录

@@ -5,7 +5,7 @@ import type { Member } from './domain.mjs'
 import {validCreationBranch} from '../../repository-create/src/domain.mjs'
 import {safeVentureCover,validVentureDisplayName} from './venture-domain.mjs'
 import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestStatus,
-  responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
+  responseObject, readRateLimitDetails, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type Team = { readonly state: 'ready' | 'empty' | 'missing' | 'invalid' | 'error';
   readonly members: readonly Member[]; readonly error?: string; readonly sha?: string | null }
@@ -262,7 +262,7 @@ export function createRepoHomeApi(request:RequestFn=browserRequest):Readonly<Rep
          (data.state==='account_installation_unknown'&&[401,403,429,502,503].includes(response.status)))&&
         Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key))
       throw requestFailure(typeof data?.error==='string'?data.error:'成员写入结果未知',response.status,
-        {state:definite?String(data?.state):'unknown',outcomeUnknown:!definite})
+        {state:definite?String(data?.state):'unknown',outcomeUnknown:!definite,...readRateLimitDetails(response)})
     }
     try { const result=parseRegistration(body,response.status,owner,repo)
       if(typeof expectedLogin!=='string'||result.requestedBy.toLowerCase()!==expectedLogin.toLowerCase())throw repoHomeError('成员提交操作者无法核验',502)

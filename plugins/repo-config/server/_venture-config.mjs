@@ -800,7 +800,7 @@ export function createVentureConfigHandler(deps={}){
       const upload=query.has('upload')
       if(upload&&(deps.publication||query.getAll('upload').length!==1||query.get('upload')!=='profile_image'||[...query.keys()].some(k=>!['upload','__lc_route'].includes(k)||query.getAll(k).length!==1)))deny('无效图片上传入口',400,'rejected')
       const context=await contextFn(request,{dynamicInstallation:true,allowInitializationCheck:!deps.publication,profileImageUpload:upload})
-      if(context.error){const data=await context.error.clone().json();if(typeof data.state==='string'&&data.state.startsWith('account_installation_'))return context.error;return reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status)}
+      if(context.error){const data=await context.error.clone().json();if(typeof data.state==='string'&&data.state.startsWith('account_installation_'))return context.error;const failure=reply({state:context.error.status>=500?'preflight_failed':'rejected',error:typeof data.error==='string'?data.error:'写入权限未确认',outcomeUnknown:false},context.error.status);if(failure.status===429)for(const [name,value] of Object.entries(rateLimitHeaders(context.error)))failure.headers.set(name,value);return failure}
       let {body}=context
       const {token}=context
       const actions=deps.publication?['publish_update','edit_update','delete_update']:['save_config','sync_labels','initialize','resume_initialize','check_initialize','save_profile','save_readme','upload_profile_image','save_description']

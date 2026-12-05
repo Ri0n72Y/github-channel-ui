@@ -25,7 +25,7 @@ const result = (status, body, headers = {}) => new Response(
   body === undefined ? null : JSON.stringify(body),
   { status, headers: { 'content-type': 'application/json', ...headers } })
 
-function fakeGitHub({ membership = true,ready=true,personalStatus=200,actorId=9,login='worker' } = {}) {
+function fakeGitHub({ membership = true,ready=true,personalStatus=200,actorId=9,login='worker',issueResponse,commentResponse } = {}) {
   const calls = []
   const fetcher = observeHttp(async (url, options) => {
     const u = new URL(url)
@@ -52,7 +52,7 @@ function fakeGitHub({ membership = true,ready=true,personalStatus=200,actorId=9,
     if(path==='/repos/sample/repo/contents/venture.config.yaml')return ready?result(200,ventureFile()):result(404,{})
     if(path==='/repos/sample/repo/issues/12')return result(200,operationsIssue('sample','repo'))
     if (path === '/repos/sample/repo/issues/1' && method === 'GET') {
-      return result(200, issue)
+      return issueResponse?issueResponse():result(200, issue)
     }
     if (path === '/repos/sample/repo/issues/1/comments' && method === 'GET') {
       return result(200, [{ id: 111, body: 'Raw GitHub comment', extra: 'preserved' }], {
@@ -61,6 +61,7 @@ function fakeGitHub({ membership = true,ready=true,personalStatus=200,actorId=9,
     }
     if (path === '/repos/sample/repo/issues/1/comments' && method === 'POST') {
       assert.equal(options.headers.Authorization, 'Bearer user-oauth-token')
+      if(commentResponse)return commentResponse()
       return result(201, { id: 12, body: JSON.parse(options.body).body,
         html_url: 'https://github.com/sample/repo/issues/1#issuecomment-12',
         created_at: '2026-11-05T00:00:00Z', user: { login: 'worker' } })
@@ -150,6 +151,16 @@ test('OAuth comment write checks same origin, session and dynamic membership; us
       const blocked=await issuePost.fetch(request()),body=await blocked.json()
       assert.equal(body.state,personalStatus===404?'account_installation_required':'account_installation_unknown');assert.equal(body.outcomeUnknown,false)
       assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/worker/installation']])
+    }
+    for(const [stage,code,body,headers,status,retry] of [
+      ['issueResponse',429,{message:'Too many requests'},{'Retry-After':'12'},429,'12'],
+      ['commentResponse',403,{message:'You have exceeded a secondary rate limit.'},{'Retry-After':'25'},429,'25'],
+      ['commentResponse',403,{message:'Resource not accessible by integration'},{},403,null],
+    ]){
+      mock=fakeGitHub({[stage]:()=>result(code,body,headers)});globalThis.fetch=mock.fetcher
+      const blocked=await issuePost.fetch(request())
+      assert.equal(blocked.status,status);assert.equal(blocked.headers.get('retry-after'),retry)
+      assert.equal(mock.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/comments')).length,stage==='commentResponse'?1:0)
     }
     // Both actual accounts have personal installation and target membership.
     // A stale confirmation for A must never cause a business write as B.

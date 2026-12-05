@@ -339,11 +339,11 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     catch{invalidateSource(route);throw topicError('Topic 配置响应无法核验，请先检查 GitHub',502,'config-write',true)}
     const data=record(body)
     if(!response.ok){
-      if(personalInstallationDenied(data,response.status)||data?.state==='actor_changed'&&response.status===403&&data.outcomeUnknown===false)throw Object.assign(topicError(String(data?.error),response.status,'config-write',false),{state:data?.state})
+      if(personalInstallationDenied(data,response.status)||data?.state==='actor_changed'&&response.status===403&&data.outcomeUnknown===false)throw Object.assign(topicError(String(data?.error),response.status,'config-write',false),{state:data?.state,...readRateLimitDetails(response)})
       if(data?.outcomeUnknown===true)invalidateSource(route)
-      throw topicError(typeof data?.error==='string'?data.error:
+      throw Object.assign(topicError(typeof data?.error==='string'?data.error:
         'Topic 配置提交失败，HTTP '+response.status,response.status,'config-write',
-        data?.outcomeUnknown===true)
+        data?.outcomeUnknown===true),readRateLimitDetails(response))
     }
     if(!data||!['committed','pending_pr','unchanged','partial_failure'].includes(
       String(data.state))||typeof data.branch!=='string'||

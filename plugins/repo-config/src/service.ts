@@ -75,7 +75,7 @@ export type ConfigActionResult = {
 }
 
 import { browserRequest, readResponse, readScopedResponse, noteReadRateLimit, record, requestFailure, requestState,
-  responseObject, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
+  responseObject, readRateLimitDetails, parseReadFailureDetails, type ReadFailureDetails, type RequestFn } from '../../shared/src/browser-http'
 
 export type ConfigViewKind='venture'|'import'|'capability'
 export type VentureWriteContext={actorId:number;branch:string;expectedHeadSha:string;expectedFileSha:string|null;expectedRepoId?:number;autoFresh?:true}
@@ -449,8 +449,8 @@ export function createRepoConfigApi(request:RequestFn=browserRequest,invalidateT
         ...(['sync_labels','initialize','resume_initialize'].includes(action)?{confirmation_required:[400]}:{})}
       if(data?.outcomeUnknown===false&&typeof data.state==='string'&&Object.hasOwn(rejection,data.state)&&rejection[data.state].includes(response.status)&&typeof data.error==='string'&&data.error.trim()&&
         Object.keys(data).every(key=>['state','error','outcomeUnknown'].includes(key)))
-        throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false})
-      invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true})
+        throw requestFailure(data.error,response.status,{state:data.state,outcomeUnknown:false,...readRateLimitDetails(response)})
+      invalidate();throw requestFailure('Venture 写入结果未知，请核查 GitHub',response.status,{outcomeUnknown:true,...readRateLimitDetails(response)})
     }
     try{const result=parseResult(data,action,owner,repo,typeof fields.operation==='string'?fields.operation:undefined,typeof fields.issueNumber==='number'?fields.issueNumber:undefined,fields.createOnly===true&&typeof fields.channel==='string'?fields.channel:undefined,context);if(action==='edit_update'&&result.state==='edited'&&(result.comment?.id!==fields.commentId||result.comment?.authorId!==context.actorId||result.comment?.body!==fields.content||Date.parse(result.comment.updatedAt)<Date.parse(String(fields.expectedUpdatedAt))))throw Error('动态编辑回执与原操作不匹配');if(action==='delete_update'&&result.state==='deleted'&&result.deletion?.commentId!==fields.commentId)throw Error('动态删除回执目标不匹配');if(result.state==='sync_pending'||result.outcomeUnknown===true)invalidate();return result}
     catch(error){invalidate();throw requestFailure(error instanceof Error?error.message:'Venture 写入响应无效',502,{outcomeUnknown:true})}

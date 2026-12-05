@@ -1,7 +1,7 @@
 import { repositoryAccess, withRepositoryAccess, type ReadEvidence } from '../../github-access/src/repository-access'
 import {parseProjectReadEvidence,type ProjectReadEvidence} from '../../repo-home/src/project-read-evidence'
 import { officialActionUrl, readSessionStatus,readAppSession,readRepositoryVerification,type AppSession } from '../../github-access/src/access'
-import { browserRequest, readResponse, readScopedResponse, record, requestFailure,
+import { browserRequest, readResponse, readScopedResponse, readRateLimitDetails, record, requestFailure,
   responseObject, type RequestFn } from '../../shared/src/browser-http'
 
 export interface Repo { readonly owner:string; readonly name:string; readonly full_name:string }
@@ -148,7 +148,7 @@ export function createRepoIssuesApi(request:RequestFn=browserRequest):Readonly<R
         (data.relogin===undefined||data.relogin===true&&response.status===401)&&(!active||validActive)&&
         Object.keys(data).every(key=>['error','state','outcomeUnknown','relogin',...(active?['path']:[])].includes(key))){
         // Known preflight/remote rejection: even a 502 preflight is safe to unlock.
-        const failure=requestFailure(data.error,response.status,{state,relogin:data.relogin===true,outcomeUnknown:false})
+        const failure=requestFailure(data.error,response.status,{state,relogin:data.relogin===true,outcomeUnknown:false,...readRateLimitDetails(response)})
         if(validActive&&match)Object.assign(failure,{activeIssue:Number(match[3])})
         throw failure
       }

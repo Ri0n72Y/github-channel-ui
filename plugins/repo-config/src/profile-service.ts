@@ -1,4 +1,4 @@
-import {browserRequest,record,responseObject,readScopedResponse,requestFailure,type RequestFn} from '../../shared/src/browser-http'
+import {browserRequest,record,responseObject,readScopedResponse,readRateLimitDetails,requestFailure,type RequestFn} from '../../shared/src/browser-http'
 import {repositoryAccess} from '../../github-access/src/repository-access'
 import {parseVentureDocument,type VentureProfileFields} from '../../repo-home/src/venture-domain.mjs'
 import {stableActor,type FileWriteEvidence} from '../../shared/src/write-check'
@@ -90,7 +90,7 @@ export function createProfileApi(request:RequestFn=browserRequest,invalidate?:(o
      const allowed:Record<string,number[]>={rejected:[400,401,403,404,409,410,413,415,422,429],invalid_config:[422],invalid_target:[400,409],stale_preview:[409],permission_denied:[403],actor_changed:[403],preflight_failed:[502,503],account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],unauthenticated:[401],user_permission_missing:[403],permission_check_failed:[409,502]}
      const definite=p?.outcomeUnknown===false&&typeof p.state==='string'&&allowed[p.state]?.includes(response.status)&&typeof p.error==='string'&&!!p.error.trim()&&Object.keys(p).every(k=>['state','outcomeUnknown','error'].includes(k))
      if(!definite)invalidate?.(owner,repo)
-     throw requestFailure(definite?String(p?.error):'仓库简介写入结果未知，请先核查',response.status,{outcomeUnknown:!definite,state:definite?String(p?.state):'unknown'})
+     throw requestFailure(definite?String(p?.error):'仓库简介写入结果未知，请先核查',response.status,{outcomeUnknown:!definite,state:definite?String(p?.state):'unknown',...readRateLimitDetails(response)})
    }
    if(!p||p.actorId!==actor||p.repositoryId!==repositoryId||p.description!==description||!(p.state==='description_saved'||p.state==='description_unchanged')||Object.keys(p).some(k=>!['actorId','repositoryId','description','state'].includes(k))){invalidate?.(owner,repo);throw requestFailure('仓库简介回执无法确认，请先核查',502,{outcomeUnknown:true})}
    if(p.state==='description_saved')invalidate?.(owner,repo)
@@ -110,7 +110,7 @@ export function createProfileApi(request:RequestFn=browserRequest,invalidate?:(o
      const allowed:Record<string,number[]>={rejected:[400,401,403,404,409,410,413,415,422,429],invalid_config:[422],invalid_target:[400,409],stale_preview:[409],permission_denied:[403],actor_changed:[403],preflight_failed:[502,503],protection_unknown:[409,502],account_installation_required:[403],account_installation_suspended:[403],account_installation_unknown:[401,403,429,502,503],unauthenticated:[401],user_permission_missing:[403],permission_check_failed:[409,502]}
      const definite=p?.outcomeUnknown===false&&typeof p.state==='string'&&allowed[p.state]?.includes(response.status)&&typeof p.error==='string'&&!!p.error.trim()&&Object.keys(p).every(k=>['state','outcomeUnknown','error'].includes(k))
      if(!definite)invalidateSource()
-     throw requestFailure(definite?String(p?.error):'文件写入结果未知，请先核查',response.status,{outcomeUnknown:!definite,state:definite?String(p?.state):'unknown'})
+     throw requestFailure(definite?String(p?.error):'文件写入结果未知，请先核查',response.status,{outcomeUnknown:!definite,state:definite?String(p?.state):'unknown',...readRateLimitDetails(response)})
    }
    try{const result=parseResult(value,owner,repo,action,e);if(result.state==='file_committed'||result.outcomeUnknown)invalidateSource();return result}
    catch{invalidateSource();throw requestFailure('文件回执无法确认，请先核查',502,{outcomeUnknown:true})}

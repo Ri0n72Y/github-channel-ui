@@ -85,7 +85,7 @@ function mockFetcher(options = {}) {
     const path = decodeURIComponent(parsed.pathname)
     const method = (init.method || 'GET').toUpperCase()
     const authorization = init.headers?.Authorization
-    calls.push({ path, method, authorization, body: init.body || null })
+    calls.push({ path, method, authorization, search:parsed.search, body: init.body || null })
     if (path === BASE + '/branches/'+(options.defaultBranch??'develop') && method === 'GET') {
       if(options.missingDefaultBranch)return respond(404,{message:'Branch not found'})
       if (options.failMainAfterLabelCreate && createdLabelsCount > 0) {
@@ -815,7 +815,7 @@ function fixedPayload(mock,action,path,expectedText,fields){
  const before=mock.getFiles().get(path)
  return {owner:OWNER,repo:REPO,action,actorId:7,confirmed:true,branch:'main',expectedRepoId:10,expectedHeadSha:mock.getMainHead(),expectedFileSha:before?gitBlob(before):null,expectedDigest:contentDigest(Buffer.from(expectedText)),...fields}
 }
-test('independent profile and README writes preserve interaction configuration and never require an operations Issue',async()=>{
+test('independent profile and README writes preserve interaction configuration and never require an operations Issue',async t=>{
  const historical=CONFIG+'description: "old\\nintro"\n'
  const older=fixedMock({content:historical,appPermissions:{contents:'write'}})
  const preserved={'display-name':'Renamed',description:'old\nintro'}
@@ -840,11 +840,38 @@ test('independent profile and README writes preserve interaction configuration a
  assert.equal(response.status,200,JSON.stringify(result));assert.equal(result.state,'file_committed')
  assert.deepEqual(parseVentureConfig(mock.getMainContent(),OWNER,REPO).config,{version:1,updates:12,team:[],namespaces:{channel:['todo']},'display-name':'New name'})
  assert.equal(mock.getFiles().get('README.md').toString(),'# Existing\r\n')
- const readme=await submit(mock,fixedPayload(mock,'save_readme','README.md','',{content:''}))
- assert.equal((await readme.json()).state,'file_committed')
+ const readme=await submit(mock,fixedPayload(mock,'save_readme','README.md','',{content:''})),readmeReceipt=await readme.json()
+ assert.equal(readmeReceipt.state,'file_committed')
  assert.equal(mock.getFiles().get('README.md').length,0)
  assert.equal(mock.getMainContent(),expected)
  assert.ok(!mock.calls.some(c=>c.path.includes('/issues/')))
+ checkWrites(mock,[['PUT',BASE+'/contents/venture.config.yaml'],['PUT',BASE+'/contents/README.md']])
+ // Observe the two existing readback views after the same confirmed write.
+ // Controlled upstream evidence only: never treat it as authorization to share capabilities.
+ const readback=async view=>{
+  const before=mock.calls.length
+  const response=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view='+view+'&actorId=7',{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+  assert.equal(response.status,200,await response.clone().text())
+  return {body:await response.json(),calls:mock.calls.slice(before)}
+ }
+ const profileRead=await readback('profile'),ventureRead=await readback('venture')
+ assert.equal(profileRead.body.actorId,7);assert.equal(profileRead.body.repositoryId,10)
+ assert.equal(ventureRead.body.repositoryId,10);assert.equal(ventureRead.body.capability.user.id,7)
+ assert.equal(profileRead.body.branch,'main');assert.equal(ventureRead.body.branch,'main')
+ assert.equal(profileRead.body.headSha,readmeReceipt.headSha);assert.equal(ventureRead.body.headSha,readmeReceipt.headSha)
+ assert.equal(profileRead.body.config.sha,ventureRead.body.fileSha)
+ assert.equal(profileRead.body.readme.text,'')
+ const counts=calls=>{
+  const result=new Map()
+  for(const c of calls.filter(c=>c.method==='GET')){
+   const credential=c.authorization==='Bearer user-oauth-token'?'user':c.authorization==='Bearer app-install-read-token'?'installation':c.authorization?.startsWith('Bearer ey')?'app-jwt':'anonymous'
+   const key=credential+' '+c.path+c.search
+   result.set(key,(result.get(key)||0)+1)
+  }
+  return result
+ }
+ const profileCounts=counts(profileRead.calls),ventureCounts=counts(ventureRead.calls)
+ t.diagnostic('controlled readback C '+JSON.stringify({profileGets:profileRead.calls.filter(c=>c.method==='GET').length,ventureGets:ventureRead.calls.filter(c=>c.method==='GET').length,profileTokenPosts:profileRead.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/access_tokens')).length,ventureTokenPosts:ventureRead.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/access_tokens')).length,overlap:[...profileCounts].filter(([key])=>ventureCounts.has(key)).map(([key,n])=>[key,n,ventureCounts.get(key)])}))
  checkWrites(mock,[['PUT',BASE+'/contents/venture.config.yaml'],['PUT',BASE+'/contents/README.md']])
 })
 test('fixed README writes reject unsafe branch and file evidence, and preserve unknown committed results',async()=>{

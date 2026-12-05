@@ -1,11 +1,11 @@
 import {mediaProblem} from '../../shared/src/floor-media.mjs'
-import {ProbeError,personalInstallationRejection} from './_installation-probe.mjs'
+import {ProbeError,personalInstallationRejection,rateLimitHeaders} from './_installation-probe.mjs'
 import { json, github, githubError, repoPath, writeContext } from './_issue-interaction.mjs'
 import {requireProjectReady} from '../../repo-home/server/_venture-source.mjs'
 import {repoFetch} from './_repository-access.mjs'
 import {inspectActor} from '../../repo-config/server/_venture-config.mjs'
 import {selectChannelIssues} from '../../channel/src/domain.mjs'
-const reject=(error,status=400,state='rejected',detail={})=>json({error,state,outcomeUnknown:false,...detail},status)
+const reject=(error,status=400,state='rejected',detail={},rateHints={})=>json({error,state,outcomeUnknown:false,...detail},status,rateHints)
 const same=(a,b)=>typeof a==='string'&&a.toLowerCase()===b.toLowerCase()
 const next=/<[^>]+>;\s*rel="next"/
 const positive=n=>Number.isSafeInteger(n)&&n>0
@@ -34,7 +34,7 @@ export default {async fetch(request){
     const body=await context.error.clone().json()
     if(typeof body.state==='string'&&body.state.startsWith('account_installation_'))return context.error
     const status=context.error.status
-    return reject(typeof body.error==='string'?body.error:'创建前核验失败',status,status>=500?'preflight_failed':'rejected',body.relogin===true?{relogin:true}:{})
+    return reject(typeof body.error==='string'?body.error:'创建前核验失败',status,status>=500?'preflight_failed':'rejected',body.relogin===true?{relogin:true}:{},rateLimitHeaders(context.error))
   }
   const {body,token,repository,personalActor}=context,{owner,repo,channel}=body
   if(typeof body.title!=='string'||!body.title.trim()||body.title.length>256||typeof body.body!=='string'||body.body.length>20000)
@@ -75,12 +75,12 @@ export default {async fetch(request){
       const finalActor=await inspectActor(args)
       if(finalActor.user.id!==actor.user.id||finalActor.repositoryId!==actor.repositoryId||finalActor.installationId!==actor.installationId||finalActor.userPermissions.admin!==true||finalActor.appPermissions.issues!=='write')return reject('频道创建权限已变化',403)
     }
-  }catch(error){if(error instanceof ProbeError&&(error.state?.startsWith('account_installation_')||error.state==='actor_changed'))return personalInstallationRejection(error);const status=[400,401,403,404,409,422,429,502,503].includes(error.status)?error.status:502;return reject(error.message||'项目状态核验失败',status,status>=500?'preflight_failed':error.state==='project_unavailable'?'project_unavailable':'rejected')}
+  }catch(error){if(error instanceof ProbeError&&(error.state?.startsWith('account_installation_')||error.state==='actor_changed'))return personalInstallationRejection(error);const status=[400,401,403,404,409,422,429,502,503].includes(error.status)?error.status:502;return reject(error.message||'项目状态核验失败',status,status>=500?'preflight_failed':error.state==='project_unavailable'?'project_unavailable':'rejected',{},error.rateLimitHeaders)}
   try{
     const response=await github(base+'/issues',token,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:body.title.trim(),body:body.body,...(channel?{labels:[channel]}:{})})})
     if(response.status!==201){
-      const failure=githubError(response),detail=await failure.json()
-      if([401,403,404,410,422,429].includes(failure.status))return reject(detail.error,failure.status,'rejected',detail.relogin===true?{relogin:true}:{})
+      const failure=await githubError(response),detail=await failure.json()
+      if([401,403,404,410,422,429].includes(failure.status))return reject(detail.error,failure.status,'rejected',detail.relogin===true?{relogin:true}:{},rateLimitHeaders(failure))
       return json({error:'创建讨论结果尚未确认，请先核查目标项目',state:'unknown',outcomeUnknown:true},502)
     }
     const issue=await response.json()

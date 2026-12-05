@@ -112,9 +112,10 @@ const readWaits=new WeakMap<RequestFn,Map<string,ReadWait>>()
 export function noteReadRateLimit(request:RequestFn,scope:string,details:ReadFailureDetails){
   if(details.status!==429)return
   const numeric=(v:unknown)=>typeof v==='string'&&/^\d{1,12}$/.test(v)
-  const now=Date.now(),until=Math.max(numeric(details.retryAfter)?now+Number(details.retryAfter)*1000:0,
+  const now=Date.now();let until=Math.max(numeric(details.retryAfter)?now+Number(details.retryAfter)*1000:0,
     numeric(details.rateLimitReset)?Number(details.rateLimitReset)*1000:0)
-  if(until<=now)return
+  // Only a confirmed 429 reaches this point. A missing/expired hint is not permission to retry.
+  if(until<=now)until=now+60000
   let waits=readWaits.get(request)
   if(!waits){waits=new Map();readWaits.set(request,waits)}
   for(const [key,value] of waits)if(value.until<=now)waits.delete(key)
