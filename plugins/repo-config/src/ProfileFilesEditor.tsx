@@ -5,6 +5,7 @@ import type {FileWriteEvidence,VentureWriteKind} from '../../shared/src/write-ch
 import type {ProfileApi,ProfileAction,ProfileFileState,ProfilePath,ProfileSnapshot,ProfileResult,ProfileCheck} from './profile-service'
 import VentureImageFields from './VentureImageFields'
 import VentureDescriptionField from './VentureDescriptionField'
+import {ProjectTextField} from '../../shared/src/ProjectFields'
 import {CheckIcon,RefreshIcon,SettingsActionIcon} from '../../shared/src/Presentation'
 import {SafeMarkdown} from '../../shared/src/SafeMarkdown'
 import styles from './ConfigPage.module.css'
@@ -391,7 +392,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {!active.snapshot.protectedBranch&&!active.snapshot.canSaveFiles&&<p role="status">当前 GitHub App 未授予 Contents 写入权限，资料文件仅供读取。</p>}
 
    {!readmeOnly&&(active.profile?<div className={styles.profileFieldGroup}>
-    <label className={styles.formField}>项目名称（必填）<input id="profile-display-name" disabled={!editProfile} value={active.profile['display-name']} onChange={e=>changeField('display-name',e.target.value)}/></label>
+    <ProjectTextField id="profile-display-name" label="项目名称（必填）" className={styles.formField}><input id="profile-display-name" disabled={!editProfile} value={active.profile['display-name']} onChange={e=>changeField('display-name',e.target.value)}/></ProjectTextField>
     <p className={styles.fieldHint}>项目名称只改变站内显示，不改变 GitHub 仓库地址。</p>
    </div>:<p role="status">当前项目资料无法安全编辑。详细介绍和图片可独立维护。</p>)}
    {!readmeOnly&&<section className={styles.profileFieldGroup} aria-label="GitHub 仓库简介">

@@ -344,8 +344,8 @@
 }
 
 /* Project interaction settings: responsive draft columns, independent profile above. */
-.venturePage{width:min(calc(100% - 32px),1120px)}
-.venturePage>.panel{margin:16px 0;padding:16px}
+.venturePage{width:min(calc(100% - 32px),var(--lc-project-form-width,1120px))}
+.venturePage>.panel{margin:var(--lc-project-form-space,16px) 0;padding:var(--lc-project-form-space,16px)}
 .venturePage .header{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin-bottom:16px}
 .venturePage .header .eyebrow{flex:1 0 100%}
 .venturePage .header h1{flex:1 1 180px;margin:0}
@@ -373,4 +373,4 @@
 .venturePage .settingsSave .actions{margin:0;flex-direction:row;flex-wrap:wrap;align-items:center}
 .venturePage .settingsSave .actions button{width:auto}
 @container (min-width:880px){.ventureSettingsGrid{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
-@media(max-width:600px){.venturePage{width:calc(100% - 24px)}.venturePage>.panel,.ventureSettingsGrid>.panel{padding:12px}.venturePage .settingsSave .actions{width:100%}.venturePage .settingsSave .actions button{flex:1 1 auto}}
+@media(max-width:600px){.venturePage{width:calc(100% - 24px)}.venturePage>.panel,.ventureSettingsGrid>.panel{padding:var(--lc-project-form-mobile-space,12px)}.venturePage .settingsSave .actions{width:100%}.venturePage .settingsSave .actions button{flex:1 1 auto}}
