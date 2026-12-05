@@ -326,7 +326,7 @@ export default function IssueDetailView({ model, actions, accessNotice, accessBl
     {!ready && accessNotice}
     {model.load.phase === 'loading' && <p role="status">正在读取讨论与相关记录…</p>}
     {model.load.phase === 'error' && !accessBlocked && <section className={styles.errorPanel}>
-      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'讨论不存在或无法访问' : model.load.statusCode===429?'读取次数暂时受限':model.load.statusCode===403?'暂时无法访问讨论':'暂时无法读取讨论'}</h1>
+      <h1>{model.load.statusCode === 404 ? model.publication?'暂未读到新动态':'讨论不存在或无法访问' : model.load.statusCode===429?'讨论暂未加载':model.load.statusCode===403?'暂时无法访问讨论':'暂时无法读取讨论'}</h1>
       <ProblemNotice problem={readProblem('读取讨论',{...model.load.failure,status:model.load.statusCode??undefined,error:(model.load.error??'')+'（HTTP '+model.load.statusCode+'）'})}/>
       <button type="button" onClick={actions.onRetry}>重试读取</button>
     </section>}

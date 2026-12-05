@@ -402,7 +402,7 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   for(const [status,state,expected,unexpected] of [
    [401,'account_installation_unknown',/请登录 GitHub/,/暂时无法确认个人 APP 授权/],
    [403,'account_installation_required',/请安装 APP/,/暂时无法读取项目设置/],
-   [502,'rate_limited',/暂时无法读取项目设置/,/读取次数暂时受限/],
+   [502,'rate_limited',/暂时无法读取项目设置/,/暂时无法加载，请稍后再试。/],
   ]){
    const diagnostic='controlled config '+status
    nextRead=()=>Response.json({state,error:diagnostic},{status})
@@ -417,7 +417,7 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   // An explicit re-read can return a partial rate-limited settings snapshot.
   nextRead=()=>Response.json({state:'error',status:429,error:'controlled config throttle'})
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
-  assert.match(app.host.textContent,/读取次数暂时受限/)
+  assert.match(app.host.textContent,/暂时无法加载，请稍后再试。/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled config throttle/)
   assert.doesNotMatch(app.host.textContent,/项目动态发布位置异常/)
   assert.equal(save(),undefined);assert.equal(j.posts().length,0)
@@ -2889,7 +2889,7 @@ test('temporary discussion list refresh failure keeps visible discussions and hi
   failure=429
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
   assert.match(app.host.textContent,/Previously loaded discussion/)
-  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/暂时无法加载，请稍后再试。/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/Controlled upstream 429/)
   assert.match(app.host.textContent,/上次读取的讨论/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
@@ -3018,7 +3018,7 @@ test('L01 member permission denial preserves read-only fields and requires manua
  const assertDraft=()=>{assert.equal(form().querySelector('input[required]').value,'Alice');assert.equal(avatarField().value,avatar);assert.deepEqual(linkFields().map(x=>x.value),links.flatMap(x=>[x.label,x.url]))}
  try{
   assert.equal(app.host.querySelector('form'),null)
-  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/读取次数暂时受限/)
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/暂时无法加载，请稍后再试。/)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled member throttle/)
   assert.equal(j.posts().length,0)
   limited=false;await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
@@ -3990,11 +3990,11 @@ test('project home exposes actual default branch failure independently of README
   assert.equal(localStorage.getItem(key),'main');assert.match(app.host.textContent,/暂无项目说明/)
   assert.equal(calls.at(-1).searchParams.get('branch'),'main')
   mode='failure';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.match(app.host.textContent,/GitHub API 已限流/);assert.match(app.host.textContent,/60 秒/)
+  assert.match(app.host.textContent,/暂时无法加载，请稍后再试。/);assert.match(app.host.textContent,/1 分钟/)
   assert.doesNotMatch(app.host.textContent,/分支 main 不存在/)
   mode='display_missing';const before=calls.length,clock=Date.now
   await act(async()=>buttonWith(app.host,'重新读取').click());await flush();assert.equal(calls.length,before,'known rate limit must stop premature read')
-  assert.match(app.host.textContent,/GitHub API 已限流/)
+  assert.match(app.host.textContent,/暂时无法加载，请稍后再试。/)
   try{const later=clock()+61000;Date.now=()=>later;await act(async()=>buttonWith(app.host,'重试').click());await flush()}finally{Date.now=clock}
   assert.equal(calls.length,before+1)
   assert.match(app.host.textContent,/暂无项目说明/)
@@ -4943,7 +4943,7 @@ test('Topic covers are progressive, stop on rate limit, keep list and synchroniz
  try{
    await until(()=>cards().length===3&&requests.length===1)
    assert.equal(image(1).getAttribute('src'),fallback);assert.equal(image(3),null)
-   first.resolve();await until(()=>app.host.textContent.includes('项目封面读取已达到'))
+   first.resolve();await until(()=>app.host.textContent.includes('暂时无法加载项目封面'))
    assert.deepEqual(requests,[1,2]);assert.equal(cards().length,3);assert.equal(image(1).getAttribute('src'),cover)
    assert.ok([...app.host.querySelectorAll('a')].some(a=>a.textContent==='请先登录 GitHub'))
    await act(async()=>image(1).dispatchEvent(new Event('error',{bubbles:true})));assert.equal(image(1).getAttribute('src'),fallback)
@@ -4952,7 +4952,7 @@ test('Topic covers are progressive, stop on rate limit, keep list and synchroniz
    mode='fresh';await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click())
    await until(()=>requests.length===5&&image(3)?.getAttribute('src')===fresh)
    assert.deepEqual(requests,[1,2,1,2,3]);assert.equal(image(1).getAttribute('src'),fresh);assert.equal(image(2),null)
-   assert.doesNotMatch(app.host.textContent,/项目封面读取已达到/)
+   assert.doesNotMatch(app.host.textContent,/暂时无法加载项目封面/)
    await app.close();app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
    await until(()=>image(1)?.getAttribute('src')===fresh&&image(3)?.getAttribute('src')===fresh)
    assert.equal(image(2),null);assert.deepEqual(requests,[1,2,1,2,3])
@@ -5065,4 +5065,29 @@ test('registered Venture deletion preserves exact target and discovers unknown r
   sourceReady=false;await app.close();app=await open();await flush()
   const recovery=app.host.querySelector('[aria-label="动态删除核查"]');assert.ok(recovery);assert.ok(recovery.querySelector('a[href="'+url+'#issuecomment-78"]'));assert.equal(recovery.querySelector('button'),null);assert.equal(menu(),null);assert.equal(posts.length,4)
  }finally{window.confirm=originalConfirm;await app.close()}
+})
+
+test('429 presentation preserves diagnostics, distinguishes unknown writes and only displays valid wait hints',async()=>{
+ const {readProblem,writeProblem,ProblemNotice}=await server.ssrLoadModule('/plugins/shared/src/RequestProblem.tsx')
+ const {retryHint,readRateLimitCopy}=await server.ssrLoadModule('/plugins/shared/src/rate-limit-copy.ts')
+ const detail={status:429,state:'rate_limited',error:'controlled upstream limit',retryAfter:'60'}
+ assert.equal(readRateLimitCopy({}),'暂时无法加载，请稍后再试。')
+ assert.equal(retryHint({rateLimitReset:'1'},'重试',Date.now()),'')
+ assert.equal(retryHint({retryAfter:'invalid'}),'')
+ assert.equal(retryHint({retryAfter:'8'}),'请在 8 秒后重试。')
+ assert.equal(retryHint({retryAfter:'61'}),'请在 2 分钟后重试。')
+ const read=readProblem('读取项目',detail)
+ const known=writeProblem('保存',detail,false)
+ const unknown=writeProblem('发布动态',detail,true)
+ assert.equal(read.summary,'暂时无法加载，请稍后再试。')
+ assert.equal(known.summary,'暂时无法保存，请稍后再试。')
+ assert.equal(unknown.summary,'暂时无法确认是否已发布动态，请先查看结果。')
+ assert.match(readProblem('读取项目',{status:403,state:'account_installation_required'}).summary,/请安装 APP/)
+ assert.doesNotMatch(readProblem('读取项目',{status:403,state:'account_installation_required'}).summary,/暂时无法加载/)
+ const app=await mount('/','/',ProblemNotice,{problem:unknown})
+ try{
+  assert.match(app.host.querySelector('[role="alert"] > p').textContent,/请在 1 分钟后核查/)
+  assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,/controlled upstream|重试/)
+  assert.match(app.host.querySelector('details:not([open])').textContent,/controlled upstream limit/)
+ }finally{await app.close()}
 })

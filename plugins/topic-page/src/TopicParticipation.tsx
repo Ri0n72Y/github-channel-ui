@@ -1,3 +1,4 @@
+import {readFailureText,writeFailureText} from '../../shared/src/rate-limit-copy'
 import { Link } from 'react-router'
 import { topicCreationPath, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useEffect,useRef,useState } from 'react'
@@ -147,10 +148,10 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   }
   const current=(c:AbortController)=>read.current===c&&!c.signal.aborted&&openRef.current
   function finish(c:AbortController){if(read.current===c){read.current=null;busyRef.current=false;setBusy(false)}}
-  function failure(e:unknown,c:AbortController){
+  function failure(e:unknown,c:AbortController,action?:string){
     if(!current(c))return
     const value=e as ParticipationError
-    setMessage(errorText(e)+(value?.retryAfter?'；请至少等待 '+value.retryAfter+' 秒后重试':''))
+    setMessage(action?writeFailureText(e,action,false,errorText(e)):readFailureText(e,errorText(e)))
     if(value?.actionUrl&&requestState(e)==='target_authorization_required')setActionUrl(value.actionUrl)
     if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_')){suppressCandidates.current=true;emitSessionChanged()}
   }
@@ -363,13 +364,13 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
       if(!current(c)||!activeGate.isCurrent(c))return
       if((e as ParticipationError)?.outcomeUnknown!==false){
         activeGate.markUnknown(c);setOriginal({scope,record:pending});setPreview(null)
-        setMessage('参与结果待确认，请先核查原项目，避免重复提交')
+        setMessage(e instanceof Error&&'status' in e&&e.status===429?writeFailureText(e,'参与活动',true,'参与结果待确认'):'参与结果待确认，请先核查原项目，避免重复提交')
       }else{
         try{
           if(resumed)putWriteCheck(scope,resumed.record)
           else clearWriteCheck(scope)
         }catch{setStorageFailed(true);setMessage(WRITE_CHECK_ERROR);return}
-        setPreview(null);failure(e,c)
+        setPreview(null);failure(e,c,'参与活动')
       }
     }finally{activeGate.finish(c);finish(c)}
   }

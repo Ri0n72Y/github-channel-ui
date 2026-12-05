@@ -1,3 +1,4 @@
+import {RATE_LIMIT_READ,retryHint} from '../../shared/src/rate-limit-copy'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { parseGitHubRepositoryUrl, validLoginReturnPath } from '../../repo-issues/src/target.mjs'
@@ -21,7 +22,7 @@ const labels: Record<AccessResult['state'],string> = {
   account_installation_required:'请安装 APP，授权 Jike Hackathon 访问你的 GitHub 项目',
   account_installation_suspended:'个人 APP 安装已暂停，请恢复后重试',
   account_installation_unknown:'个人 APP 安装状态暂无法确认，请重试',
-  rate_limited:'GitHub API 限流，请稍后重试',
+  rate_limited:RATE_LIMIT_READ,
   probe_error:'暂时无法确认仓库授权，请重试',
 }
 /** One notice per page. Probe only after a structured read denial; no success-path request. */
@@ -49,7 +50,7 @@ export default function RepoAccessNotice({owner,repo,reason,onRetry,request,retr
   const value:AccessResult=result?.key===key?result.value:{state:reason}
   return <section className={styles.notice} aria-label="仓库访问授权">
     <h2>暂时无法访问项目</h2>
-    <p role="status">{labels[value.state]}{value.retryAfter?'；请至少等待 '+value.retryAfter+' 秒后重试':value.rateLimitReset?'；限流解除时间 '+new Date(Number(value.rateLimitReset)*1000).toLocaleString():''}</p>
+    <p role="status">{labels[value.state]}{retryHint(value)?' '+retryHint(value):''}</p>
     {value.state==='login_required'&&<a href={loginHref(returnPath)}>登录 GitHub</a>}
     {value.actionUrl&&<a href={value.actionUrl} target="_blank" rel="noopener noreferrer">在 GitHub 管理授权</a>}
     {target && <a href={target.url} target="_blank" rel="noopener noreferrer">在 GitHub 查看项目</a>}

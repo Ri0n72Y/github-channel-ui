@@ -1,3 +1,4 @@
+import {RATE_LIMIT_READ} from '../../shared/src/rate-limit-copy'
 import { RepositoryLink as Link } from '../../repo-issues/src/RepositoryLink'
 import { Link as RouteLink } from 'react-router'
 import { channelIssueCreatePath } from '../../repo-issues/src/target.mjs'
@@ -43,7 +44,7 @@ export default function ChannelView({ owner, repo, loading, snapshot, error, err
       </div>
     </header>
     {loading && <p role="status">正在加载频道…</p>}
-    {error && !accessBlocked && <div className={styles.error} role="alert">{errorStatus===429?'读取次数暂时受限，请稍后重试。':errorStatus===404?'项目不存在或无法访问。':errorStatus===403?'暂时无法访问频道。':'暂时无法读取频道。'} <button type="button" onClick={onRetry}>重试读取</button><details><summary>查看错误详情</summary><p>{error}</p></details></div>}
+    {error && !accessBlocked && <div className={styles.error} role="alert">{errorStatus===429?RATE_LIMIT_READ:errorStatus===404?'项目不存在或无法访问。':errorStatus===403?'暂时无法访问频道。':'暂时无法读取频道。'} <button type="button" onClick={onRetry}>重试读取</button><details><summary>查看错误详情</summary><p>{error}</p></details></div>}
     {!loading && snapshot && snapshot.state !== 'ready' &&
       <section className={styles.notice} role="status">
         <h2>{snapshot.state==='no_channels'?'暂无频道':'暂时无法读取频道'}</h2>

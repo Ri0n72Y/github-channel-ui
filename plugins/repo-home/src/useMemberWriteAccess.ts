@@ -1,3 +1,4 @@
+import {readFailureText} from '../../shared/src/rate-limit-copy'
 import { useCallback, useEffect, useState } from 'react'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 import { repoHomeStatus, type MemberCapability, type RepoHomeApi } from './service'
@@ -42,7 +43,7 @@ export function useMemberWriteAccess(api: RepoHomeApi, owner: string, repo: stri
         state: status === 401 ? 'anonymous' : status === 403 ? 'denied' : 'error',
         capability: null,
         error: status === 401 ? '' :
-          error instanceof Error ? error.message : '登记权限暂无法验证',
+          readFailureText(error,'登记权限暂无法验证'),
       })
     })
     return () => abort.abort()

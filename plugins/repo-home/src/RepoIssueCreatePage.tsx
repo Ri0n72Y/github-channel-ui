@@ -1,3 +1,4 @@
+import {readFailureText,writeFailureText} from '../../shared/src/rate-limit-copy'
 import {useProjectReady,useProjectInstalled} from './ProjectGate'
 import {channelApi,type ChannelApi} from '../../channel/src/service'
 import { verifiedParticipation } from '../../github-access/src/useRepositoryParticipation'
@@ -164,7 +165,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     })().catch(error => {
       if (!controller.signal.aborted) {
         setStatus('error')
-        if(!report(error))setMessage(error instanceof Error ? error.message : '仓库或权限核验失败')
+        if(!report(error))setMessage(readFailureText(error,'仓库或权限核验失败'))
       }
     })
     return () => controller.abort()
@@ -220,7 +221,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
       }
     } catch (error) {
       if (gate.isCurrent(controller)) {
-        const detail = error instanceof Error ? error.message : '发起讨论失败'
+        const detail = writeFailureText(error,'发起讨论',!(error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false),'发起讨论失败')
         if (!(error instanceof Error&&'outcomeUnknown' in error&&error.outcomeUnknown===false)) {
           gate.markUnknown(controller)
           setUnknownMessage(detail)

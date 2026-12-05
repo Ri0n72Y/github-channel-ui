@@ -1,3 +1,4 @@
+import {readFailureText} from '../../shared/src/rate-limit-copy'
 import { repoIssuesApi } from '../../repo-issues/src/api'
 import { useRepositoryParticipation, type ParticipationApi } from '../../github-access/src/useRepositoryParticipation'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
@@ -35,7 +36,7 @@ export default function MembersPage({ api, issueApi=repoIssuesApi,narrowRead=fal
     const read=narrowRead&&api.getMembers?api.getMembers(owner,repo,controller.signal):api.getHome(owner,repo,branch,controller.signal)
     void read.then(result => {
       if (!controller.signal.aborted) {observe('home',result.repositoryAccess);setLoaded({scope,data:result})}
-    }).catch(e => { if (!controller.signal.aborted) {observe('home',undefined);setUnavailable(requestStatus(e)===409&&requestState(e)==='project_unavailable');if(!report(e))setError(e instanceof Error ? e.message : String(e))} })
+    }).catch(e => { if (!controller.signal.aborted) {observe('home',undefined);setUnavailable(requestStatus(e)===409&&requestState(e)==='project_unavailable');if(!report(e))setError(readFailureText(e,String(e)))} })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [api, owner, repo, branch, scope, revision, report, observe,narrowRead])

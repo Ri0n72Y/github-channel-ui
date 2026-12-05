@@ -1,3 +1,4 @@
+import {readRateLimitCopy,writeRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import { browserRequest,record,requestFailure,requestStatus,requestState,readRateLimitDetails,type RequestFailure,type RequestFn } from '../../shared/src/browser-http'
 import { createTopicPageApi } from '../../topic-page/src/service'
 import { createParticipationApi,parseReceipt,definitiveRejection,type ParticipationReceipt } from '../../topic-page/src/participation-service'
@@ -8,13 +9,11 @@ export type ActivityCreated={repository:CreationReceipt;association:{state:'read
 const proofValue=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=10000
 const keys=(p:Record<string,unknown>,fields:string[])=>Object.keys(p).length===fields.length&&Object.keys(p).every(k=>fields.includes(k))
 const unknown=()=>requestFailure('操作结果待确认，请核查原项目',502,{outcomeUnknown:true})
-export function creationFailureText(error:unknown):string{
+export function creationFailureText(error:unknown,subject:string|null='创建项目'):string{
   const message=error instanceof Error?error.message:'操作未完成'
   if(requestStatus(error)!==429)return message
-  const detail=error as RequestFailure,numeric=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,12}$/.test(v)
-  const seconds=Math.max(numeric(detail.retryAfter)?Number(detail.retryAfter):0,
-    numeric(detail.rateLimitReset)?Math.ceil(Number(detail.rateLimitReset)-Date.now()/1000):0)
-  return message+(seconds>0?' 请至少等待 '+seconds+' 秒后手动重试。':' 当前请求受限，请稍后手动重试。')
+  const detail=error as RequestFailure
+  return subject===null?readRateLimitCopy(detail):writeRateLimitCopy(subject,detail,detail.outcomeUnknown===true)
 }
 /** Session invalidation requires an explicit, status-consistent identity rejection. */
 export function activitySessionInvalidated(error:unknown):boolean{
