@@ -1,3 +1,4 @@
+import {readFailureText} from '../../shared/src/rate-limit-copy'
 import {useEffect,useRef,useState} from 'react'
 import {subscribeSessionChanged,emitSessionChanged} from '../../shared/src/session-change'
 import type {CreationUser,RepositoryCreateApi} from './service'
@@ -19,7 +20,7 @@ export function useCreationSession(api:RepositoryCreateApi,enabled=true,onInvali
     void api.getSession(abort.signal).then(user=>{
       if(!abort.signal.aborted){current.current=user;setState({checking:false,user,error:''})}
     }).catch(error=>{
-      if(!abort.signal.aborted){current.current=null;setState({checking:false,user:null,error:error instanceof Error?error.message:'登录状态检查失败'})}
+      if(!abort.signal.aborted){current.current=null;setState({checking:false,user:null,error:readFailureText(error,'登录状态检查失败')})}
     })
     return ()=>{abort.abort();current.current=null}
   },[api,enabled,revision])

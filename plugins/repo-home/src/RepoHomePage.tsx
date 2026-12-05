@@ -1,3 +1,4 @@
+import {readRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
 import {SettingsIcon,SettingsActionIcon,ArrowRightIcon} from '../../shared/src/Presentation'
 import {safeConfiguredImageUrl} from '../../shared/src/image-url.mjs'
@@ -140,8 +141,8 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const initializePath=admin&&['config_missing','profile_only'].includes(data?.venture?.state??'')?resourcePath(owner,repo,'config/venture'):null
   const retryHome=()=>{setPreferenceError('');setGeneration(n=>n+1)}
   const retryButton=<button type="button" onClick={retryHome}>重新读取</button>
-  function readFailure(detail:{error?:string;status?:number;retryAfter?:string}){
-    return detail.status===429?'GitHub API 已限流。'+(detail.retryAfter?'请至少等待 '+detail.retryAfter+' 秒后重试。':'请稍后重试。'):detail.error
+  function readFailure(detail:{error?:string;status?:number;retryAfter?:string;rateLimitReset?:string}){
+    return detail.status===429?readRateLimitCopy(detail):detail.error
   }
   function useDefaultBranch(){
     if(!data||data.readme.state!=='branch_missing'||!data.venture?.headSha||data.venture.state==='sync_branch_missing')return
@@ -157,7 +158,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
         {data.venture?.headSha&&data.branch!==data.repository.default_branch&&<button type="button" onClick={useDefaultBranch}>使用默认分支 {data.repository.default_branch} 阅读</button>} {retryButton}
         {preferenceError&&<p role="alert">{preferenceError}</p>}</div>
     }
-    if(data.readme.state==='error')return <div role="status"><p>暂时无法读取项目说明。{readFailure(data.readme)}</p>{retryButton}</div>
+    if(data.readme.state==='error')return <div role="status"><p>{data.readme.status===429?readFailure(data.readme):'暂时无法读取项目说明。'+(readFailure(data.readme)??'')}</p>{retryButton}</div>
     return typeof data.readme.content==='string'?<SafeMarkdown body={data.readme.content} article/>:null
   }
   return <section className={[styles.page,styles.homePage].join(' ')} data-lc-theme={theme}>
@@ -165,7 +166,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
       {showCreationReceipt&&creationReceipt&&(!creationReceiptShown||!data&&!homeLoading)&&<CreationReceipt receipt={creationReceipt} unavailable={!data&&!homeLoading} retry={()=>setGeneration(n=>n+1)}/>}
       {!data&&homeLoading&&<p role="status">正在读取项目…</p>}
       {!data&&accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setGeneration(n=>n+1)}/>}
-      {!data&&homeError&&<p role="alert">暂时无法打开此项目。 {homeFailure?.status===429&&<span>{readFailure(homeFailure)} </span>}<button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
+      {!data&&homeError&&<p role="alert">{homeFailure?.status===429?readFailure(homeFailure):'暂时无法打开此项目。'} <button type="button" onClick={()=>setGeneration(n=>n+1)}>重试</button>{sourceUrl&&<> <a href={sourceUrl} target="_blank" rel="noopener noreferrer">查看项目来源</a></>}</p>}
       {data&&!projectReady&&<>
         <div className={styles.titleCard+' '+styles.unopenedCard} ref={titleCard} data-title-layout={layout}>
           <TitleCover key={cover??''} url={cover}/>
@@ -184,7 +185,7 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
           <div className={styles.unopenedReading}>
             {data.venture?.state==='sync_branch_missing'&&<div role="alert"><p>{admin?`实际默认分支 ${data.venture.branch} 不存在。请在 GitHub 修正默认分支。`:'项目暂时无法完整显示，请联系项目管理者。'}</p>
               {sourceUrl&&<a href={admin?sourceUrl+'/settings':sourceUrl} target="_blank" rel="noopener noreferrer">{admin?'前往 GitHub 仓库设置':'查看 GitHub 仓库'}</a>} {retryButton}</div>}
-            {data.venture?.state==='error'&&<div role="status"><p>暂时无法核验项目互动状态。{readFailure(data.venture)}</p>{retryButton}</div>}
+            {data.venture?.state==='error'&&<div role="status"><p>{data.venture.status===429?readFailure(data.venture):'暂时无法核验项目互动状态。'+(readFailure(data.venture)??'')}</p>{retryButton}</div>}
             {data.venture&&['invalid_config','source_invalid','source_unlocked'].includes(data.venture.state)&&<p role="status">{admin?'项目互动设置需要修复。'+(readFailure(data.venture)??''):'项目暂时无法完整显示，请联系项目管理者。'}</p>}
             {data.readme.state==='ready'&&typeof data.readme.content==='string'?<details key={scope} className={styles.secondaryDetails} open={readmeOpen} onToggle={event=>setReadmeOpen(event.currentTarget.open)}>
               <summary>阅读完整项目介绍</summary>{readmeOpen&&<div className={styles.readingBody}>{readme()}</div>}

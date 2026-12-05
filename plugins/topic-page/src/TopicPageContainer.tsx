@@ -1,3 +1,4 @@
+import {readFailureText,writeFailureText} from '../../shared/src/rate-limit-copy'
 import ProfileFilesEditor from '../../repo-config/src/ProfileFilesEditor'
 import {useVentureWrites,anonymousVentureActor} from '../../shared/src/useVentureWrites'
 import type {AppSession} from '../../github-access/src/access'
@@ -172,7 +173,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
       if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
       setCapability({scope:capabilityScope,value})
-    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery){setConfigPermissionError(asError(error,'permission').message);if(requestState(error)==='actor_changed')emitSessionChanged()}}}
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery){setConfigPermissionError(readFailureText(error,asError(error,'permission').message));if(requestState(error)==='actor_changed')emitSessionChanged()}}}
     finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
   }
   useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>{capabilityAbort.current?.abort();capabilityAbort.current=null}},[capabilityScope])
@@ -356,7 +357,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     } catch(error) {
       if(!abort.signal.aborted) {
         const failure=asError(error,'config-write')
-        setConfigError(failure.message)
+        setConfigError(writeFailureText(failure,'保存活动设置',uncertainWriteResult(failure),failure.message))
         if(uncertainWriteResult(failure))setConfigUncertain(true)
         else try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setConfigUncertain(true)}
         if(!uncertainWriteResult(failure)&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))emitSessionChanged()
@@ -391,7 +392,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     } catch (error) {
       if (!controller.signal.aborted) setReport(prev => ({
         ...prev, checking: false, proof: '',
-        message: asError(error, 'permission').message +
+        message: readFailureText(error,asError(error, 'permission').message) +
           '。当前报告草稿已保留；可在 GitHub 手动创建 Issue。',
       }))
       if(!controller.signal.aborted&&requestState(error)==='actor_changed')emitSessionChanged()
@@ -443,7 +444,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
           ...prev, pending: false, uncertain: unknown,
           proof: unknown || [401,403,404,410].includes(failure.status??0) ? '' : prev.proof,
           proofDeadline: unknown || [401,403,404,410].includes(failure.status??0) ? 0 : prev.proofDeadline,
-          message: failure.message + (unknown ?
+          message: failure.status===429?writeFailureText(failure,'提交报告',unknown,failure.message)+(unknown?' 请在 GitHub 核查后，明确点击“已核查，允许再次提交”。':' 草稿已保留。'):failure.message + (unknown ?
             '。请在 GitHub 核查后，明确点击“已核查，允许再次提交”。' :
             '。草稿已保留，请修改或稍后重试。'),
         }))

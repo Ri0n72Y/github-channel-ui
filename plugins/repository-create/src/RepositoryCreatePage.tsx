@@ -66,7 +66,7 @@ function CreationEntry({api,fixture=false}:Props){
       if(c.signal.aborted)return
       if(value.configState!=='ready'||value.config?.topic!==activityRoute.topic||!value.repository.id||!Number.isSafeInteger(value.repository.id))throw Error('活动信息已变化，请返回活动重新进入')
       sourceCurrent.current=value;setSource(value)
-    }).catch(e=>{if(!c.signal.aborted)setSourceError(creationFailureText(e))})
+    }).catch(e=>{if(!c.signal.aborted)setSourceError(creationFailureText(e,null))})
     return ()=>{c.abort();sourceCurrent.current=null}
   },[api,activityKey,sourceRevision])
   useEffect(()=>{
@@ -228,7 +228,7 @@ function CreationEntry({api,fixture=false}:Props){
       setActivityResult({receipt,message:'项目已创建，暂未加入活动。请打开已创建项目或联系活动管理者核查。'})
       if(created.association.state!=='ready'){
         if(activitySessionInvalidated(created.association.failure)){session.refresh();return}
-        if(created.association.failure)setActivityResult({receipt,message:'项目已创建，暂未加入活动。'+creationFailureText(created.association.failure)+' 请打开已创建项目或联系活动管理者核查。'})
+        if(created.association.failure)setActivityResult({receipt,message:'项目已创建，暂未加入活动。'+creationFailureText(created.association.failure,'参与活动')+' 请打开已创建项目或联系活动管理者核查。'})
         return
       }
       if(!current())return
@@ -255,7 +255,7 @@ function CreationEntry({api,fixture=false}:Props){
             // all shared session consumers; the proven creation and other locks survive.
             session.refresh();return
           }
-          setActivityResult({receipt,message:'项目已创建，暂未加入活动。' +creationFailureText(e)+' 请打开已创建项目或联系活动管理者核查。'})
+          setActivityResult({receipt,message:'项目已创建，暂未加入活动。' +creationFailureText(e,'参与活动')+' 请打开已创建项目或联系活动管理者核查。'})
         }else setActivityResult({receipt,message:'项目已创建，暂时无法确认是否已加入活动，请返回活动核查原操作。'})
       }
     }catch(e){
@@ -313,7 +313,7 @@ function CreationEntry({api,fixture=false}:Props){
       if(initial&&definitiveVentureRejection(error)){
         try{clearWriteCheck(scope)}catch{message('开通核查记录无法更新，请核查原操作。');return}
       }
-      message(initial&&!definitiveVentureRejection(error)?'开通结果待核查，请勿重复提交。':'互动尚未开通。'+creationFailureText(error)+' 请在项目设置中核查。')
+      message(initial&&!definitiveVentureRejection(error)?'开通结果待核查，请勿重复提交。':'互动尚未开通。'+creationFailureText(error,'开通项目互动')+' 请在项目设置中核查。')
     }
   }
   function owns(scope:WriteCheckScope){

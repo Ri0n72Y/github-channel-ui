@@ -1,3 +1,4 @@
+import {readRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import {ArrowRightIcon,RefreshIcon} from '../../shared/src/Presentation'
 import { useEffect,useId,useRef,useState } from 'react'
 import { appSessionMessage,officialActionUrl,type AppSession } from './access'
@@ -33,7 +34,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false,is
     if(!current(c))return
     const state=requestState(e),status=requestStatus(e),v=e as PersonalProjectsFailure
     const message=e instanceof Error?e.message:'暂时无法读取个人项目'
-    const detail=message+(v?.retryAfter?'；请至少等待 '+v.retryAfter+' 秒后重试':v?.rateLimitReset?'；限流解除时间 '+new Date(Number(v.rateLimitReset)*1000).toLocaleString():'')
+    const detail=status===429?readRateLimitCopy(v):message
     setError(detail)
     if(listRequest&&([401,403,404].includes(status)||state.startsWith('account_installation_')||state==='actor_changed'||state==='identity_unverified')){
       const actor=verified.current?.actor??null

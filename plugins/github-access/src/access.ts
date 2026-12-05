@@ -1,3 +1,4 @@
+import {RATE_LIMIT_READ} from '../../shared/src/rate-limit-copy'
 import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
 import { subscribeSessionChanged } from '../../shared/src/session-change'
 
@@ -132,7 +133,8 @@ export function appSessionMessage(session:AppSession):string{
   if(!session.authenticated)return '请先登录 GitHub'
   if(session.installation==='not_installed')return '请先在个人 GitHub 账号安装 APP'
   if(session.installation==='suspended')return '个人 APP 安装已暂停，恢复后请重试。'
-  if(session.retryAfter)return '安装状态暂无法确认，请至少等待 '+session.retryAfter+' 秒后重试。'
+  // Session snapshots may outlive a relative Retry-After; do not present a stale countdown.
+  if(session.reason==='rate_limited'||session.retryAfter)return RATE_LIMIT_READ
   return '暂时无法确认个人 APP 安装状态，请重试。'
 }
 

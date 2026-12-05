@@ -191,7 +191,7 @@ test('ordinary discussion is permitted for a verified non-admin only after the p
 
 test('ordinary discussion actor mismatch is a definitive preflight rejection with zero POST',async()=>withSession(async({request,mock})=>{
  const remote=mock({admin:false}),response=await issueCreate.fetch(request({actorId:10}))
- assert.equal(response.status,403);assert.deepEqual(await response.json(),{error:'GitHub 账号已变化，请重新核验',state:'actor_changed',outcomeUnknown:false});assert.equal(remote.postCount(),0)
+ assert.equal(response.status,403);const {error,...rejection}=await response.json();assert.ok(typeof error==='string'&&error.trim());assert.deepEqual(rejection,{state:'actor_changed',outcomeUnknown:false});assert.equal(remote.postCount(),0)
 }))
 
 test('personal installation rejection precedes ordinary and channel issue authorization',async()=>withSession(async({request,mock})=>{

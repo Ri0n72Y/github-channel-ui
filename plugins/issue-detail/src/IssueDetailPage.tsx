@@ -1,3 +1,4 @@
+import {writeRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import {problemDetails,type ProblemDetails} from '../../shared/src/RequestProblem'
 import {useProjectReady} from '../../repo-home/src/ProjectGate'
 import { beginWriteCheck, clearWriteCheck, putWriteCheck, readWriteCheck, WRITE_CHECK_ERROR, type WriteCheckScope } from '../../shared/src/write-check'
@@ -383,7 +384,8 @@ export default function IssueDetailPage({ service,initialRead=false }: { service
       if(!active())return
       const unknown=uncertainWriteResult(error)
       if(unknown)setUnknownKinds(previous=>previous.includes(kind)?previous:[...previous,kind])
-      const notice:FormNotice={kind,tone:'error',message:asIssueError(error).message+(unknown
+      const detail=asIssueError(error)
+      const notice:FormNotice={kind,tone:'error',message:requestStatus(error)===429?writeRateLimitCopy(kind==='labour'?'登记劳动':'发表评论',detail,unknown):detail.message+(unknown
         ? '。提交状态未知，请先在 GitHub 检查，避免重复发表。'
         : '。提交未成功，请修正内容后重试。')}
       if(unknown)rememberTransaction(scope,kind,notice,true)

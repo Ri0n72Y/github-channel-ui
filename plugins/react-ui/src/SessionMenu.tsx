@@ -1,15 +1,16 @@
+import {RATE_LIMIT_READ,readFailureText} from '../../shared/src/rate-limit-copy'
 import {ChevronDownIcon} from '../../shared/src/Presentation'
 import { loginHref, readSessionPayload,parseAppSession,retainSessionSnapshot,appSessionMessage,type AppSession } from '../../github-access/src/access'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
-import { browserRequest, record, type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest, record, requestStatus, type RequestFn } from '../../shared/src/browser-http'
 import { emitSessionChanged, subscribeSessionChanged } from '../../shared/src/session-change'
 import styles from './SessionMenu.module.css'
 
 interface PublicUser { readonly login: string; readonly avatarUrl: string | null }
 type SessionState = { readonly state: 'loading' | 'anonymous' | 'authenticated' | 'error';
-  readonly user: PublicUser | null;readonly app?:AppSession }
+  readonly user: PublicUser | null;readonly app?:AppSession;readonly message?:string }
 const INITIAL:SessionState={state:'loading',user:null}
 
 function validPublicUser(value:unknown):PublicUser|null {
@@ -58,8 +59,8 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
     setSession(INITIAL)
     void readSessionPayload(abort.signal,request).then(decodeSession).then(next=>{
       if(!abort.signal.aborted){setSession(next);setAvatarFailed(false)}
-    }).catch(()=>{
-      if(!abort.signal.aborted)setSession({state:'error',user:null})
+    }).catch(error=>{
+      if(!abort.signal.aborted)setSession({state:'error',user:null,message:requestStatus(error)===429?readFailureText(error,RATE_LIMIT_READ):undefined})
     })
     return ()=>abort.abort()
   },[revision,request])
@@ -102,7 +103,7 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
         if(next.app.actionUrl)navigateToInstallation(next.app.actionUrl)
         else setActionError('暂时无法打开安装页面，请重试。')
       }else if(next.app.installation==='unknown'||next.app.installation==='suspended')setActionError(appSessionMessage(next.app))
-    }catch{if(!abort.signal.aborted){setSession({state:'error',user:null});setActionError('暂时无法确认当前账号，请重试。')}}
+    }catch(error){if(!abort.signal.aborted){setSession({state:'error',user:null,...(requestStatus(error)===429?{message:readFailureText(error,RATE_LIMIT_READ)}:{})});setActionError(requestStatus(error)===429?'':'暂时无法确认当前账号，请重试。')}}
     finally{if(retryRead.current===abort){retryRead.current=null;setRetrying(false)}}
   }
   const login=loginHref(validLoginReturnPath(pathname+search)==='/'?pathname:pathname+search)
@@ -135,7 +136,7 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
       <span className={styles.statusText} title="正在检查 GitHub 登录…">正在检查 GitHub 登录…</span>
     </span>}
     {session.state==='error'&&<span className={styles.status} role="alert">
-      <span className={styles.statusText} title="登录状态加载失败">登录状态加载失败</span>
+      <span className={styles.statusText} title={session.message??'登录状态加载失败'}>{session.message??'登录状态加载失败'}</span>
       <button type="button" className={styles.retry} aria-label="重试登录状态检查"
         onClick={emitSessionChanged}>重试</button>
     </span>}

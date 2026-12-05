@@ -1,3 +1,4 @@
+import {readRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import {RefreshIcon} from '../../shared/src/Presentation'
 import { useRef, type FormEvent, type RefObject, type ReactNode } from 'react'
 import {Link} from 'react-router'
@@ -64,7 +65,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
         {props.configAllowed||props.error||props.configPermissionError?<button type="button" aria-label="重新读取活动配置" title="重新读取活动配置" disabled={props.loading||props.configChecking||props.configPending} onClick={props.onRetry}><RefreshIcon/></button>:null}</div>
         {!props.configAllowed&&!props.loading&&!props.error&&(!props.authenticated?<a href={login}>登录 GitHub 后核验活动管理权限</a>:!props.appAllowed?<p role="status">{props.appMessage||'个人 APP 安装状态待确认。'}</p>:<button type="button" disabled={props.configChecking} onClick={props.onConfigCheck}>{props.configChecking?'正在核验活动管理权限…':'检查活动管理权限'}</button>)}
         {!props.configAllowed&&props.configPermissionError&&<p role="alert">{props.configPermissionError}</p>}
-        {props.loading&&<p role="status">读取中…</p>}{props.error&&<div role="alert"><p>{props.error.status===429?'读取次数暂时受限，请稍后重试。':props.error.status===403?'暂时无法访问活动设置。':props.error.status===404?'活动不存在或无法访问。':'暂时无法读取活动设置。'}</p><details><summary>查看错误详情</summary><p>{props.error.message}</p></details>{props.error.stage==='config'&&props.error.status===422&&<> <a href={'https://github.com/'+props.owner+'/'+props.repo} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a></>}</div>}{props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.configState==='missing'?'尚未设置':'已配置'}</p>}
+        {props.loading&&<p role="status">读取中…</p>}{props.error&&<div role="alert"><p>{props.error.status===429?readRateLimitCopy(props.error as {retryAfter?:string;rateLimitReset?:string}):props.error.status===403?'暂时无法访问活动设置。':props.error.status===404?'活动不存在或无法访问。':'暂时无法读取活动设置。'}</p><details><summary>查看错误详情</summary><p>{props.error.message}</p></details>{props.error.stage==='config'&&props.error.status===422&&<> <a href={'https://github.com/'+props.owner+'/'+props.repo} target="_blank" rel="noopener noreferrer">在 GitHub 检查配置</a></>}</div>}{props.configAllowed&&props.snapshot&&!props.loading&&<p>{props.snapshot.configState==='missing'?'尚未设置':'已配置'}</p>}
       </section>
       {props.configFileDirty&&<p role="status">请先保存或放弃详细介绍草稿。</p>}
       {editor}
@@ -95,10 +96,10 @@ export default function TopicPageView(props: TopicPageViewProps) {
         </div> :
         !props.loading && !props.error && !props.windowExhausted && !props.canLoadMore && !props.moreError && props.projects.length === 0 &&
         <div className={styles.empty}>暂无项目</div>}
-      {props.coverLimited&&<p role="alert" className={styles.errorText}>项目封面读取已达到 GitHub API 上限，已停止本轮封面读取。{!props.authenticated?<><a href={login}>请先登录 GitHub</a>，然后手动刷新项目。</>:'请稍后手动刷新项目。'}</p>}
+      {props.coverLimited&&<p role="alert" className={styles.errorText}>暂时无法加载项目封面。{!props.authenticated?<><a href={login}>请先登录 GitHub</a>，然后手动刷新项目。</>:'请稍后手动刷新项目。'}</p>}
       {props.projects.length > 0 && <TopicMasonry projects={props.projects}/>}
       {props.moreError && <div role="alert" className={styles.errorText}>
-        <p>{props.moreError.status===429?'读取次数暂时受限，请稍后重试。':'加载更多失败，已显示的项目可能不完整。'}</p><details><summary>查看错误详情</summary><p>{props.moreError.message}</p></details>
+        <p>{props.moreError.status===429?readRateLimitCopy(props.moreError as {retryAfter?:string;rateLimitReset?:string})+' 已显示的项目可能不完整。':'加载更多失败，已显示的项目可能不完整。'}</p><details><summary>查看错误详情</summary><p>{props.moreError.message}</p></details>
       </div>}
       {props.canLoadMore && <div className={styles.loadMore} ref={props.sentinelRef}>
         <button type="button" onClick={props.onLoadMore} disabled={props.loadingMore}>

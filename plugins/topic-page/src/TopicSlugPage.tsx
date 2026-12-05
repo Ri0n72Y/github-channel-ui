@@ -1,3 +1,4 @@
+import {readRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { loadInstalledTopicBatch, validTopicSlug } from './domain.mjs'
 import type { TopicPageApi, TopicPageError, TopicRepository } from './service'
@@ -142,7 +143,7 @@ export default function TopicSlugPage({ slug, api }: { slug: string; api: TopicP
         </p>}
       {state.projects.length > 0 && <TopicMasonry projects={state.projects}/>}
       {state.moreError && <p className={styles.errorText} role="alert">
-        加载更多失败：{state.moreError.message}
+        {state.moreError.status===429?readRateLimitCopy(state.moreError as {retryAfter?:string;rateLimitReset?:string})+' 已显示的项目可能不完整。':'加载更多失败：'+state.moreError.message+'。已显示的项目可能不完整。'}
       </p>}
       {state.cursor && <div className={styles.loadMore} ref={sentinelRef}>
         <button type="button" disabled={state.loadingMore}

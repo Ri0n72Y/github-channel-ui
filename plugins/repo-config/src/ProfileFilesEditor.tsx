@@ -1,3 +1,4 @@
+import {readFailureText,writeFailureText} from '../../shared/src/rate-limit-copy'
 import {useEffect,useRef,useState} from 'react'
 import {parseVentureDocument,prepareVentureProfilePatch,validVentureDescriptionChange,ventureImages,type VentureProfileFields} from '../../repo-home/src/venture-domain.mjs'
 import type {useVentureWrites} from '../../shared/src/useVentureWrites'
@@ -19,7 +20,7 @@ const kinds=['venture-config','venture-readme','venture-cover','venture-banner']
 const lock=(writes:Writes,kind:VentureWriteKind)=>{const record=writes.records[kind];return !!record&&record.state!=='confirmed'}
 const pathFor=(action:ProfileAction):ProfilePath=>action.action==='save_profile'?'venture.config.yaml':action.action==='save_readme'?'README.md':(action.slot+'.'+action.format) as ProfilePath
 const kindFor=(action:ProfileAction):VentureWriteKind=>action.action==='save_profile'?'venture-config':action.action==='save_readme'?'venture-readme':action.slot==='cover'?'venture-cover':'venture-banner'
-const errorText=(e:unknown)=>e instanceof Error?e.message:'资料文件请求失败'
+const errorText=(e:unknown)=>readFailureText(e,'资料文件请求失败')
 const sourceFor=(snapshot:ProfileSnapshot,path:string):ProfileFileState|undefined=>path==='venture.config.yaml'?snapshot.config:path==='README.md'?snapshot.readme:snapshot.images?.[path]
 const shaFor=(snapshot:ProfileSnapshot,path:string)=>{const source=sourceFor(snapshot,path);return source&&source.state!=='blocked'?source.sha:undefined}
 const draftBase=(snapshot:ProfileSnapshot,path:string):DraftBase=>({repositoryId:snapshot.repositoryId,branch:snapshot.branch,headSha:snapshot.headSha,fileSha:shaFor(snapshot,path)})
@@ -155,7 +156,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     if(!writes.persist(job,{state:'confirmed',source:'https://github.com/'+owner+'/'+repo,descriptionEvidence:evidence}))return
     setDescriptionReceipt({actor,repositoryId:evidence.repositoryId,value});await load(actor,'after_description',undefined,prior)
     if(writes.isCurrent(job))onSaved()
-   }catch(e){if(writes.isCurrent(job)){if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear('venture-description',job);setError(errorText(e));setEditor(old=>old?{...old,stale:true}:old)}}
+   }catch(e){if(writes.isCurrent(job)){if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear('venture-description',job);setError(writeFailureText(e,'保存项目介绍',!(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false),'资料文件请求失败'));setEditor(old=>old?{...old,stale:true}:old)}}
    finally{writes.finish(job)}
   }catch(e){if(actorRef.current===actor)setError(errorText(e))}
   finally{prepare.current=false;setPreparing(false)}
@@ -244,7 +245,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    }catch(e){
     if(writes.isCurrent(job)){
      if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear(kind,job)
-     report(errorText(e));setEditor(old=>old?{...old,stale:true}:old)
+     report(writeFailureText(e,imageSlot?'上传图片':'保存',!(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false),'资料文件请求失败'));setEditor(old=>old?{...old,stale:true}:old)
     }
    }finally{writes.finish(job);if(upload)job.controller.abort()}
   }catch(e){if(actorRef.current===actor)report(errorText(e))}
