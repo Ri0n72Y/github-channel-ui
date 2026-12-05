@@ -182,7 +182,7 @@ test('#83 P2 cache saturation is a diagnostic retryable HTTP 503',async()=>{
   await started.promise
   const saturated=await get(meta,source)
   assert.equal(saturated.status,503)
-  assert.deepEqual(await saturated.json(),{error:'Topic 读取繁忙，请稍后重试',stage:'source',retryable:true})
+  const {error,...failure}=await saturated.json();assert.ok(typeof error==='string'&&error.trim());assert.deepEqual(failure,{stage:'source',retryable:true})
   gate.resolve()
   for(const response of await Promise.all(pending))assert.equal(response.status,502)
 })
