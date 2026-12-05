@@ -3,7 +3,7 @@ import RepoAccessNotice from '../../github-access/src/RepoAccessNotice'
 import {requestState,requestStatus,requestFailure} from '../../shared/src/browser-http'
 import {loginHref,appSessionMessage} from '../../github-access/src/access'
 import {useEffect,useState} from 'react'
-import {subscribeSessionChanged,emitSessionChanged} from '../../shared/src/session-change'
+import {subscribeSessionChanged,emitSessionRefresh} from '../../shared/src/session-change'
 import {Link} from 'react-router'
 import {RepositoryLink} from '../../repo-issues/src/RepositoryLink'
 import type {ModuleSummary,RepoConfigApi} from './service'
@@ -24,7 +24,7 @@ export default function ModuleConfigPage({api,owner,repo,labourchain=false}:{api
   </nav>
   <header className={styles.header}><p className={styles.eyebrow}>{owner}/{repo}</p><h1>{labourchain?'劳动协作设置':'项目设置'}</h1></header>
   <section className={styles.panel} aria-labelledby="module-status-heading">
-    <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'项目功能'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={emitSessionChanged}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+    <div className={styles.panelHead}><h2 id="module-status-heading">{labourchain?'功能暂未开放':'项目功能'}</h2><button type="button" className={styles.iconAction} aria-label={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} title={labourchain?'重新读取劳动协作状态':'重新读取模块状态'} disabled={!summary&&!error} onClick={emitSessionRefresh}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
     {error&&<><p role="alert">{errorStatus===429?RATE_LIMIT_READ:recovery==='login'?'请登录 GitHub 查看设置。':errorStatus===403?'暂时无法确认管理权限。':errorStatus===404?'项目不存在或无法访问。':'暂时无法读取项目设置。'}</p><details className={styles.secondaryDetails}><summary>查看错误详情</summary><p>{error}</p></details>{recovery==='login'?<a href={loginHref(base+'/config'+(labourchain?'/labourchain':''))}>登录 GitHub 后重新核验</a>:recovery==='access'?<RepoAccessNotice owner={owner} repo={repo} reason="repo_access_required" onRetry={()=>setRevision(n=>n+1)}/>:recovery==='external'?<a href={'https://github.com/'+owner+'/'+repo} target="_blank" rel="noreferrer">在 GitHub 检查仓库授权</a>:null}</>}{!summary&&!error&&<p role="status">正在读取模块状态…</p>}
     {summary&&summary.repositoryAccess!=='installed'&&<p role="status">尚未确认仓库访问授权，模块状态仅供参考。</p>}
     {summary?.modules.venture.state==='sync_branch_missing'&&<p role="alert">实际默认分支 {summary.branch} 不存在。请 <a href={'https://github.com/'+owner+'/'+repo+'/settings'} target="_blank" rel="noreferrer">在 GitHub 核实并修正默认分支</a>，然后重新读取。</p>}

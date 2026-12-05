@@ -5,7 +5,7 @@ import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { browserRequest, record, requestStatus, type RequestFn } from '../../shared/src/browser-http'
-import { emitSessionChanged, subscribeSessionChanged } from '../../shared/src/session-change'
+import { emitSessionChanged, emitSessionRefresh, subscribeSessionChanged } from '../../shared/src/session-change'
 import styles from './SessionMenu.module.css'
 
 interface PublicUser { readonly login: string; readonly avatarUrl: string | null }
@@ -88,7 +88,7 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
   function retrySession(){
     const limited=sessionReadLimit(request)
     if(limited){setSession(old=>({...old,message:readFailureText(limited,RATE_LIMIT_READ)}));return}
-    emitSessionChanged()
+    emitSessionRefresh()
   }
   async function retryInstallation(){
     if(session.state!=='authenticated'||!session.app||!session.user||retryRead.current||pending)return
@@ -98,7 +98,7 @@ export default function SessionMenu({request=browserRequest,navigateToInstallati
     const abort=new AbortController();retryRead.current=abort;activeRead.current?.abort()
     setRetrying(true);setActionError('')
     ownRetry.current=true
-    try{emitSessionChanged()}finally{ownRetry.current=false}
+    try{emitSessionRefresh()}finally{ownRetry.current=false}
     try{
       const next=decodeSession(await readSessionPayload(abort.signal,request))
       if(abort.signal.aborted||retryRead.current!==abort)return

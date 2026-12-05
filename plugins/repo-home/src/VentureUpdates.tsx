@@ -11,6 +11,7 @@ import VentureComposerMedia from './VentureComposerMedia'
 import type {RepoFeedPage,VentureUpdate} from './service'
 import {beginWriteCheck,readWriteCheck,putWriteCheck,clearWriteCheck,ventureDeletionRecords,stableActor,writeCheckKey,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope} from '../../shared/src/write-check'
 import {requestStatus,requestState} from '../../shared/src/browser-http'
+import {recheckSessionAfterRejection} from '../../shared/src/session-change'
 import styles from './RepoHome.module.css'
 const kinds=['venture-update'] as const
 type EditDraft={actor:number;owner:string;repo:string;issue:number;original:VentureUpdate;body:string}
@@ -174,7 +175,7 @@ export default function VentureUpdates({owner,repo,repositoryId,recoveryActor,ap
      const definitive=definitiveVentureRejection(e)
      if(definitive)try{clearWriteCheck(scope);updateEditLedger(original.id,null)}catch{setEditLedger(old=>({...old,error:WRITE_CHECK_ERROR}))}
      setEditProblem(writeProblem('编辑动态',problemDetails(e),!definitive))
-     if(definitive&&([401,403].includes(requestStatus(e))||requestState(e).startsWith('account_installation_')))writes.refresh()
+     if(definitive&&([401,403].includes(requestStatus(e))||requestState(e).startsWith('account_installation_')))recheckSessionAfterRejection(e)
    }finally{if(editFlight.current===abort){editFlight.current=null;setEditPending(false)}if(mutation.current===abort)mutation.current=null}
  }
  async function removeUpdate(item:VentureUpdate){
@@ -207,7 +208,7 @@ export default function VentureUpdates({owner,repo,repositoryId,recoveryActor,ap
      const definitive=definitiveVentureRejection(e)
      if(definitive)try{clearWriteCheck(scope)}catch{setDeleteLedgerError(true)}
      setDeleteProblem(writeProblem('删除动态',problemDetails(e),!definitive))
-     if(definitive&&([401,403].includes(requestStatus(e))||requestState(e).startsWith('account_installation_')))writes.refresh()
+     if(definitive&&([401,403].includes(requestStatus(e))||requestState(e).startsWith('account_installation_')))recheckSessionAfterRejection(e)
    }finally{
      if(editFlight.current===abort){editFlight.current=null;setEditPending(false);setDeleteRevision(n=>n+1)}
      if(mutation.current===abort)mutation.current=null

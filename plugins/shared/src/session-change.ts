@@ -1,8 +1,21 @@
-const CHANGE = 'labourchain:session-change'
+import {requestState,requestStatus} from './browser-http'
 
-/** @summary Notify mounted pages to re-check authorization after a local logout. */
+const CHANGE = 'labourchain:session-change'
+const REFRESH = 'refresh'
+
+/** Notify mounted pages of actual session invalidation (including confirmed logout). */
 export function emitSessionChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(CHANGE))
+}
+/** Ordinary revalidation notifies the same consumers without starting a new session epoch. */
+export function emitSessionRefresh():void{
+  if(typeof window!=='undefined')window.dispatchEvent(new window.CustomEvent(CHANGE,{detail:REFRESH}))
+}
+/** Existing rejection-driven rechecks advance the epoch only on an actual identity rejection. */
+export function recheckSessionAfterRejection(error:unknown):void{
+  const status=requestStatus(error)
+  if(status===401||status===403&&requestState(error)==='actor_changed')emitSessionChanged()
+  else emitSessionRefresh()
 }
 export function subscribeSessionChanged(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
@@ -27,7 +40,7 @@ export function currentSessionGeneration():number{
     const current={id:++generationSequence}
     const advance=()=>{current.id=++generationSequence}
     // Advance before ordinary subscribers re-read, including on BFCache restoration.
-    window.addEventListener(CHANGE,advance,true)
+    window.addEventListener(CHANGE,event=>{if((event as CustomEvent).detail!==REFRESH)advance()},true)
     window.addEventListener('pageshow',event=>{if(event.persisted)advance()},true)
     generations.set(window,current);entry=current
   }

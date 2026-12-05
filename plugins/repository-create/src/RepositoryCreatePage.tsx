@@ -8,6 +8,7 @@ import {creationPath,validCreationName,validDescription,DESCRIPTION_LIMIT,parseC
 import {definitiveCreationRejection,type CreationUser,type RepositoryCreateApi} from './service'
 import type {CreationReceipt} from './domain.mjs'
 import {useCreationSession} from './useCreationSession'
+import {recheckSessionAfterRejection} from '../../shared/src/session-change'
 import {displayBranchKey} from '../../repo-home/src/service'
 import {parseTopicCreationPath,resourcePath} from '../../repo-issues/src/target.mjs'
 import {readmeFields} from '../../topic-page/src/domain.mjs'
@@ -188,8 +189,8 @@ function CreationEntry({api,fixture=false}:Props){
       const message=creationFailureText(failure)
       if(state==='name_conflict'){setNameError(message);nameRef.current?.focus()}
       else{
-        if(definitive&&status!==429&&state.startsWith('account_installation_')&&[401,403].includes(status))session.refresh()
-        else if(definitive&&(status===401||status===403)){session.refresh();setPermissionBlocked(true)}
+        if(definitive&&status!==429&&state.startsWith('account_installation_')&&[401,403].includes(status))recheckSessionAfterRejection(failure)
+        else if(definitive&&(status===401||status===403)){recheckSessionAfterRejection(failure);setPermissionBlocked(true)}
         setError(definitive?message:'创建结果尚未确认，请先在 GitHub 核查目标仓库。')
       }
     }finally{
@@ -220,14 +221,14 @@ function CreationEntry({api,fixture=false}:Props){
       catch{
         setUnsavedReceipt(receipt)
         setActivityResult({receipt,message:'项目已创建；核查记录保存失败，尚未发送参与请求。'})
-        if(created.association.state==='not_ready'&&activitySessionInvalidated(created.association.failure))session.refresh()
+        if(created.association.state==='not_ready'&&activitySessionInvalidated(created.association.failure))recheckSessionAfterRejection(created.association.failure)
         return
       }
       loadRecords(user)
       if(!fixture){try{localStorage.setItem(displayBranchKey(user.login,name),receipt.default_branch)}catch{}}
       setActivityResult({receipt,message:'项目已创建，暂未加入活动。请打开已创建项目或联系活动管理者核查。'})
       if(created.association.state!=='ready'){
-        if(activitySessionInvalidated(created.association.failure)){session.refresh();return}
+        if(activitySessionInvalidated(created.association.failure)){recheckSessionAfterRejection(created.association.failure);return}
         if(created.association.failure)setActivityResult({receipt,message:'项目已创建，暂未加入活动。'+creationFailureText(created.association.failure,'参与活动')+' 请打开已创建项目或联系活动管理者核查。'})
         return
       }
@@ -253,7 +254,7 @@ function CreationEntry({api,fixture=false}:Props){
           if(activitySessionInvalidated(e)){
             // The server has definitively rejected this association. Invalidate
             // all shared session consumers; the proven creation and other locks survive.
-            session.refresh();return
+            recheckSessionAfterRejection(e);return
           }
           setActivityResult({receipt,message:'项目已创建，暂未加入活动。' +creationFailureText(e,'参与活动')+' 请打开已创建项目或联系活动管理者核查。'})
         }else setActivityResult({receipt,message:'项目已创建，暂时无法确认是否已加入活动，请返回活动核查原操作。'})
@@ -268,7 +269,7 @@ function CreationEntry({api,fixture=false}:Props){
       const state=requestState(e),definitive=!started||definitiveCreationRejection(e)
       if(definitive&&state==='name_conflict'){setNameError(creationFailureText(e));nameRef.current?.focus()}
       else setError(definitive?creationFailureText(e):'创建结果尚未确认，请先核查目标仓库。')
-      if(activitySessionInvalidated(e))session.refresh()
+      if(activitySessionInvalidated(e))recheckSessionAfterRejection(e)
     }finally{if(flight.current===abort){flight.current=null;setPending(false);setPhase('')}}
   }
   async function initializeActivity(user:CreationUser,receipt:CreationReceipt,signal:AbortSignal,current:()=>boolean){

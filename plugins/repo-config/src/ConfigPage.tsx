@@ -11,6 +11,7 @@ import {loginHref} from '../../github-access/src/access'
 import {parseVentureConfig,validVentureDescriptionChange,type VentureConfig} from '../../repo-home/src/venture-domain.mjs'
 import {readSettingsDraft,prepareSettingsDraft,draftChannels,draftImages,changedSettings,type VentureSettingsDraft} from './venture-settings-draft'
 import {useVentureWrites} from '../../shared/src/useVentureWrites'
+import {recheckSessionAfterRejection} from '../../shared/src/session-change'
 import type {VentureWriteKind,WriteCheck} from '../../shared/src/write-check'
 import {definitiveVentureRejection,ventureContext,type ConfigActionResult,type ConfigSnapshot,type RepoConfigApi} from './service'
 import styles from './ConfigPage.module.css'
@@ -145,7 +146,7 @@ export default function ConfigPage({api,owner,repo,helpHref,fixture=false}:{api:
       else if(next.state!=='operation_not_found')throw Error('原操作核查结果无效')
       // An absent result remains pending; only the installed flow may explicitly unlock.
       setResult(next)
-    }catch(e){if(writes.isCurrent(job)){showReadFailure(e,'核查原操作');if(requestState(e)==='actor_changed')writes.refresh()}}
+    }catch(e){if(writes.isCurrent(job)){showReadFailure(e,'核查原操作');if(requestState(e)==='actor_changed')recheckSessionAfterRejection(e)}}
     finally{writes.finish(job)}
   }
   const canCheckReady=!!api.checkOriginalInitialization&&!blocked&&!initIdentityMismatch&&!!snapshot&&['ready','sync_pending'].includes(snapshot.state)&&init?.state==='pending'&&!!init.repositoryId&&!!init.operation&&originalBranch===context?.branch

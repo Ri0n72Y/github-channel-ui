@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import {subscribeSessionChanged,emitSessionChanged} from './session-change'
+import {subscribeSessionChanged,emitSessionRefresh} from './session-change'
 import {readWriteCheck,putWriteCheck,clearWriteCheck,assertVentureFileConflicts,stableActor,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope,type VentureWriteKind} from './write-check'
 import {appSessionMessage,type AppSession} from '../../github-access/src/access'
 const anonymous:AppSession={authenticated:false,actor:null,installation:'unknown'}
@@ -82,5 +82,5 @@ export function useVentureWrites(getActor:(signal:AbortSignal)=>Promise<AppSessi
   }
   function finish(job:Job){if(flight.current===job){flight.current=null;setPending(false)}}
   const canUseApp=app.authenticated&&app.installation==='installed'&&actor!==null&&!checking
-  return {actor,actorAvatarUrl:!checking&&actor!==null&&app.actor===actor?app.avatarUrl:undefined,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionChanged,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
+  return {actor,actorAvatarUrl:!checking&&actor!==null&&app.actor===actor?app.avatarUrl:undefined,authenticated:app.authenticated,canUseApp,sessionMessage:appSessionMessage(app),checking,revision,records,error,pending,ready:canUseApp&&!error,refresh:emitSessionRefresh,begin,beginInitializationCheck,isCurrent,persist,clear,finish}
 }

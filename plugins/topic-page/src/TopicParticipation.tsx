@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { topicCreationPath, resourcePath } from '../../repo-issues/src/target.mjs'
 import { useEffect,useRef,useState } from 'react'
 import { loginHref,officialActionUrl,appSessionMessage,type AppSession } from '../../github-access/src/access'
-import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,emitSessionRefresh,recheckSessionAfterRejection } from '../../shared/src/session-change'
 import { beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,writeCheckKey,topicParticipationScopes,stableActor,WRITE_CHECK_ERROR,type WriteCheck,type WriteCheckScope } from '../../shared/src/write-check'
 import { createWriteGate } from '../../shared/src/write-gate.mjs'
 import { requestState } from '../../shared/src/browser-http'
@@ -121,7 +121,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
     const intent=readIntent(path,snapshot)
     if(intent&&!openRef.current){
       returnIntent.current=intent;openRef.current=true;setOpen(true)
-      emitSessionChanged();setRevision(n=>n+1)
+      emitSessionRefresh();setRevision(n=>n+1)
     }
   },[valid,snapshot,path])
   useEffect(()=>subscribeSessionChanged(()=>{
@@ -153,7 +153,7 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
     const value=e as ParticipationError
     setMessage(action?writeFailureText(e,action,false,errorText(e)):readFailureText(e,errorText(e)))
     if(value?.actionUrl&&requestState(e)==='target_authorization_required')setActionUrl(value.actionUrl)
-    if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_')){suppressCandidates.current=true;emitSessionChanged()}
+    if(requestState(e)==='actor_changed'||requestState(e).startsWith('account_installation_')){suppressCandidates.current=true;recheckSessionAfterRejection(e)}
   }
   function recordsFor(actor:number){
     const scopes=topicParticipationScopes(owner,repo,actor,!!api.fixture,sourceRef.current?.repository.id)
@@ -422,9 +422,9 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
           <div className={styles.errorActions}><button type="button" disabled={busy} onClick={()=>void check(original)}>核查原参与结果</button>
           {checkedAbsent&&<button type="button" disabled={busy||!installed||!!api.myProject&&!sourceMatches(original.scope)} onClick={acknowledge}>{api.myProject?'已人工核查，重新确认原项目':'已人工核查，重新选择并确认'}</button>}
           {!api.myProject&&installed&&valid&&<button type="button" disabled={busy||storageFailed} onClick={()=>void chooseOther()}>选择其他项目</button>}</div>
-        </>:!session?<>{!busy&&<button type="button" onClick={()=>emitSessionChanged()}>重新核验</button>}</>
+        </>:!session?<>{!busy&&<button type="button" onClick={()=>emitSessionRefresh()}>重新核验</button>}</>
         :!session.authenticated?<><p>登录 GitHub 后选择你的项目。</p><a href={loginHref(path)} onClick={e=>{if(api.fixture){e.preventDefault();setMessage('Fixture：登录导航未执行')}else remember(null)}}>登录 GitHub</a></>
-        :!installed?<><p>{appSessionMessage(session)}</p><button type="button" disabled={busy} onClick={()=>{installIntent.current=session.installation==='not_installed'&&stableActor(actor)?actor:null;emitSessionChanged()}}>{session.installation==='not_installed'?'核验并安装 APP':'重新核验'}</button></>
+        :!installed?<><p>{appSessionMessage(session)}</p><button type="button" disabled={busy} onClick={()=>{installIntent.current=session.installation==='not_installed'&&stableActor(actor)?actor:null;emitSessionRefresh()}}>{session.installation==='not_installed'?'核验并安装 APP':'重新核验'}</button></>
         :preview?<><p>活动：{readmeFields(snapshot?.readme??'').title}</p><p>项目：{preview.target.full_name}</p>
           <p>将此项目加入活动。若项目主题同时被修改，可能覆盖同期修改。</p>
           <p>{snapshot?.config?.whitelist?'已满足活动登记条件。':''}加入后，公开项目列表可能需要一些时间更新。</p>

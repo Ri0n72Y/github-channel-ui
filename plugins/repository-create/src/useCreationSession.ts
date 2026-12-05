@@ -1,6 +1,6 @@
 import {readFailureText} from '../../shared/src/rate-limit-copy'
 import {useEffect,useRef,useState} from 'react'
-import {subscribeSessionChanged,emitSessionChanged} from '../../shared/src/session-change'
+import {subscribeSessionChanged,emitSessionRefresh} from '../../shared/src/session-change'
 import type {CreationUser,RepositoryCreateApi} from './service'
 export function useCreationSession(api:RepositoryCreateApi,enabled=true,onInvalidate?:()=>void){
   const [state,setState]=useState<{checking:boolean;user:CreationUser|null;error:string}>({checking:enabled,user:null,error:''})
@@ -24,5 +24,5 @@ export function useCreationSession(api:RepositoryCreateApi,enabled=true,onInvali
     })
     return ()=>{abort.abort();current.current=null}
   },[api,enabled,revision])
-  return {...state,current,refresh:emitSessionChanged}
+  return {...state,current,refresh:emitSessionRefresh}
 }

@@ -2,7 +2,7 @@ import {readRateLimitCopy} from '../../shared/src/rate-limit-copy'
 import {ArrowRightIcon,RefreshIcon} from '../../shared/src/Presentation'
 import { useEffect,useId,useRef,useState } from 'react'
 import { appSessionMessage,officialActionUrl,type AppSession } from './access'
-import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,emitSessionRefresh,recheckSessionAfterRejection } from '../../shared/src/session-change'
 import { requestState,requestStatus } from '../../shared/src/browser-http'
 import { resourcePath } from '../../repo-issues/src/target.mjs'
 import { RepositoryLink } from '../../repo-issues/src/RepositoryLink'
@@ -41,7 +41,7 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false,is
       clearList();setBlocked(true);verified.current=null
       // Revalidate shared Header state, but never loop the failed list request.
       suppressList.current={actor,message:detail}
-      emitSessionChanged()
+      recheckSessionAfterRejection(e)
     }
   }
   async function readPage(c:AbortController,actor:number,next:number){
@@ -85,12 +85,12 @@ export default function MyProjectsList({api=personalProjectsApi,fixture=false,is
   return <section className={styles.panel} aria-labelledby={heading}>
     <header className={styles.heading}><h2 id={heading}>我的项目</h2>
       {installed&&!blocked&&<span>{items.length} 个已加载项目</span>}
-      <button type="button" aria-label="刷新我的项目" title="刷新我的项目" onClick={()=>{suppressList.current=null;emitSessionChanged()}}><RefreshIcon/></button>
+      <button type="button" aria-label="刷新我的项目" title="刷新我的项目" onClick={()=>{suppressList.current=null;emitSessionRefresh()}}><RefreshIcon/></button>
     </header>
     {busy&&<p role="status">正在核验并读取项目…</p>}
     {error&&<p role="alert">{error}{items.length>0?'；已加载列表可能不完整。':''}</p>}
     {!installed?<><p>{appSessionMessage(session)}</p>{session.installation==='not_installed'&&session.actor!==null&&
-      <button type="button" disabled={busy} onClick={()=>{installIntent.current=session.actor;emitSessionChanged()}}>核验并安装 APP</button>}</>:
+      <button type="button" disabled={busy} onClick={()=>{installIntent.current=session.actor;emitSessionRefresh()}}>核验并安装 APP</button>}</>:
       !blocked&&<>
         <label className={styles.search}>在已加载项目中查找<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
         <ul className={styles.list}>{visible.map(p=>{
