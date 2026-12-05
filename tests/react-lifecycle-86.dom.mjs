@@ -3990,7 +3990,7 @@ test('project home exposes actual default branch failure independently of README
   assert.equal(localStorage.getItem(key),'main');assert.match(app.host.textContent,/暂无项目说明/)
   assert.equal(calls.at(-1).searchParams.get('branch'),'main')
   mode='failure';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.ok(app.host.querySelector('[role="alert"]'))
+  assert.ok(buttonWith(app.host,'重新读取')?.closest('[role="status"]'))
   assert.doesNotMatch(app.host.textContent,/分支 main 不存在/)
   mode='display_missing';const before=calls.length,clock=Date.now
   await act(async()=>buttonWith(app.host,'重新读取').click());await flush();assert.equal(calls.length,before,'known rate limit must stop premature read')
