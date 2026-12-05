@@ -14,7 +14,7 @@ import { parseGitHubRepositoryUrl, channelCreateSearch, resourcePath } from '../
 import { useLocation, useNavigate } from 'react-router'
 import { publicationChannelMessage, type PublicationReceipt } from '../../repo-issues/src/publication-receipt'
 import { requestStatus,requestState } from '../../shared/src/browser-http'
-import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,emitSessionRefresh,recheckSessionAfterRejection } from '../../shared/src/session-change'
 import {beginWriteCheck,clearWriteCheck,putWriteCheck,readWriteCheck,type WriteCheck,type WriteCheckScope} from '../../shared/src/write-check'
 import { useWriteGate } from '../../shared/src/useWriteGate'
 import styles from './RepoIssueCreatePage.module.css'
@@ -230,7 +230,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
           setMessage(detail)
           if(channel&&error instanceof Error&&'activeIssue' in error&&typeof error.activeIssue==='number'&&Number.isSafeInteger(error.activeIssue)&&error.activeIssue>0)setActiveIssue(error.activeIssue)
           if(channel){setChannelContext(null);authorizationReady.current=null}
-          if(requestState(error).startsWith('account_installation_')){emitSessionChanged()}
+          if(requestState(error).startsWith('account_installation_')){recheckSessionAfterRejection(error)}
           else if([401,403].includes(requestStatus(error))){
             hideActor();ledgerScope.current=null
             authorizationReady.current=null;setVerified(null);setVerifiedScope(null)
@@ -262,7 +262,7 @@ export default function RepoIssueCreatePage({ owner, repo, api = repoIssuesApi,f
     {status === 'checking' && <p role="status">正在检查发布权限…</p>}
     {accessReason&&<RepoAccessNotice owner={owner} repo={repo} reason={accessReason} onRetry={()=>setRevision(n=>n+1)}/>}
     {status === 'error' && !accessReason && <p role="alert">{message}
-      <button type="button" onClick={emitSessionChanged}>重新核验</button></p>}
+      <button type="button" onClick={emitSessionRefresh}>重新核验</button></p>}
     {status === 'anonymous' && <p>{message&&<span role="alert">{message}。 </span>}登录 GitHub 后发起讨论。
       <a href={login}>登录 GitHub</a></p>}
     {actorVisible&&(unknown||ledger?.state==='pending'&&!pending) && <section className={styles.warning} role="alert">

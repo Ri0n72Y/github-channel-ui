@@ -13,7 +13,7 @@ import TopicPageView from './TopicPageView'
 import {useTopicCovers} from './useTopicCovers'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import {retainSessionSnapshot} from '../../github-access/src/access'
-import { subscribeSessionChanged,emitSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,recheckSessionAfterRejection } from '../../shared/src/session-change'
 
 type Cursor = { readonly page: number; readonly offset: number }
 type ReadState = {
@@ -173,7 +173,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
       if(abort.signal.aborted||activeCapabilityScope.current!==capabilityScope)return
       if(value.target.toLowerCase()!==(owner+'/'+repo).toLowerCase()||value.branch!==snapshot.defaultBranch||value.headSha!==snapshot.headSha||value.fileSha!==snapshot.configSha||value.canSave!==true)throw Error('Topic 配置或默认分支已变化，请重新读取后核验。')
       setCapability({scope:capabilityScope,value})
-    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery){setConfigPermissionError(readFailureText(error,asError(error,'permission').message));if(requestState(error)==='actor_changed')emitSessionChanged()}}}
+    }catch(error){if(!abort.signal.aborted&&activeCapabilityScope.current===capabilityScope){if(!discovery){setConfigPermissionError(readFailureText(error,asError(error,'permission').message));if(requestState(error)==='actor_changed')recheckSessionAfterRejection(error)}}}
     finally{if(capabilityAbort.current===abort){capabilityAbort.current=null;setCheckingCapability(false)}}
   }
   useEffect(()=>{setCapability(null);setCheckingCapability(false);return ()=>{capabilityAbort.current?.abort();capabilityAbort.current=null}},[capabilityScope])
@@ -360,7 +360,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         setConfigError(writeFailureText(failure,'保存活动设置',uncertainWriteResult(failure),failure.message))
         if(uncertainWriteResult(failure))setConfigUncertain(true)
         else try{clearWriteCheck(configScope)}catch{setLedgerError(prev=>({...prev,config:WRITE_CHECK_ERROR}));setConfigUncertain(true)}
-        if(!uncertainWriteResult(failure)&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))emitSessionChanged()
+        if(!uncertainWriteResult(failure)&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))recheckSessionAfterRejection(failure)
         else if([401,403,404,409].includes(failure.status??0)){setCapability(null);setConfigPermissionError(failure.message)}
       }
     } finally {
@@ -395,7 +395,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
         message: readFailureText(error,asError(error, 'permission').message) +
           '。当前报告草稿已保留；可在 GitHub 手动创建 Issue。',
       }))
-      if(!controller.signal.aborted&&requestState(error)==='actor_changed')emitSessionChanged()
+      if(!controller.signal.aborted&&requestState(error)==='actor_changed')recheckSessionAfterRejection(error)
     }
   }
   function openReport() {
@@ -448,7 +448,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
             '。请在 GitHub 核查后，明确点击“已核查，允许再次提交”。' :
             '。草稿已保留，请修改或稍后重试。'),
         }))
-        if(!unknown&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))emitSessionChanged()
+        if(!unknown&&(requestState(failure).startsWith('account_installation_')||requestState(failure)==='actor_changed'))recheckSessionAfterRejection(failure)
       }
     } finally {
       if (writeAbort.current === controller) writeAbort.current = null

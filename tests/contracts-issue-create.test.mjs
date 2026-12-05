@@ -17,7 +17,7 @@ const target = (owner = 'sample', name = 'repo') => ({
 })
 const install = owner => ({ id: 77, account: { login: owner }, suspended_at: null })
 
-function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true,admin=true, appIssues='write', config='valid', source={},active=false,competing=false, label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201,personalStatus=200 } = {}) {
+function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=true,admin=true, appIssues='write', config='valid', source={},active=false,competing=false, label='valid', resultLabels=[{name:'channel:ideas'}], createStatus=201,personalStatus=200,probeResponse,memberResponse,createResponse } = {}) {
   const calls = []
   let created=null
   const fetcher = observeHttp(async (url, opts = {}) => {
@@ -29,6 +29,7 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
       return mockResponse(200, path === '/repos/sample/repo' ? target() : target('other'))
     }
     if (path === '/repos/sample/repo/installation' || path === '/repos/other/repo/installation') {
+      if(probeResponse)return probeResponse()
       if (probe === 'removed') return mockResponse(404, { message: 'not installed' })
       if (probe === 'forbidden') return mockResponse(403, { message: 'forbidden' })
       if (probe === 'limited') return mockResponse(429, { message: 'rate limit' })
@@ -36,6 +37,7 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
         suspended_at: probe === 'suspended' ? '2026-11-22T00:00:00Z' : null })
     }
     if (path === '/user/installations/77/repositories') {
+      if(memberResponse)return memberResponse()
       if (member === 'forbidden') return mockResponse(403, { message: 'forbidden' })
       if (member === 'limited') return Response.json(
         { message: 'API rate limit exceeded' },
@@ -62,6 +64,7 @@ function fakeGitHub({ probe = 'ok', member = 'ok', privateRepo = false, push=tru
     if(path==='/repos/sample/repo/issues'&&method==='GET')return mockResponse(200,[...(active?[activity()]:[]),...(created?[created]:[]),...(created&&competing?[activity(43)]:[])])
     if(path==='/repos/sample/repo/issues/42'&&method==='GET')return mockResponse(created?200:404,created||{})
     if (path === '/repos/sample/repo/issues' && method === 'POST') {
+      if(createResponse)return createResponse()
       const body=JSON.parse(opts.body)
       created={...activity(42),title:body.title,labels:body.labels?resultLabels:[]}
       return mockResponse(createStatus, created)
@@ -201,3 +204,28 @@ test('personal installation rejection precedes ordinary and channel issue author
   assert.deepEqual(github.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/operator/installation']])
  }
 }))
+
+test('Issue creation preserves upstream throttling hints through preflight and explicit rejection without replay',async()=>
+ withSession(async({request,mock})=>{
+  const reset=String(Math.floor(Date.now()/1000)+120)
+  const cases=[
+   [429,{message:'Too many requests'},{'Retry-After':'17'},429,'17',null],
+   [403,{message:'API rate limit exceeded'},{'X-RateLimit-Remaining':'0','X-RateLimit-Reset':reset},429,null,reset],
+   [403,{message:'You have exceeded a secondary rate limit.'},{'X-RateLimit-Remaining':'100','X-RateLimit-Reset':reset,'Retry-After':'23'},429,'23',null],
+   [403,{message:'You have exceeded a secondary rate limit.'},{'Retry-After':'invalid'},429,null,null],
+   [403,{message:'Resource not accessible by integration'},{'X-RateLimit-Remaining':'100','X-RateLimit-Reset':reset},403,null,null]
+  ]
+  // Drive the real writeContext and its endpoint wrapper; a failed preflight never reaches POST.
+  for(const [code,body,headers,status,retry,expectedReset] of cases){
+   for(const stage of ['memberResponse','probeResponse','createResponse']){
+    const github=mock({[stage]:()=>Response.json(body,{status:code,headers})})
+    const response=await issueCreate.fetch(request())
+    assert.equal(response.status,status,stage+': '+await response.clone().text())
+    assert.equal(response.headers.get('retry-after'),retry)
+    assert.equal(response.headers.get('x-ratelimit-reset'),expectedReset)
+    const value=await response.json()
+    assert.equal(value.state,'rejected');assert.equal(value.outcomeUnknown,false)
+    assert.equal(github.postCount(),stage==='createResponse'?1:0)
+   }
+  }
+ }))

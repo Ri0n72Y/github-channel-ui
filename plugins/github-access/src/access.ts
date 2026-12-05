@@ -1,8 +1,8 @@
 import {RATE_LIMIT_READ} from '../../shared/src/rate-limit-copy'
 import {safeGitHubAvatarUrl} from '../../shared/src/image-url.mjs'
-import { subscribeSessionChanged } from '../../shared/src/session-change'
+import { subscribeSessionChanged,currentSessionGeneration } from '../../shared/src/session-change'
 
-import { browserRequest, readResponse, readScopedResponse, requestState, requestStatus, responseObject, record, type RequestFailure, type RequestFn } from '../../shared/src/browser-http'
+import { browserRequest, readResponse, readScopedResponse, checkReadRateLimit, noteReadRateLimit, parseReadFailureDetails, requestState, requestStatus, responseObject, record, type RequestFailure, type RequestFn } from '../../shared/src/browser-http'
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 
 const accessStates = ['repo_access_required','repository_unavailable','installation_suspended',
@@ -45,33 +45,56 @@ export async function inspectRepoAccess(owner:string,repo:string,signal:AbortSig
 }
 type PendingSession = { controller:AbortController; promise:Promise<unknown>; users:number }
 const pendingSessions=new WeakMap<RequestFn,PendingSession>()
-type SessionSnapshot={users:number;value?:unknown;unsubscribe:()=>void}
+type SessionSnapshot={users:number;value?:unknown;scope?:string;limited?:boolean;unsubscribe:()=>void}
 const sessionSnapshots=new WeakMap<RequestFn,SessionSnapshot>()
 /** Retain one current generation only while the application's Header is mounted. */
 export function retainSessionSnapshot(request:RequestFn=browserRequest):()=>void{
   let entry=sessionSnapshots.get(request)
   if(!entry){
     const next:SessionSnapshot={users:0,unsubscribe:()=>{}}
-    next.unsubscribe=subscribeSessionChanged(()=>{delete next.value;pendingSessions.get(request)?.controller.abort()})
+    next.unsubscribe=subscribeSessionChanged(()=>{
+      // Keep only a partial, non-authorizing identity snapshot during this same epoch's active wait.
+      // Actual identity invalidation advances scope before these listeners run.
+      if(!next.limited||next.scope!==sessionScope()||!sessionReadLimit(request)){
+        delete next.value;delete next.limited;delete next.scope
+      }
+      pendingSessions.get(request)?.controller.abort()
+    })
     sessionSnapshots.set(request,next);entry=next
   }
   const active=entry;active.users++
   return ()=>{if(--active.users===0&&sessionSnapshots.get(request)===active){active.unsubscribe();sessionSnapshots.delete(request)}}
 }
+const sessionScope=()=> 'session:'+currentSessionGeneration()
+/** An explicit recheck must not bypass the current generation's wait by first invalidating it. */
+export function sessionReadLimit(request:RequestFn=browserRequest):RequestFailure|undefined{
+  try{checkReadRateLimit(request,sessionScope(),new AbortController().signal)}
+  catch(error){if(requestStatus(error)===429)return error as RequestFailure;throw error}
+}
 /** Share concurrent reads and the mounted Header's current generation; no persistent authorization. */
 export function readSessionPayload(signal:AbortSignal,request:RequestFn=browserRequest):Promise<unknown>{
   if(signal.aborted)return Promise.reject(new DOMException('Aborted','AbortError'))
-  const snapshot=sessionSnapshots.get(request)
-  if(snapshot&&Object.hasOwn(snapshot,'value'))return Promise.resolve(snapshot.value)
+  const scope=sessionScope(),snapshot=sessionSnapshots.get(request)
+  if(snapshot&&snapshot.scope!==scope){delete snapshot.value;delete snapshot.limited;delete snapshot.scope}
+  if(snapshot&&Object.hasOwn(snapshot,'value')&&!snapshot.limited)return Promise.resolve(snapshot.value)
+  try{checkReadRateLimit(request,scope,signal)}catch(error){
+    // Preserve only the server-confirmed identity with unknown installation, never a successful capability.
+    if(requestStatus(error)===429&&snapshot?.limited&&Object.hasOwn(snapshot,'value'))return Promise.resolve(snapshot.value)
+    return Promise.reject(error)
+  }
+  if(snapshot?.limited){delete snapshot.value;delete snapshot.limited;delete snapshot.scope}
   let entry=pendingSessions.get(request)
   if(!entry||entry.controller.signal.aborted){
     const controller=new AbortController()
     const next:PendingSession={controller,users:0,promise:Promise.resolve(null)}
     const unsubscribe=subscribeSessionChanged(()=>controller.abort())
-    next.promise=readResponse(request,'/api/github-session',controller.signal).then(({body})=>{
-      if(controller.signal.aborted)throw new DOMException('Aborted','AbortError')
+    next.promise=readScopedResponse(request,scope,'/api/github-session',controller.signal).then(({body})=>{
+      if(controller.signal.aborted||sessionScope()!==scope)throw new DOMException('Aborted','AbortError')
+      const payload=record(body),account=record(payload?.accountInstallation)
+      const limited=payload?.authenticated===true&&account?.state==='unknown'&&account.reason==='rate_limited'
+      if(limited)noteReadRateLimit(request,scope,parseReadFailureDetails({status:429,retryAfter:account?.retryAfter,rateLimitReset:account?.rateLimitReset}))
       const current=sessionSnapshots.get(request)
-      if(current)current.value=body
+      if(current){current.value=body;current.scope=scope;current.limited=limited}
       return body
     }).finally(()=>{
       unsubscribe()

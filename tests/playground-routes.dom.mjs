@@ -1575,3 +1575,89 @@ test('formal home preserves public ready data but stops automatic feed fanout af
   assert.deepEqual(requests.filter(p=>p!=='/api/github-session'),['/api/repo-home'])
  }finally{await view?.close();await runtime?.dispose();globalThis.fetch=previous}
 })
+
+
+test('registered creation and personal projects respect the current Session deadline, recover once and isolate actual identity changes',isolatedFixture(async()=>{
+ const {createRepositoryCreatePlugin}=await vite.ssrLoadModule('/plugins/repository-create/src/index.tsx')
+ const {createRepositoryCreateApi}=await vite.ssrLoadModule('/plugins/repository-create/src/service.ts')
+ const {default:SessionMenu}=await vite.ssrLoadModule('/plugins/react-ui/src/SessionMenu.tsx')
+ const {default:MyProjectsList}=await vite.ssrLoadModule('/plugins/github-access/src/MyProjectsList.tsx')
+ const {createPersonalProjectsApi}=await vite.ssrLoadModule('/plugins/github-access/src/personal-projects.ts')
+ const {emitSessionChanged}=await vite.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const {readWriteCheck,putWriteCheck}=await vite.ssrLoadModule('/plugins/shared/src/write-check.ts')
+ const clock=Date.now,scope={actor:42,owner:'sample',repo:'demo',kind:'repository-create'}
+ let now=clock(),mode='limited',actor=42,login='sample',sessionGets=0,projectGets=0,view
+ const request=async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  assert.equal(init.method??'GET','GET','rechecks must not replay business writes')
+  if(u.pathname==='/api/github-session'){
+   sessionGets++
+   if(mode==='limited')return Response.json({error:'controlled session rate limit'},{status:429})
+   if(mode==='partial')return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null},
+     accountInstallation:{state:'unknown',reason:'rate_limited',retryAfter:'10'}})
+   return Response.json({authenticated:true,user:{id:actor,login,avatarUrl:null},accountInstallation:{state:'installed'}})
+  }
+  assert.equal(u.pathname,'/api/repos');assert.equal(u.searchParams.get('view'),'personal_projects')
+  assert.equal(u.searchParams.get('actorId'),String(actor));assert.equal(u.searchParams.get('page'),'1')
+  projectGets++
+  return Response.json({state:'personal_projects',actorId:actor,items:[],page:1,hasNext:false,windowExhausted:false})
+ }
+ const api=createRepositoryCreateApi(request),personal=createPersonalProjectsApi(request)
+ const runtime=await pluginRuntime(createRepositoryCreatePlugin(api))
+ window.sessionStorage.clear()
+ const page=()=>view.host.querySelector('section[aria-label="创建项目"]')
+ const retry=()=>[...page().querySelectorAll('button')].find(b=>b.textContent==='重新核验账号')
+ const projectRefresh=()=>view.host.querySelector('button[aria-label="刷新我的项目"]')
+ const retryReady=()=>expectLoaded(view.host,()=>!!page()&&!!retry(),'creation retry available')
+ const editor=()=>page()?.querySelector('#repository-name')
+ async function fillName(){
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(editor(),'demo');editor().dispatchEvent(new Event('input',{bubbles:true}))})
+ }
+ try{
+  Date.now=()=>now
+  putWriteCheck(scope,{state:'pending'})
+  view=await mounted(h(MemoryRouter,{initialEntries:['/repository-create']},h(App,{ui:runtime.ui},
+   h(SessionMenu,{request}),h(MyProjectsList,{api:personal}))))
+  await retryReady();assert.equal(sessionGets,1);assert.equal(projectGets,0);assert.equal(editor(),null)
+  // The transport would now succeed, but ordinary retries cannot evade the original fallback.
+  mode='ready';now+=59000
+  for(let i=0;i<3;i++){
+   await act(async()=>retry().click());await retryReady()
+   assert.equal(sessionGets,1);assert.equal(projectGets,0);assert.equal(editor(),null)
+   assert.equal(page().querySelector('a[href*="github-login"]'),null)
+   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  }
+  now+=1000;await act(async()=>retry().click())
+  await expectLoaded(view.host,()=>!!editor()&&projectGets===1,'one shared recovery at deadline')
+  assert.equal(sessionGets,2);assert.ok(view.host.querySelector('button[aria-label="sample"]'))
+  await fillName();assert.ok(page().querySelector('button[type="submit"]').disabled)
+  // A restored document is genuine invalidation. Re-read, but retain the confirmed identity
+  // when GitHub only throttles the personal installation probe.
+  mode='partial';await act(async()=>window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})))
+  await retryReady();assert.equal(sessionGets,3);assert.equal(projectGets,1);assert.equal(editor(),null)
+  assert.ok(view.host.querySelector('button[aria-label="sample"]'));assert.ok(projectRefresh())
+  assert.match(page().textContent,/@sample/)
+  mode='ready';now+=9000
+  for(const click of [retry,projectRefresh,retry,projectRefresh]){
+   await act(async()=>click().click());await retryReady()
+   assert.equal(sessionGets,3);assert.equal(projectGets,1);assert.equal(editor(),null)
+   assert.ok(view.host.querySelector('button[aria-label="sample"]'));assert.ok(projectRefresh())
+   assert.match(page().textContent,/@sample/)
+   assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+  }
+  // A different injected request function must not inherit another function's deadline.
+  let independentGets=0
+  const independent=createRepositoryCreateApi(async()=>{
+   independentGets++;return Response.json({authenticated:true,user:{id:99,login:'independent',avatarUrl:null},accountInstallation:{state:'installed'}})
+  })
+  assert.equal((await independent.getSession(new AbortController().signal)).id,99);assert.equal(independentGets,1)
+  // Actual account change must not be blocked by a previous account's still-live wait.
+  actor=43;login='other';await act(async()=>emitSessionChanged())
+  await expectLoaded(view.host,()=>!!editor()&&projectGets===2,'new account independent recovery')
+  assert.equal(sessionGets,4);assert.ok(view.host.querySelector('button[aria-label="other"]'))
+  assert.doesNotMatch(page().textContent,/@sample|sample\/demo/)
+  assert.equal(editor().value,'');await fillName()
+  assert.equal(page().querySelector('button[type="submit"]').disabled,false)
+  assert.deepEqual(readWriteCheck(scope),{state:'pending'})
+ }finally{Date.now=clock;await view?.close();await runtime.dispose();window.sessionStorage.clear()}
+}))

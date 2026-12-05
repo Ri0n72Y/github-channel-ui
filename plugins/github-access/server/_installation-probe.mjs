@@ -58,6 +58,9 @@ export async function isGitHubRateLimited(response) {
 export function rateLimitHeaders(response) {
   const headers = {}
   for (const name of ['Retry-After', 'X-RateLimit-Reset']) {
+    // A known positive primary quota does not establish a secondary-limit reset deadline.
+    // Preserve legacy reset-only responses when GitHub omits remaining quota.
+    if(name==='X-RateLimit-Reset'&&/^[1-9]\d*$/.test(response.headers.get('x-ratelimit-remaining')||''))continue
     const value = response.headers.get(name)
     if (typeof value === 'string' && /^\d{1,12}$/.test(value) &&
         Number.isSafeInteger(Number(value))) headers[name] = value

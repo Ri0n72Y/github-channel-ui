@@ -177,9 +177,10 @@ test('unconfirmed and missing read headers remain readable without claiming inst
 })
 
 test('same-target transient failures retain only the previous list and never grant interaction',async()=>{
- let status=200
- const api=createRepoIssuesApi(async()=>status===200?Response.json({issues:[issue]},
-   {headers:{'X-LabourChain-Repository-Access':'installed'}}):Response.json({error:'controlled '+status},{status}))
+ let status=200,reads=0
+ const clock=Date.now
+ const api=createRepoIssuesApi(async()=>{reads++;return status===200?Response.json({issues:[issue]},
+   {headers:{'X-LabourChain-Repository-Access':'installed'}}):Response.json({error:'controlled '+status},{status})})
  const store=createRepoIssuesStore(api)
  try{
   await store.connect('https://github.com/sample/repo')
@@ -188,6 +189,12 @@ test('same-target transient failures retain only the previous list and never gra
    assert.equal(store.getSnapshot().availability,'stale')
    assert.deepEqual(store.getSnapshot().issues,[issue])
    assert.equal(store.getSnapshot().error,'controlled '+failure)
+   if(failure===429){
+    const before=reads;status=503;await store.refresh()
+    assert.equal(reads,before);assert.equal(store.getSnapshot().availability,'stale')
+    assert.deepEqual(store.getSnapshot().issues,[issue])
+    const later=clock()+61000;Date.now=()=>later
+   }
   }
   status=200;await store.refresh()
   assert.equal(store.getSnapshot().availability,'connected')
@@ -195,7 +202,7 @@ test('same-target transient failures retain only the previous list and never gra
   assert.deepEqual(store.getSnapshot().issues,[])
   status=503;await store.connect('https://github.com/sample/other')
   assert.deepEqual(store.getSnapshot().issues,[])
- }finally{store.dispose()}
+ }finally{Date.now=clock;store.dispose()}
 })
 test('logged-in unconfirmed fixture permits reading but denies strict lookup, verification and creation',async()=>{
  const {createRepoPanelFixtureApi}=await vite.ssrLoadModule('/apps/playground/src/repo-panel-fixture.tsx')
@@ -366,7 +373,7 @@ test('B2 real verify/recovery/config/Topic GETs preserve upstream deadlines and 
  const upstream=[],wire=[]
  let limitPath='',limitStatus=429,now=clock(),limitMessage='secondary rate limit'
  const retrySeconds='5',reset=()=>String(Math.floor(now/1000)+9)
- const limited=()=>Response.json({message:limitMessage},{status:limitStatus,headers:{'Retry-After':retrySeconds,'X-RateLimit-Reset':reset(),'X-RateLimit-Remaining':'100'}})
+ const limited=()=>Response.json({message:limitMessage},{status:limitStatus,headers:{'Retry-After':retrySeconds,'X-RateLimit-Reset':reset(),'X-RateLimit-Remaining':'0'}})
  const fetcher=async(address,init={})=>{
   const u=new URL(address),p=u.pathname,method=init.method||'GET'
   upstream.push({p,method,query:u.search})

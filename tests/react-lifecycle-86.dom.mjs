@@ -148,7 +148,7 @@ function issueService(opts={}){
    }
    throw Error('Unexpected Issue HTTP request: '+method+' '+address)
   }catch(error){
-   if(typeof error?.status==='number')return Response.json({error:error.message,state:error.state},{status:error.status})
+   if(typeof error?.status==='number')return Response.json({error:error.message,state:error.state},{status:error.status,headers:error.status===429&&error.retryAfter?{'Retry-After':error.retryAfter}:{}})
    throw error
   }
  }))
@@ -422,7 +422,10 @@ test('Config retains one edited form draft across revalidation, rejects stale wr
   assert.doesNotMatch(app.host.textContent,/项目动态发布位置异常/)
   assert.equal(save(),undefined);assert.equal(j.posts().length,0)
   nextRead=null
+  const beforeWait=j.requests.length,clock=Date.now
   await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()
+  assert.equal(j.requests.length,beforeWait);assert.equal(save(),undefined)
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>app.host.querySelector('button[aria-label="重新读取当前设置"]').click());await flush()}finally{Date.now=clock}
   assert.equal(description().value,'');assert.equal(field('cover').value,'');assert.equal(field('banner').value,banner)
   assert.equal(j.posts().length,0);j.verify()
  }finally{window.confirm=confirm;await app.close()}
@@ -1396,7 +1399,7 @@ test('labour advanced fields expand only for their validation errors and preserv
 test('unknown write locks survive same Issue remount and isolate verified account/session changes',async()=>{
  let userId=1,writes=0
  const stored=JSON.stringify({...localStorage})
- const svc=issueService({authorized:true,userId:()=>userId,postComment:async()=>{writes++;throw Error('connection lost')}})
+ const svc=issueService({authorized:true,userId:()=>userId,postComment:async()=>{writes++;if(writes===1)throw Error('connection lost');throw Object.assign(Error('controlled write throttle'),{status:429,retryAfter:'12'})}})
  const app=await issueMount(svc)
  try{
   await act(async()=>input(replyArea(app),'issue one'))
@@ -1814,8 +1817,10 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   assert.equal(cards().length,10)
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled page 429/)
    assert.match(app.host.querySelector('[role="alert"] > p').textContent,/项目.*不完整/)
-  await act(async()=>button('重试加载更多').click())
-  await flush()
+  await act(async()=>button('重试加载更多').click());await flush()
+  assert.equal(page2Calls,1);assert.equal(cards().length,10)
+  const clock=Date.now
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>button('重试加载更多').click());await flush()}finally{Date.now=clock}
   assert.equal(page2Calls,2)
   assert.equal(cards().length,11)
   assert.equal(app.host.querySelectorAll('a[href="https://github.com/member/project-10"]').length,1)
@@ -2440,7 +2445,12 @@ test('confirmed publication navigates before reads succeed, retains scoped recei
   assert.match(app.host.textContent,/429/)
   assert.doesNotMatch(app.host.textContent,/内容暂未加载，请稍候/)
   status=0
-  await act(async()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试读取').click());await flush()
+  const retry=()=>[...app.host.querySelectorAll('button')].find(b=>b.textContent==='重试读取').click(),clock=Date.now
+  await act(async()=>retry());await flush()
+  assert.match(app.host.textContent,/429/)
+  assert.match(app.host.textContent,/讨论已发布 · #48/)
+  assert.equal(remote.posts().length,1)
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>retry());await flush()}finally{Date.now=clock}
   assert.match(app.host.textContent,/Issue 48/)
   assert.match(app.host.textContent,/讨论已发布 · #48/)
   assert.equal(remote.posts().length,1)
@@ -2874,12 +2884,12 @@ test('Members isolates a changed display branch before reads settle and same-bra
 })
 
 test('temporary discussion list refresh failure keeps visible discussions and hides publication until recovery',async()=>{
- let failure=0
+ let failure=0,issueReads=0
  const api=createRepoIssuesApi(async address=>{
   if(address==='/api/github-session')return Response.json({authenticated:true,user:{id:1,login:'operator',avatarUrl:null},accountInstallation:{state:'installed'}})
   if(String(address).startsWith('/api/github-verify?'))return Response.json(verifiedRepo('sample','repo'))
-  if(String(address).startsWith('/api/issues?'))return failure?Response.json({error:'Controlled upstream '+failure},{status:failure}):
-    Response.json({issues:[{number:1,title:'Previously loaded discussion',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:installedHeaders})
+  if(String(address).startsWith('/api/issues?')){issueReads++;return failure?Response.json({error:'Controlled upstream '+failure},{status:failure}):
+    Response.json({issues:[{number:1,title:'Previously loaded discussion',comments:0,html_url:'https://github.com/sample/repo/issues/1'}]},{headers:installedHeaders})}
   throw Error('Unexpected request '+address)
  })
  const store=makeRepoStore(api)
@@ -2895,7 +2905,12 @@ test('temporary discussion list refresh failure keeps visible discussions and hi
   assert.match(app.host.textContent,/上次读取的讨论/)
   assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
   failure=0
+  const beforeRetry=issueReads,clock=Date.now
   await act(async()=>buttonWith(app.host,'重新核验').click());await flush()
+  assert.equal(issueReads,beforeRetry)
+  assert.equal(app.host.querySelector('a[href="/sample/repo/issues/new"]'),null)
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>buttonWith(app.host,'重新核验').click());await flush()}finally{Date.now=clock}
+  assert.equal(issueReads,beforeRetry+1)
   assert.ok(app.host.querySelector('a[href="/sample/repo/issues/new"]'))
   assert.doesNotMatch(app.host.textContent,/Controlled upstream 429/)
  }finally{await app.close();store.dispose()}
@@ -3022,7 +3037,10 @@ test('L01 member permission denial preserves read-only fields and requires manua
 
   assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled member throttle/)
   assert.equal(j.posts().length,0)
-  limited=false;await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
+  limited=false;const clock=Date.now
+  await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()
+  assert.equal(form(),null)
+  try{const later=clock()+61000;Date.now=()=>later;await act(async()=>buttonWith(app.host,'重新检查权限').click());await flush()}finally{Date.now=clock}
   const before=j.requests.length
   await act(async()=>input(form().querySelector('input[required]'),'Alice'))
   await act(async()=>input(avatarField(),avatar));assert.equal(form().querySelector('img'),null)
@@ -5092,4 +5110,81 @@ test('429 presentation preserves diagnostics and suppresses invalid wait hints',
   assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,/controlled upstream/)
   assert.match(app.host.querySelector('details:not([open])').textContent,/controlled upstream limit/)
  }finally{await app.close()}
+})
+
+
+test('scoped read deadlines honor valid hints and fallback without blocking other targets or writes',async()=>{
+ const clock=Date.now,signal=new AbortController().signal
+ let now=clock(),reads=0,writes=0,mode='limited',headers={}
+ const request=async(address,init)=>{
+  if(init.method==='POST'){writes++;return Response.json({error:'controlled write throttle'},{status:429,headers:{'Retry-After':'9'}})}
+  reads++
+  if(mode==='limited')return Response.json({error:'controlled limit'},{status:429,headers})
+  if(mode==='denied')return Response.json({error:'permission denied'},{status:403})
+  return Response.json({issues:[]},{headers:installedHeaders})
+ }
+ const api=createRepoIssuesApi(request),detail=createIssueDetailApi(request)
+ try{
+  Date.now=()=>now
+  for(const [repo,hints,seconds] of [
+   ['missing',{},60],['expired',{'X-RateLimit-Reset':'1'},60],
+   ['invalid',{'Retry-After':'bad'},60],['zero',{'Retry-After':'0'},60],
+   ['retry',{'Retry-After':'7'},7],['reset',{'X-RateLimit-Reset':String(Math.floor(now/1000)+600)},null]
+  ]){
+   headers=hints;mode='limited';const before=reads
+   const deadline=seconds===null?Number(hints['X-RateLimit-Reset'])*1000:now+seconds*1000
+   await assert.rejects(api.getIssues('sample',repo,signal),e=>e.status===429)
+   assert.equal(reads,before+1)
+   mode='ok';now=deadline-1
+   await assert.rejects(api.getIssues('sample',repo,signal),e=>e.status===429&&e.retryAfter==='1')
+   assert.equal(reads,before+1)
+   await api.getIssues('sample',repo+'-other',signal)
+   assert.equal(reads,before+2)
+   now=deadline
+   await api.getIssues('sample',repo,signal)
+   assert.equal(reads,before+3)
+  }
+  mode='denied';const before=reads
+  await assert.rejects(api.getIssues('sample','denied',signal),e=>e.status===403)
+  mode='ok';await api.getIssues('sample','denied',signal);assert.equal(reads,before+2)
+  mode='limited';headers={}
+  await assert.rejects(api.getIssues('sample','repo',signal),e=>e.status===429)
+  await assert.rejects(detail.postComment('sample','repo',1,'draft',signal,1),e=>e.status===429&&e.outcomeUnknown===true&&e.retryAfter==='9')
+  assert.equal(writes,1)
+ }finally{Date.now=clock}
+})
+
+test('Session coalesces current-generation 429, preserves unknown installation and permits explicit recovery without crossing generations',async()=>{
+ const SessionMenu=(await server.ssrLoadModule('/plugins/react-ui/src/SessionMenu.tsx')).default
+ const {readAppSession}=await server.ssrLoadModule('/plugins/github-access/src/access.ts')
+ const clock=Date.now,signal=new AbortController().signal,first=deferred()
+ let now=clock(),reads=0,mode='first',app
+ const request=async(address,init)=>{
+  assert.equal(address,'/api/github-session');assert.equal(init.method??'GET','GET');reads++
+  if(mode==='first')return first.promise
+  if(mode==='partial')return Response.json({authenticated:true,user:{id:42,login:'limited-user',avatarUrl:null},accountInstallation:{state:'unknown',reason:'rate_limited'}})
+  return Response.json(sessionWire(true,43,'other-user'))
+ }
+ try{
+  Date.now=()=>now
+  const a=readAppSession(signal,request),b=readAppSession(signal,request)
+  assert.equal(reads,1)
+  first.resolve(Response.json({error:'controlled session limit'},{status:429}))
+  const failed=await Promise.allSettled([a,b]);assert.ok(failed.every(r=>r.status==='rejected'&&r.reason.status===429))
+  app=await mount('/sample/repo','/:owner/:repo',SessionMenu,{request})
+  assert.ok(app.host.querySelector('[role="alert"]'));assert.equal(app.host.querySelector('a[href*="github-login"]'),null)
+  const retry=()=>app.host.querySelector('button[aria-label="重试登录状态检查"]')
+  now+=59000;await act(async()=>retry().click());await flush()
+  assert.equal(reads,1)
+  now+=1000;mode='partial';await act(async()=>retry().click());await flush()
+  const current=reads;assert.equal(current,2)
+  assert.ok(app.host.querySelector('button[aria-label="limited-user"]'))
+  const state=await readAppSession(signal,request)
+  assert.equal(state.actor,42);assert.equal(state.installation,'unknown');assert.equal(state.reason,'rate_limited');assert.equal(reads,current)
+  await act(async()=>app.host.querySelector('button[aria-label$="重试安装状态检查"]').click());await flush()
+  assert.equal(reads,current);assert.ok(app.host.querySelector('button[aria-label="limited-user"]'))
+  mode='other';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
+  assert.equal(reads,current+1);assert.ok(app.host.querySelector('button[aria-label="other-user"]'))
+  assert.equal(app.host.querySelector('button[aria-label$="重试安装状态检查"]'),null)
+ }finally{Date.now=clock;await app?.close()}
 })

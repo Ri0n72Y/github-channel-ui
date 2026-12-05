@@ -44,6 +44,17 @@ test('#76 session distinguishes expired tokens, invalid public data and upstream
     else assert.equal(body.authenticated,undefined)
     assert.doesNotMatch(JSON.stringify(body), /private/)
   }
+  for(const [code,body,upstream,status,retry,reset] of [
+    [429,{}, {'Retry-After':'11'},429,'11',null],
+    [403,{message:'API rate limit exceeded'}, {'X-RateLimit-Remaining':'0','X-RateLimit-Reset':'1800000000'},429,null,'1800000000'],
+    [403,{message:'You have exceeded a secondary rate limit.'},{'Retry-After':'12','X-RateLimit-Remaining':'10','X-RateLimit-Reset':'1800000000'},429,'12',null],
+    [403,{message:'Resource not accessible by integration'},{'X-RateLimit-Remaining':'10'},503,null,null]
+  ]){
+    const handler=createGithubSessionHandler({read:()=>({token:'private'}),getUser:async()=>Response.json(body,{status:code,headers:upstream})})
+    const response=await handler.fetch(req('/api/github-session'))
+    assert.equal(response.status,status);assert.equal(response.headers.get('retry-after'),retry);assert.equal(response.headers.get('x-ratelimit-reset'),reset)
+    assert.equal((await response.json()).authenticated,undefined)
+  }
   const invalid = await createGithubSessionHandler({
     read: () => ({ token:'private' }),
     getUser: async () => Response.json({login:'bad/slash',avatar_url:'http://bad.test'}),

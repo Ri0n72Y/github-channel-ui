@@ -18,11 +18,11 @@ export default {
     try{
       const project=await requireProjectReady({},body.owner,body.repo,{read:(_access,path,missing=false)=>repoFetch(fetch,token,path,{},missing)})
       if(project.config.updates===body.number)return json({error:'运营讨论只能通过项目动态发布'},403)
-    }catch(error){return json({error:error.message||'项目状态核验失败',state:error.state||'preflight_failed',outcomeUnknown:false},[401,403,404,409,429,502,503].includes(error.status)?error.status:502)}
+    }catch(error){return json({error:error.message||'项目状态核验失败',state:error.state||'preflight_failed',outcomeUnknown:false},[401,403,404,409,429,502,503].includes(error.status)?error.status:502,error.rateLimitHeaders)}
     const path = repoPath(body.owner, body.repo) + '/issues/' + body.number
     try {
       const issueResponse = await github(path, token)
-      if (!issueResponse.ok) return githubError(issueResponse)
+      if (!issueResponse.ok) return await githubError(issueResponse)
       if ((await issueResponse.json()).pull_request) {
         return json({ error: '当前页面不支持向 Pull Request 评论' }, 400)
       }
@@ -30,7 +30,7 @@ export default {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ body: body.body.trim() }),
       })
-      if (response.status !== 201) return githubError(response)
+      if (response.status !== 201) return await githubError(response)
       const item = await response.json()
       return json({
         comment: { id: item.id, body: item.body || '', html_url: item.html_url,

@@ -1,8 +1,13 @@
 import { oauthConfig, readSession, oauthHeaders } from './_oauth.mjs'
-import { resolveInstalledRepository, ProbeError, requirePersonalInstallation, personalInstallationRejection } from './_installation-probe.mjs'
+import { resolveInstalledRepository, ProbeError, requirePersonalInstallation, personalInstallationRejection, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 
-export function json(body, status = 200) {
-  return Response.json(body, { status, headers: oauthHeaders() })
+export function json(body, status = 200, rateHints = {}) {
+  const headers=oauthHeaders()
+  if(status===429)for(const name of ['Retry-After','X-RateLimit-Reset']){
+    const value=rateHints[name]
+    if(typeof value==='string'&&/^\d{1,12}$/.test(value))headers.set(name,value)
+  }
+  return Response.json(body, { status, headers })
 }
 
 export function validRepo(owner, repo) {
@@ -28,12 +33,10 @@ export async function github(path, token, init = {}) {
   })
 }
 
-export function githubError(response) {
+export async function githubError(response) {
   if (response.status === 401) return json({ error: 'GitHub 授权已失效，请重新登录', relogin: true }, 401)
-  if (response.status === 403) {
-    const rateLimited = response.headers.get('x-ratelimit-remaining') === '0'
-    return json({ error: rateLimited ? 'GitHub API 请求额度已耗尽' : 'GitHub 拒绝了此操作，请确认用户及 App 权限' }, rateLimited ? 429 : 403)
-  }
+  if(await isGitHubRateLimited(response))return json({error:'GitHub API 请求受限，请稍后重试'},429,rateLimitHeaders(response))
+  if(response.status===403)return json({error:'GitHub 拒绝了此操作，请确认用户及 App 权限'},403)
   if (response.status === 404) return json({ error: '仓库或 Issue 不存在，或当前用户无权访问' }, 404)
   if (response.status === 410) return json({ error: '仓库 Issue 功能已关闭' }, 410)
   if (response.status === 422) return json({ error: 'GitHub 拒绝了提交内容，请检查格式或稍后再试' }, 422)
@@ -112,7 +115,7 @@ export async function writeContext(request, { dynamicInstallation = false, allow
       installation = String(resolved.installationId)
       repositoryId=resolved.repositoryId
     } catch (error) {
-      if (error instanceof ProbeError) return { error: json({ error: error.message }, error.status) }
+      if (error instanceof ProbeError) return { error: json({ error: error.message }, error.status, error.rateLimitHeaders) }
       return { error: json({ error: 'Installation verification unavailable' }, 502) }
     }
   }
@@ -125,7 +128,7 @@ export async function writeContext(request, { dynamicInstallation = false, allow
         '/repositories?per_page=100&page=' + page, session.token)
       if (!response.ok) {
         if (response.status === 404) return { error: json({ error: '当前用户无权访问此 App 安装' }, 403) }
-        return { error: githubError(response) }
+        return { error: await githubError(response) }
       }
       const data = await response.json()
       if (!Array.isArray(data.repositories)) return { error: json({ error: 'GitHub 安装仓库响应异常' }, 502) }
