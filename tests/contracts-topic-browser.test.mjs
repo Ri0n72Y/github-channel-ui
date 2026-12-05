@@ -420,9 +420,15 @@ test('browser Cover cache coalesces public repository identity, remembers absenc
   phase='failure';await assert.rejects(api.getProjectCover(p(1),signal(),true),{status:429})
   assert.equal(await api.getProjectCover(p(1),signal()),old)
   await assert.rejects(api.getProjectCover(p(3),signal()),{status:429})
-  phase='fresh';assert.equal(await api.getProjectCover(p(3),signal()),fresh)
-  assert.equal(await api.getProjectCover(p(1),signal(),true),fresh)
-  assert.deepEqual(calls,[1,2,1,3,3,1])
+  assert.deepEqual(calls,[1,2,1])
+  phase='fresh';await assert.rejects(api.getProjectCover(p(3),signal()),{status:429})
+  assert.deepEqual(calls,[1,2,1])
+  const clock=Date.now
+  try{const later=clock()+61000;Date.now=()=>later
+   assert.equal(await api.getProjectCover(p(3),signal()),fresh)
+   assert.equal(await api.getProjectCover(p(1),signal(),true),fresh)
+  }finally{Date.now=clock}
+  assert.deepEqual(calls,[1,2,1,3,1])
   await assert.rejects(api.getProjectCover({...p(1),html_url:'https://github.com/other/p1'},signal()),{status:400})
-  assert.deepEqual(calls,[1,2,1,3,3,1])
+  assert.deepEqual(calls,[1,2,1,3,1])
 })
