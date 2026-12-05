@@ -876,7 +876,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   const verifyScope={...scope,actor:45,repo:'verify'}
   for(const [status,body] of [[429,{state:'rate_limited',error:'controlled rate limit',outcomeUnknown:false}],[502,{state:'preflight_failed',error:'controlled preflight',outcomeUnknown:false}]]){
     mode=()=>Response.json(body,{status});const before=posts;await submit()
-    await expectLoaded(view.host,new RegExp(body.error),'definitive rejection')
+    await expectLoaded(view.host,status===429?/暂时无法创建项目，请稍后再试。/:new RegExp(body.error),'definitive rejection')
     assert.equal(posts,before+1);assert.equal(readWriteCheck(verifyScope),null)
   }
   for(const [status,body] of [[502,{state:'preflight_failed',error:'contradiction',outcomeUnknown:true}],[429,{state:'rate_limited',error:'contradiction',outcomeUnknown:true}],[422,{}],[403,{state:'name_conflict',error:'wrong status',outcomeUnknown:false}]]){
