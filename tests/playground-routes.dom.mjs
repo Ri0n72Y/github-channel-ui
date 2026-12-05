@@ -879,6 +879,7 @@ test('Repository creation actual route: cancel, conflict, unknown remount, ident
   for(const [status,body] of [[429,{state:'rate_limited',error:'controlled rate limit',outcomeUnknown:false}],[502,{state:'preflight_failed',error:'controlled preflight',outcomeUnknown:false}]]){
     mode=()=>Response.json(body,{status});const before=posts;await submit()
     await expectLoaded(view.host,status===429?host=>Boolean(host.querySelector('[role="alert"]')):new RegExp(body.error),'definitive rejection')
+    if(status===429){const feedback=view.host.querySelector('[role="alert"]').textContent;assert.match(feedback,/无法.*创建项目/);assert.doesNotMatch(feedback,/结果未知|无法确认|核查/)}
     assert.equal(posts,before+1);assert.equal(readWriteCheck(verifyScope),null)
   }
   for(const [status,body] of [[502,{state:'preflight_failed',error:'contradiction',outcomeUnknown:true}],[429,{state:'rate_limited',error:'contradiction',outcomeUnknown:true}],[422,{}],[403,{state:'name_conflict',error:'wrong status',outcomeUnknown:false}]]){
@@ -1181,7 +1182,7 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   assert.equal(readWriteCheck(createScope).state,'confirmed');assert.equal(readWriteCheck(joinScope).state,'confirmed')
   const success=()=>view.host.querySelector('[aria-label="创建成功"]')
   const assertSingle=()=>{
-   assert.ok(success());assert.deepEqual([...success().querySelectorAll('a')].map(a=>a.getAttribute('href')),['/member/demo','https://github.com/member/demo'])
+   assert.ok(success());assert.match(success().textContent,/项目互动.*(?:已开通|开通成功)/);assert.match(success().textContent,/主页动态/);assert.deepEqual([...success().querySelectorAll('a')].map(a=>a.getAttribute('href')),['/member/demo','https://github.com/member/demo'])
    assert.equal(view.host.querySelector('#repository-name'),null);assert.equal(view.host.querySelector('button[type=submit]'),null)
    assert.equal(view.host.querySelector('a[href="/topic/sample/repo"]'),null);assert.doesNotMatch(view.host.textContent,/此目标已创建|创建其他项目|已收录/)
   }
@@ -1242,20 +1243,20 @@ test('registered activity creation route keeps distinct receipts, explicit confi
   assert.equal(readWriteCheck(joinScope),null)
   for(const [variant,expected,expectedActions,creationState,joinState] of [
     ['invalid-config',/活动配置无效/,['preview_create_topic'],undefined,undefined],
-    ['preview-rate',null,['preview_create_topic'],undefined,undefined],
-    ['non-json-rate',null,['preview_create_topic'],undefined,undefined],
+    ['preview-rate',/15\s*秒/,['preview_create_topic'],undefined,undefined],
+    ['non-json-rate',/16\s*秒/,['preview_create_topic'],undefined,undefined],
     ['preview-wrong-status',/活动创建预检响应无效/,['preview_create_topic'],undefined,undefined],
     ['preview-missing-field',/无法核实活动参与权限/,['preview_create_topic'],undefined,undefined],
     ['preview-extra-field',/请重新登录 GitHub/,['preview_create_topic'],undefined,undefined],
     ['preview-unknown-outcome',/无法核实活动参与权限/,['preview_create_topic'],undefined,undefined],
     ['partial-invalid-reason',/暂未加入活动/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
-    ['create-rate',null,['preview_create_topic','create_topic_repository'],undefined,undefined],
+    ['create-rate',/18\s*秒/,['preview_create_topic','create_topic_repository'],undefined,undefined],
     ['create-unknown-rate',/创建结果尚未确认/,['preview_create_topic','create_topic_repository'],'pending',undefined],
-    ['partial',null,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
-    ['join-rate',null,['preview_create_topic','create_topic_repository','join_created_repository'],'confirmed',undefined]
+    ['partial',/19\s*秒/,['preview_create_topic','create_topic_repository'],'confirmed',undefined],
+    ['join-rate',/20\s*秒/,['preview_create_topic','create_topic_repository','join_created_repository'],'confirmed',undefined]
   ]){
     await reset();mode=variant;await open();await fill();const before=sessionReads
-    await submit();await expectLoaded(view.host,expected??(host=>creationState==='confirmed'?Boolean(host.querySelector('section[role="status"] a[href="/member/demo"]')):Boolean(host.querySelector('[role="alert"]'))),'activity creation failure')
+    await submit();await expectLoaded(view.host,expected,'activity creation failure')
     assert.equal(sessionReads,before);assert.deepEqual(actions,expectedActions)
     assert.equal(view.host.querySelector('#repository-name').value,'demo')
     assert.equal(view.host.querySelector('#repository-description').value,'retained draft')

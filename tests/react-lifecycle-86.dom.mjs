@@ -1812,7 +1812,8 @@ test('Topic project pagination coalesces rapid UI requests and preserves loaded 
   pending.resolve(Response.json({error:'controlled page 429',stage:'topic-search'},{status:429}))
   await flush()
   assert.equal(cards().length,10)
-  assert.match(app.host.textContent,/controlled page 429/)
+  assert.match(app.host.querySelector('[role="alert"] details:not([open])').textContent,/controlled page 429/)
+   assert.match(app.host.querySelector('[role="alert"] > p').textContent,/项目.*不完整/)
   await act(async()=>button('重试加载更多').click())
   await flush()
   assert.equal(page2Calls,2)
@@ -3990,7 +3991,7 @@ test('project home exposes actual default branch failure independently of README
   assert.equal(localStorage.getItem(key),'main');assert.match(app.host.textContent,/暂无项目说明/)
   assert.equal(calls.at(-1).searchParams.get('branch'),'main')
   mode='failure';await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-  assert.ok(buttonWith(app.host,'重新读取')?.closest('[role="status"]'))
+  const partial=buttonWith(app.host,'重新读取')?.closest('[role="status"]');assert.ok(partial);assert.match(partial.textContent,/1\s*分钟/)
   assert.doesNotMatch(app.host.textContent,/分支 main 不存在/)
   mode='display_missing';const before=calls.length,clock=Date.now
   await act(async()=>buttonWith(app.host,'重新读取').click());await flush();assert.equal(calls.length,before,'known rate limit must stop premature read')
@@ -4503,7 +4504,7 @@ test('MyProjectsList preserves partial same-generation reads, but not invalidate
  const j=await myProjectsJourney()
  try{
   j.state.response=()=>Response.json({state:'rate_limited',error:'受控限流'},{status:429,headers:{'Retry-After':'8'}})
-  await j.click('加载更多项目');assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'));assert.ok(j.app.host.querySelector('[role="alert"]'))
+  await j.click('加载更多项目');assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'));const feedback=j.app.host.querySelector('[role="alert"]');assert.ok(feedback);assert.match(feedback.textContent,/8\s*秒/);assert.match(feedback.textContent,/不完整/)
   j.state.response=()=>Response.json({state:'account_installation_required',error:'安装已撤销'},{status:403})
   await j.click('加载更多项目');assert.deepEqual(j.calls.map(c=>c.page),[1,2]);assert.ok(j.app.host.querySelector('a[href="/member/alpha"]'))
   const clock=Date.now;try{const later=clock()+9000;Date.now=()=>later;await j.click('加载更多项目')}finally{Date.now=clock}
@@ -5073,14 +5074,21 @@ test('429 presentation preserves diagnostics and suppresses invalid wait hints',
  const detail={status:429,state:'rate_limited',error:'controlled upstream limit',retryAfter:'60'}
  assert.equal(retryHint({rateLimitReset:'1'},'重试',Date.now()),'')
  assert.equal(retryHint({retryAfter:'invalid'}),'')
- assert.ok(retryHint({retryAfter:'8'}))
+ assert.equal(retryHint({}), '')
+ assert.match(retryHint({retryAfter:'8'}),/8\s*秒/)
+ assert.match(retryHint({retryAfter:'61'}),/2\s*分钟/)
+ assert.match(retryHint({rateLimitReset:'1008'},'重试',1000000),/8\s*秒/)
+ assert.match(retryHint({retryAfter:'3',rateLimitReset:'1008'},'重试',1000000),/8\s*秒/)
  const known=writeProblem('保存',detail,false)
  const unknown=writeProblem('发布动态',detail,true)
  assert.equal(known.retryAction,undefined)
  assert.equal(unknown.retryAction,'核查')
+ assert.match(known.summary,/无法.*保存/);assert.doesNotMatch(known.summary,/无法确认|核查|未知/)
+ assert.match(unknown.summary,/无法确认/);assert.match(unknown.summary,/查看结果|核查/)
  const app=await mount('/','/',ProblemNotice,{problem:unknown})
  try{
-  assert.ok(app.host.querySelector('[role="alert"] > p').textContent.trim())
+  const feedback=app.host.querySelector('[role="alert"] > p').textContent
+  assert.match(feedback,/1\s*分钟/);assert.match(feedback,/核查/);assert.doesNotMatch(feedback,/重试/)
   assert.doesNotMatch(app.host.querySelector('[role="alert"] > p').textContent,/controlled upstream/)
   assert.match(app.host.querySelector('details:not([open])').textContent,/controlled upstream limit/)
  }finally{await app.close()}

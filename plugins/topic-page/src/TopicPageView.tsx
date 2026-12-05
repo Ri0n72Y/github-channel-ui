@@ -99,7 +99,7 @@ export default function TopicPageView(props: TopicPageViewProps) {
       {props.coverLimited&&<p role="alert" className={styles.errorText}>暂时无法加载项目封面。{!props.authenticated?<><a href={login}>请先登录 GitHub</a>，然后手动刷新项目。</>:'请稍后手动刷新项目。'}</p>}
       {props.projects.length > 0 && <TopicMasonry projects={props.projects}/>}
       {props.moreError && <div role="alert" className={styles.errorText}>
-        <p>{props.moreError.status===429?readRateLimitCopy(props.moreError as {retryAfter?:string;rateLimitReset?:string}):'加载更多失败，已显示的项目可能不完整。'}</p><details><summary>查看错误详情</summary><p>{props.moreError.message}</p></details>
+        <p>{props.moreError.status===429?readRateLimitCopy(props.moreError as {retryAfter?:string;rateLimitReset?:string})+' 已显示的项目可能不完整。':'加载更多失败，已显示的项目可能不完整。'}</p><details><summary>查看错误详情</summary><p>{props.moreError.message}</p></details>
       </div>}
       {props.canLoadMore && <div className={styles.loadMore} ref={props.sentinelRef}>
         <button type="button" onClick={props.onLoadMore} disabled={props.loadingMore}>
