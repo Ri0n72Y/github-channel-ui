@@ -715,6 +715,11 @@ async function summary(args,access,read){
     if(limited.length){
       // Keep independently observed modules, but do not claim Venture readiness without its source.
       venture.state='error';venture.status=429;venture.error='GitHub API 已限流，项目互动来源尚未核验'
+      // This is a skipped dependent read, not a second upstream 429. Carry the observed hints.
+      for(const key of ['retryAfter','rateLimitReset']){
+        const values=limited.map(item=>item[key]).filter(value=>typeof value==='string'&&/^\d{1,12}$/.test(value))
+        if(values.length)venture[key]=String(Math.max(...values.map(Number)))
+      }
     }else{
       try{
         const project=await readProjectState(access,args.owner,args.repo,{read})
