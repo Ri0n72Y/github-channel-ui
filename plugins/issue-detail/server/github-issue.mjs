@@ -12,7 +12,7 @@ export default {
       return json({ error: 'Issue 参数无效' }, 400)
     }
     try {
-      const access=await publicIssueReadAccess({owner,repo,permissions:['issues','contents']})
+      const access=await publicIssueReadAccess({owner,repo,permissions:['issues','contents'],request})
       await requireProjectReady(access,owner,repo)
       const path = repoPath(owner, repo) + '/issues/' + issueNumber
       const {data:issue}=await issueGitHubGet(access,path)

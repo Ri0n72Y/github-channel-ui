@@ -111,7 +111,7 @@ export async function writeContext(request, { dynamicInstallation = false, allow
   let installation = process.env.GITHUB_INSTALLATION_ID, repositoryId
   if (dynamicInstallation) {
     try {
-      const resolved = await resolveInstalledRepository({ owner: body.owner, repo: body.repo })
+      const resolved = await resolveInstalledRepository({ owner: body.owner, repo: body.repo, metadataToken: session.token })
       installation = String(resolved.installationId)
       repositoryId=resolved.repositoryId
     } catch (error) {

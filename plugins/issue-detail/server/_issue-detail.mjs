@@ -10,7 +10,7 @@ export default {
     try {
       const { owner, repo, number } = issueQuery(request, { number: true })
       const view=projectReadView(request,'issue-detail',['initial'],['owner','repo','number'])
-      const access = await publicIssueReadAccess({ owner, repo, permissions: ['issues','contents'] })
+      const access = await publicIssueReadAccess({ owner, repo, permissions: ['issues','contents'], request })
       const project=await requireProjectReady(access,owner,repo)
       const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) +
         '/issues/' + number

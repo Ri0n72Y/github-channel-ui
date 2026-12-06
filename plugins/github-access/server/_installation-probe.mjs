@@ -122,14 +122,14 @@ function checkedInstallation(installation, account) {
 }
 
 /** Read-only experiment: decide which GitHub-owned installation action is needed. */
-export async function inspectInstallation({ owner, repo, env = process.env, fetcher = fetch }) {
+export async function inspectInstallation({ owner, repo, env = process.env, fetcher = fetch, metadataToken }) {
   if (!validRepository(owner, repo)) throw new ProbeError('Invalid repository', 400)
   const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   // MVP only supports public repositories; never use App credentials to expose private metadata.
-  const metadata = await query(path, { fetcher })
+  const metadata = await query(path, { fetcher, token: metadataToken })
   if (metadata.status === 404) return { state: 'repository_unavailable' }
   const repository = metadata.data
-  if (repository.private === true) return { state: 'repository_unavailable' }
+  if (repository.private === true || repository.visibility !== undefined && repository.visibility !== 'public') return { state: 'repository_unavailable' }
   if (repository.private !== false || typeof repository.full_name !== 'string' ||
       repository.full_name.toLowerCase() !== (owner + '/' + repo).toLowerCase() ||
       !Number.isSafeInteger(repository.id) ||
@@ -175,17 +175,17 @@ export async function inspectInstallation({ owner, repo, env = process.env, fetc
 
 
 /** @summary Resolve a public repository's current App installation without exposing its ID to callers. */
-async function resolvePublicRepository({ owner, repo, env = process.env, fetcher = fetch }, allowUnconfirmed) {
+async function resolvePublicRepository({ owner, repo, env = process.env, fetcher = fetch, metadataToken }, allowUnconfirmed) {
   if (!validRepository(owner, repo)) throw new ProbeError('Invalid repository', 400)
   const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
-  const metadata = await query(path, { fetcher })
+  const metadata = await query(path, { fetcher, token: metadataToken })
   if (metadata.status === 404) throw new ProbeError('Public repository not found', 404, 'repository_unavailable')
   const target = metadata.data
-  if (target?.private !== false || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+  if (target?.private !== false || target.visibility !== undefined && target.visibility !== 'public' || !Number.isSafeInteger(target.id) || target.id <= 0 ||
       typeof target.owner?.login !== 'string' || target.owner.login.toLowerCase() !== owner.toLowerCase() ||
       typeof target.full_name !== 'string' || target.full_name.toLowerCase() !== (owner + '/' + repo).toLowerCase() ||
       !['User', 'Organization'].includes(target.owner?.type)) {
-    if (target?.private === true) throw new ProbeError('Public repository not found', 404, 'repository_unavailable')
+    if (target?.private === true || target?.visibility !== undefined && target.visibility !== 'public') throw new ProbeError('Public repository not found', 404, 'repository_unavailable')
     throw new ProbeError('Invalid public repository metadata', 502)
   }
   const jwt = appJwt(env)

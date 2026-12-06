@@ -105,7 +105,7 @@ async function verifyActor(fetcher, owner, repo, token, installationResolver,per
   if(actor.id!==expectedActor)throw new ProbeError('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
   if(personalActor)assertSamePersonalActor(actor,personalActor)
   else await requirePersonalInstallation({token,actor,fetcher})
-  const installed = await installationResolver({ owner, repo, fetcher })
+  const installed = await installationResolver({ owner, repo, fetcher, metadataToken: token })
   const app = await requestGitHub(fetcher,
     '/app/installations/' + installed.installationId, installed.jwt)
   if (app.id !== installed.installationId ||

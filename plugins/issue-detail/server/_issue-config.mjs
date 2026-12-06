@@ -7,7 +7,7 @@ export default {
     if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405 })
     try {
       const { owner, repo } = issueQuery(request)
-      const access = await publicIssueReadAccess({ owner, repo, permissions: ['issues','contents'] })
+      const access = await publicIssueReadAccess({ owner, repo, permissions: ['issues','contents'], request })
       await requireProjectReady(access,owner,repo)
       const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) +
         '/contents/labourchain.config.yaml'

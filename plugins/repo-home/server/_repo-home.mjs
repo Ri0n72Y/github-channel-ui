@@ -9,7 +9,7 @@ export default {async fetch(request){
   try{
     const {owner,repo,branch:requested}=paramsFor(request)
     const view=projectReadView(request,'repo-home',['readiness','members'],['owner','repo'])
-    const access=await publicAccessFor(owner,repo,['contents','issues']),base=pathFor(owner,repo)
+    const access=await publicAccessFor(owner,repo,['contents','issues'],request),base=pathFor(owner,repo)
     const {data:info}=await readRepo(access,base)
     if(info?.private!==false||info.full_name?.toLowerCase()!==(owner+'/'+repo).toLowerCase()||!validVentureBranch(info.default_branch))
       return reply({error:'公开仓库元数据无法核验'},404)

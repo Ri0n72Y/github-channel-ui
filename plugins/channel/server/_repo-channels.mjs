@@ -21,7 +21,7 @@ export function createRepoChannelsHandler({
         const {owner,repo}=paramsFor(request)
         const view=projectReadView(request,'repo-channels',['ready'],['owner','repo'])
         if(new URL(request.url).searchParams.has('branch'))throw new IssueAccessError('Channel 只使用仓库实际默认分支',400)
-        const base=pathFor(owner,repo),access=await accessFactory(owner,repo)
+        const base=pathFor(owner,repo),access=await accessFactory(owner,repo,undefined,request)
         const config=await requireProjectReady(access,owner,repo,{read})
         const {branch,headSha,fileSha}=config
         const evidence=view?{readiness:projectReadEvidence(access,owner,repo,config)}:{}

@@ -209,10 +209,10 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       data.id===source.repository.id||data.full_name.toLowerCase()===source.repository.full_name.toLowerCase())
       deny('请选择你拥有且可管理的公开项目',403,'target_ineligible')
     let resolved
-    try{resolved=await resolveInstalledRepository({owner:p.targetOwner,repo:p.targetRepo,fetcher})}
+    try{resolved=await resolveInstalledRepository({owner:p.targetOwner,repo:p.targetRepo,fetcher,metadataToken:token})}
     catch(error){
       if(error instanceof ProbeError&&error.state==='repo_access_required'){
-        const access=await inspectInstallation({owner:p.targetOwner,repo:p.targetRepo,fetcher})
+        const access=await inspectInstallation({owner:p.targetOwner,repo:p.targetRepo,fetcher,metadataToken:token})
         const expected='https://github.com/settings/installations/'+installation
         if(access.state==='needs_repository_authorization'&&(access.action_url===expected||access.action_url===expected+'/'))
           deny('当前项目尚未授权访问',403,'target_authorization_required',{},expected)
