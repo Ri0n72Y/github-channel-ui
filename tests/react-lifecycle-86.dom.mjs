@@ -4966,7 +4966,7 @@ test('Profile and README saves are independent and an uncertain README remains l
    actor=131;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
    const unchangedHead=head,unchangedFile=coverSha
-   imagePost=body=>{assertUpload(body,unchangedHead,unchangedFile);return Response.json({...validReceipt(unchangedHead,unchangedFile),state:'file_unchanged'})}
+   imagePost=body=>{assertUpload(body,unchangedHead,unchangedFile);return Response.json({state:'file_unchanged',path:'cover.jpg',branch:'main',headSha:unchangedHead,fileSha:unchangedFile,url:validReceipt(unchangedHead,unchangedFile).url})}
    profilePost=()=>Response.json({state:'file_unknown',path:'venture.config.yaml',branch:'main',outcomeUnknown:true,error:'reference response lost'})
    await selectFile();await click('上传并保存封面')
    await until(()=>!currentDialog().open&&readWriteCheck({...coverScope(),kind:'venture-config'})?.state==='pending')
