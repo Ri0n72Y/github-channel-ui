@@ -374,3 +374,13 @@
 .venturePage .settingsSave .actions button{width:auto}
 @container (min-width:880px){.ventureSettingsGrid{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
 @media(max-width:600px){.venturePage{width:calc(100% - 24px)}.venturePage>.panel,.ventureSettingsGrid>.panel{padding:var(--lc-project-form-mobile-space,12px)}.venturePage .settingsSave .actions{width:100%}.venturePage .settingsSave .actions button{flex:1 1 auto}}
+
+/* Receipt grouping preserves the existing file reconciliation controls. */
+.receiptNotice{display:grid;gap:8px;padding:12px;border:1px solid var(--lc-stroke);border-radius:8px;background:var(--lc-surface-raised);min-width:0}
+.receiptNotice p,.receiptNotice strong{margin:0}
+.receiptActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-width:0}
+.receiptActions>*{max-width:100%;overflow-wrap:anywhere}
+.receiptPrimary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;padding:8px 12px;border-radius:8px;color:var(--lc-on-primary)!important;background:var(--lc-primary);font-weight:700;text-decoration:none}
+.receiptPrimary:hover{background:var(--lc-primary-hover)}
+.protectedNotice{display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:8px;border:1px solid #b7791f;background:color-mix(in srgb,#d69e2e 13%,var(--lc-surface));color:var(--lc-text);font-weight:600;overflow-wrap:anywhere}
+.protectedNotice svg{color:#b7791f;flex:none}

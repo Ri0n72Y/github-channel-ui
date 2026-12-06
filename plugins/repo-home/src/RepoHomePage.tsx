@@ -132,7 +132,10 @@ function RepoHomeContent({ api, theme, coverUrl, issueApi=repoIssuesApi, creatio
   const base = '/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const source = parseGitHubRepositoryUrl('https://github.com/' + owner + '/' + repo)
   const sourceUrl = source?.owner === owner && source.name === repo ? source.url : null
-  const cover=data?safeRepoTitleCover(data.effectiveBanner?.state==='configured'?data.effectiveBanner.url:projectReady?data.venture?.banner??coverUrl:undefined,owner,repo):null
+  // Preserve explicit activity/project banners and the legacy host image.
+  // A verified v2 project cover is the final fallback, not another network read.
+  const cover=data?safeRepoTitleCover(data.effectiveBanner?.state==='configured'?data.effectiveBanner.url:
+    data.profile?.banner??(projectReady?data.venture?.banner??coverUrl:undefined)??data.titleCoverFallback,owner,repo):null
   const activityPath=data?.activity?.state==='available'?resourcePath(owner,repo,'topic'):null
   const displayName=data?.profile?.displayName??data?.venture?.displayName??data?.repository.name??repo
   const projectMark=<span className={styles.projectMark} aria-hidden="true">{Array.from(displayName)[0]?.toUpperCase()??'?'}</span>

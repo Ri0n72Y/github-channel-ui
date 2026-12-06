@@ -178,10 +178,13 @@ export function prepareVentureProfilePatch(text,fields,owner,repo){
   const oldImages=ventureImages(doc.config)
   const sameImages=oldImages.banner===fields.banner&&oldImages.cover===fields.cover
   delete next['display-name'];delete next.description;delete next.banner;delete next.cover
-  next['display-name']=fields['display-name']
+  // The effective default name is the repo name. Preserve an implicit name
+  // when saving an otherwise independent field (e.g. a cover reference).
+  const displayName=doc.config['display-name']===undefined&&fields['display-name']===repo?undefined:fields['display-name']
+  if(displayName!==undefined)next['display-name']=displayName
   if(fields.description!==undefined)next.description=fields.description
   if(doc.config.version===1&&sameImages){if(fields.banner!==undefined)next.cover=fields.banner}
   else{next.version=2;if(fields.banner!==undefined)next.banner=fields.banner;if(fields.cover!==undefined)next.cover=fields.cover}
-  const unchanged=doc.config['display-name']===fields['display-name']&&doc.config.description===fields.description&&sameImages
+  const unchanged=doc.config['display-name']===displayName&&doc.config.description===fields.description&&sameImages
   return {text:unchanged?text:serializeVentureConfig(next,owner,repo),document:doc,unchanged}
 }

@@ -16,6 +16,10 @@ type DraftBase={repositoryId:number;branch:string;headSha?:string;fileSha:string
 type Editor={revision?:number;snapshot:ProfileSnapshot;profile:VentureProfileFields|null;readme:string|null;description:string|null;descriptionConflict?:boolean;stale:boolean;profileConflict?:DraftBase;readmeConflict?:DraftBase}
 type Picked={file:File;slot:'cover'|'banner';format:'jpg'|'webp';url:string;decoded:boolean;base:DraftBase}
 type Recovery={key:string;check:ProfileCheck}
+type Receipt={actor:number;result:ProfileResult;evidence:FileWriteEvidence;submittedText?:string;coverUrl?:string}
+type CoverCandidate={key:string;path:'cover.jpg'|'cover.webp';url:string;fileSha:string;verified:boolean}
+const sameEvidence=(a:FileWriteEvidence,b:FileWriteEvidence)=>a.repositoryId===b.repositoryId&&a.branch===b.branch&&a.path===b.path&&a.expectedHeadSha===b.expectedHeadSha&&a.expectedFileSha===b.expectedFileSha&&a.digest===b.digest
+const confirmedFile=(result:ProfileResult)=>result.state==='file_committed'||result.state==='file_unchanged'
 const kinds=['venture-config','venture-readme','venture-cover','venture-banner'] as const
 const lock=(writes:Writes,kind:VentureWriteKind)=>{const record=writes.records[kind];return !!record&&record.state!=='confirmed'}
 const pathFor=(action:ProfileAction):ProfilePath=>action.action==='save_profile'?'venture.config.yaml':action.action==='save_readme'?'README.md':(action.slot+'.'+action.format) as ProfilePath
@@ -62,8 +66,11 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  const [descriptionReceipt,setDescriptionReceipt]=useState<{actor:number;repositoryId:number;value:string}|null>(null),[descriptionCheck,setDescriptionCheck]=useState<{actor:number;repositoryId:number;digest:string;matches:boolean}|null>(null)
  const [imageError,setImageError]=useState<{slot:'cover'|'banner';message:string}|null>(null)
  const [open,setOpen]=useState(autoOpen),[editor,setEditor]=useState<Editor|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
- const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,{actor:number;result:ProfileResult}>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
+ const [uploadStage,setUploadStage]=useState<'upload'|'cover-save'>('upload')
+ const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,Receipt>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
+ const [coverSelection,setCoverSelection]=useState<{key:string;decoded:boolean}|null>(null)
  const read=useRef<AbortController|null>(null),check=useRef<AbortController|null>(null),prepare=useRef(false)
+ const revisionRef=useRef(writes.revision);revisionRef.current=writes.revision
  const uploadDialog=useRef<HTMLDialogElement|null>(null),uploadRelease=useRef<(()=>void)|null>(null)
  const uploadFocus=useRef<{actor:number;repositoryId:number;owner:string;repo:string;slot:'cover'|'banner';previous:HTMLElement|null;head?:string}|null>(null)
  const active=enabled&&writes.canUseApp&&writes.actor!==null&&(!readmeOnly||writes.actor===expectedActor&&editor?.snapshot.repositoryId===expectedRepositoryId)&&editor?.snapshot.actorId===writes.actor?editor:null
@@ -76,7 +83,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  useEffect(()=>{onDirty(profileDirty||readmeDirty||descriptionDirty)},[onDirty,profileDirty,readmeDirty,descriptionDirty])
  useEffect(()=>()=>{read.current?.abort();check.current?.abort();uploadRelease.current?.()},[])
  useEffect(()=>()=>{if(picked?.url)URL.revokeObjectURL(picked.url)},[picked?.url])
- const load=async(actor:number,mode:'session'|'discard'|'after'|'after_description',result?:ProfileResult,previous?:Editor,upload?:{slot:'cover'|'banner';deadline:number})=>{
+ const load=async(actor:number,mode:'session'|'discard'|'after'|'after_description',result?:ProfileResult,previous?:Editor,upload?:{slot:'cover'|'banner';deadline:number},coverOnly=false):Promise<Editor|undefined>=>{
   if(!api.getProfileFiles)return
   read.current?.abort();const controller=new AbortController();read.current=controller;setLoading(true);setError('')
   try{
@@ -84,8 +91,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    if(controller.signal.aborted||actorRef.current!==actor)return
    if(readmeOnly&&snapshot.repositoryId!==expectedRepositoryId)throw Error('活动来源仓库身份已变化，请重新核验')
    const fresh={...seed(snapshot,owner,repo),revision:writes.revision}
-   setEditor(old=>{
-    const prior=previous??old
+   const merge=(prior:Editor|null):Editor=>{
     if(mode==='discard'||!prior||prior.snapshot.actorId!==actor)return fresh
     const priorBase=seed(prior.snapshot,owner,repo),keepProfile=!same(prior.profile,priorBase.profile),keepReadme=prior.readme!==priorBase.readme
     if(prior.snapshot.repositoryId!==snapshot.repositoryId)return {...prior,revision:writes.revision,stale:true}
@@ -93,6 +99,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
       snapshot.branch===prior.snapshot.branch&&!!snapshot.headSha&&snapshot.headSha===result.headSha&&shaFor(snapshot,result.path)===result.fileSha
     const savedProfile=!!targetOK&&result?.path==='venture.config.yaml'
     const savedReadme=!!targetOK&&result?.path==='README.md'
+    const retainedCoverDraft=savedProfile&&coverOnly&&prior.profile&&fresh.profile?{...prior.profile,cover:fresh.profile.cover}:null
     const retainProfile=!savedProfile&&(keepProfile||!!prior.profileConflict)
     const retainReadme=!savedReadme&&(keepReadme||!!prior.readmeConflict)
     const headTrusted=!!targetOK||snapshot.branch===prior.snapshot.branch&&snapshot.headSha===prior.snapshot.headSha
@@ -103,15 +110,17 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
      return headTrusted&&sameFile(base,snapshot,path)?undefined:base
     }
     const keepDescription=(prior.description!==priorBase.description||!!prior.descriptionConflict)&&!(mode==='after_description'&&fresh.description===prior.description)
-    return {...fresh,description:keepDescription?prior.description:fresh.description,descriptionConflict:keepDescription&&(!!prior.descriptionConflict||fresh.description!==priorBase.description),profile:retainProfile?prior.profile:fresh.profile,readme:retainReadme?prior.readme:fresh.readme,
+    return {...fresh,description:keepDescription?prior.description:fresh.description,descriptionConflict:keepDescription&&(!!prior.descriptionConflict||fresh.description!==priorBase.description),profile:retainedCoverDraft??(retainProfile?prior.profile:fresh.profile),readme:retainReadme?prior.readme:fresh.readme,
       profileConflict:conflict('venture.config.yaml',retainProfile,prior.profileConflict),
       readmeConflict:conflict('README.md',retainReadme,prior.readmeConflict)}
-   })
+   }
+   if(previous){const merged=merge(previous);setEditor(merged);return merged}
+   setEditor(merge);return fresh
   }catch(e){if(!controller.signal.aborted&&actorRef.current===actor){if(upload)setImageError({slot:upload.slot,message:errorText(e)});else setError(errorText(e));setEditor(old=>old?.snapshot.actorId===actor?{...old,stale:true}:null)}}
   finally{if(upload)controller.abort();if(read.current===controller){read.current=null;setLoading(false)}}
  }
  useEffect(()=>{
-  read.current?.abort();check.current?.abort();setLoading(false);setError('');setRecovery(null);setDescriptionCheck(null);setDescriptionReceipt(null);setPicked(null);setReadmePreview(false);setImageError(null)
+  read.current?.abort();check.current?.abort();setLoading(false);setError('');setRecovery(null);setDescriptionCheck(null);setDescriptionReceipt(null);setPicked(null);setCoverSelection(null);setReadmePreview(false);setImageError(null)
   if(!enabled||!open||!writes.canUseApp||writes.actor===null||readmeOnly&&writes.actor!==expectedActor)return
   void load(writes.actor,'session')
   return ()=>{read.current?.abort();check.current?.abort()}
@@ -139,6 +148,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  },[active,preparing,loading,interactionLoading,interactionHead,writes.actor,writes.pending,owner,repo])
  const configLocked=['venture-init','venture-config','venture-member','venture-channel-sync'].some(kind=>lock(writes,kind as VentureWriteKind))
  const editProfile=!!active?.profile&&active.snapshot.canSaveProfile&&!active.profileConflict&&!blocked&&!configLocked
+ const canSaveCover=editProfile&&active?.snapshot.canSaveFiles===true&&!lock(writes,'venture-cover')
  const editReadme=active?.readme!==null&&active?.snapshot.canSaveFiles===true&&!active.readmeConflict&&!blocked&&!lock(writes,'venture-readme')
  const editDescription=!!active&&active.description!==null&&active.snapshot.canSaveDescription===true&&!!api.saveRepositoryDescription&&!active.descriptionConflict&&!blocked&&!lock(writes,'venture-description')
  async function submitDescription(){
@@ -205,19 +215,31 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   uploadRelease.current=release
   return release
  }
- async function submit(action:ProfileAction,sourceBytes:Uint8Array|(()=>Promise<Uint8Array>)){
+ // A cover reference is built from the verified snapshot, never the editable profile draft.
+ function coverPatch(snapshot:ProfileSnapshot,url:string){
+  const fields=seed(snapshot,owner,repo).profile
+  if(!fields||!snapshot.canSaveProfile||!snapshot.canSaveFiles||snapshot.protectedBranch||snapshot.branch!=='main'||!snapshot.headSha||!snapshot.config||snapshot.config.state==='blocked')return null
+  const profile={...fields,cover:url}
+  try{return {profile,text:prepareVentureProfilePatch(snapshot.config.text??null,profile,owner,repo).text}}catch{return null}
+ }
+ const sourceOf=(result:ProfileResult)=>result.prUrl??result.branchUrl??(result.commitSha?'https://github.com/'+owner+'/'+repo+'/commit/'+result.commitSha:undefined)
+ async function submit(action:ProfileAction,sourceBytes:Uint8Array|(()=>Promise<Uint8Array>),coverReference=false){
   const prior=live.current,actor=writes.actor,kind=kindFor(action),path=pathFor(action)
   if(!prior||actor===null||!api.writeProfileFile||blocked||prepare.current||lock(writes,kind)||!prior.snapshot.headSha||prior.snapshot.branch!=='main')return
   const fileSha=shaFor(prior.snapshot,path)
   if(fileSha===undefined||action.action==='save_profile'&&(!prior.snapshot.canSaveProfile||configLocked||prior.profileConflict)||action.action==='save_readme'&&prior.readmeConflict||action.action!=='save_profile'&&!prior.snapshot.canSaveFiles)return
-  if(!window.confirm(action.action==='upload_profile_image'?(fileSha?'确认替换 '+path+' 并提交到项目？':'确认上传 '+path+' 并提交到项目？'):action.action==='save_profile'?'确认保存项目资料？':'确认保存详细介绍？'))return
+  const coverUpload=action.action==='upload_profile_image'&&action.slot==='cover'
+  if((coverUpload||coverReference)&&!canSaveCover)return
+  const confirmation=coverUpload?(fileSha?'确认替换图片并保存为项目封面？':'确认上传图片并保存为项目封面？'):coverReference?'确认将已核验的图片保存为项目封面？':action.action==='upload_profile_image'?(fileSha?'确认替换 '+path+' 并提交到项目？':'确认上传 '+path+' 并提交到项目？'):action.action==='save_profile'?'确认保存项目资料？':'确认保存详细介绍？'
+  if(!window.confirm(confirmation))return
   prepare.current=true;setPreparing(true);setError('')
-  const imageSlot=action.action==='upload_profile_image'?action.slot:null
+  const imageSlot=coverReference?'cover':action.action==='upload_profile_image'?action.slot:null
+  const revision=writes.revision
   const upload=imageSlot?{slot:imageSlot,deadline:Date.now()+90000}:undefined
   const report=(message:string)=>imageSlot?setImageError({slot:imageSlot,message}):setError(message)
   let release:((head?:string)=>void)|undefined,focusHead:string|undefined
   try{
-   if(imageSlot){setImageError(null);release=beginUpload(imageSlot)}
+   if(imageSlot){setImageError(null);setUploadStage(coverReference?'cover-save':'upload');release=beginUpload(imageSlot)}
    const bytes=typeof sourceBytes==='function'?await waitUpload(sourceBytes(),upload?.deadline,'读取图片超时，未提交文件。'):sourceBytes
    if(live.current!==prior||actorRef.current!==actor||release&&uploadRelease.current!==release)return
    if(action.action==='upload_profile_image')action={...action,content:base64(bytes)}
@@ -230,17 +252,76 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    try{
     const result=await waitUpload(api.writeProfileFile(owner,repo,actor,evidence,action,job.controller.signal),upload?.deadline,'图片上传超时，写入结果未知，请先核查。')
     if(!writes.isCurrent(job))return
-    const source=result.prUrl??result.branchUrl??(result.commitSha?'https://github.com/'+owner+'/'+repo+'/commit/'+result.commitSha:undefined)
+    const source=sourceOf(result)
     const unknown=result.state==='file_unknown'||result.state==='partial_failure'
     if(result.state==='file_unchanged'){if(!writes.clear(kind,job))return}
     else if(!writes.persist(job,{state:unknown?'pending':result.state==='awaiting_pr_merge'?'pending_pr':'confirmed',...(source?{source}:{}),fileEvidence:evidence}))return
-    setReceipts(old=>({...old,[kind]:{actor,result}}))
+    const submittedText=action.action==='upload_profile_image'?undefined:new TextDecoder().decode(bytes)
+    setReceipts(old=>({...old,[kind]:{actor,result,evidence,submittedText,...(coverReference&&action.action==='save_profile'?{coverUrl:action.profile.cover}:{})}}))
     if(unknown||result.state==='awaiting_pr_merge'){if(unknown)await load(actor,'session',undefined,undefined,upload);return}
     let next=prior
     if(action.action==='upload_profile_image'&&result.url&&prior.profile){
      next={...prior,profile:{...prior.profile,[action.slot]:result.url}};setEditor(next);setPicked(null)
+    }else if(coverReference&&action.action==='save_profile'&&prior.profile){
+     next={...prior,profile:{...prior.profile,cover:action.profile.cover}}
     }
-    await load(actor,'after',result,next,upload)
+    const observed=await load(actor,'after',result,next,upload,coverReference)
+    if(!writes.isCurrent(job))return
+    if(coverUpload&&result.url&&upload){
+     const url=result.url
+     const failCover=(message:string)=>report('图片已上传，封面尚未保存。'+message)
+     // A confirmed upload is not permission to write a changed or unverified config.
+     if(!observed||observed.stale||observed.profileConflict||observed.snapshot.repositoryId!==evidence.repositoryId||
+       observed.snapshot.actorId!==actor||observed.snapshot.headSha!==result.headSha||shaFor(observed.snapshot,path)!==result.fileSha||
+       !sameFile(draftBase(prior.snapshot,'venture.config.yaml'),observed.snapshot,'venture.config.yaml')){
+      failCover('请重新读取并核验后，只保存封面引用。')
+      if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}return
+     }
+     const patch=coverPatch(observed.snapshot,url),configSha=shaFor(observed.snapshot,'venture.config.yaml')
+     if(!patch||configSha===undefined){failCover('请核对项目资料的权限及版本。');if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}return}
+     let configDigest:string
+     try{configDigest=await waitUpload(digest(new TextEncoder().encode(patch.text)),upload.deadline,'保存封面准备超时，请继续保存封面。')}
+     catch(e){failCover(errorText(e));if(writes.isCurrent(job)&&result.state==='file_committed'){focusHead=result.headSha;onSaved()}return}
+     if(!writes.isCurrent(job)||actorRef.current!==actor||revisionRef.current!==revision||uploadRelease.current!==release||Date.now()>=upload.deadline){if(writes.isCurrent(job)){failCover('请重新核验后继续保存封面。');if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}}return}
+     setUploadStage('cover-save')
+     const configEvidence:FileWriteEvidence={repositoryId:evidence.repositoryId,branch:'main',path:'venture.config.yaml',expectedHeadSha:result.headSha!,expectedFileSha:configSha,digest:configDigest}
+     // Release only the in-memory flight of the confirmed file; its durable receipt remains.
+     // The modal and prepare gate span both phases, and begin rechecks actor and file locks.
+     writes.finish(job)
+     const configJob=writes.begin('venture-config',{state:'pending',fileEvidence:configEvidence},false,actor)
+     if(!configJob){failCover('请核查原项目资料操作后继续保存。');if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}return}
+     try{
+      const saved=await waitUpload(api.writeProfileFile(owner,repo,actor,configEvidence,{action:'save_profile',profile:patch.profile},configJob.controller.signal),upload.deadline,'保存封面超时，写入结果未知，请先核查。')
+      if(!writes.isCurrent(configJob))return
+      const source=sourceOf(saved),unknown=saved.state==='file_unknown'||saved.state==='partial_failure'
+      if(saved.state==='file_unchanged'){if(!writes.clear('venture-config',configJob))return}
+      else if(!writes.persist(configJob,{state:unknown?'pending':saved.state==='awaiting_pr_merge'?'pending_pr':'confirmed',...(source?{source}:{}),fileEvidence:configEvidence}))return
+      setReceipts(old=>({...old,'venture-config':{actor,result:saved,evidence:configEvidence,submittedText:patch.text,coverUrl:url}}))
+      if(!confirmedFile(saved)){
+       failCover(saved.state==='awaiting_pr_merge'?'修改申请待审核合并。':'请核查项目资料的写入结果，不要重复提交。')
+       if(unknown)await load(actor,'session',undefined,undefined,upload)
+       return
+      }
+      const checked=await load(actor,'after',saved,observed,upload,true)
+      if(!writes.isCurrent(configJob))return
+      if(!checked||checked.stale||checked.snapshot.repositoryId!==evidence.repositoryId||checked.snapshot.headSha!==saved.headSha||shaFor(checked.snapshot,'venture.config.yaml')!==saved.fileSha||
+        seed(checked.snapshot,owner,repo).profile?.cover!==url)report('封面引用已提交，当前生效状态尚未确认，请重新读取资料。')
+      else{setImageError(null);focusHead=saved.headSha}
+      if(result.state==='file_committed'||saved.state==='file_committed')onSaved()
+     }catch(e){
+      if(writes.isCurrent(configJob)){
+       if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear('venture-config',configJob)
+       failCover(writeFailureText(e,'保存封面',!(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false),'资料文件请求失败'))
+       setEditor(old=>old?{...old,stale:true}:old)
+       if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}
+      }
+     }finally{writes.finish(configJob);configJob.controller.abort()}
+     return
+    }
+    if(coverReference&&action.action==='save_profile'&&confirmedFile(result)){
+     if(observed&&!observed.stale&&observed.snapshot.headSha===result.headSha&&shaFor(observed.snapshot,'venture.config.yaml')===result.fileSha&&seed(observed.snapshot,owner,repo).profile?.cover===action.profile.cover)setCoverSelection(null)
+     else report('封面引用已提交，当前生效状态尚未确认，请重新读取资料。')
+    }
     if(result.state==='file_committed'&&writes.isCurrent(job)){focusHead=result.headSha;onSaved()}
    }catch(e){
     if(writes.isCurrent(job)){
@@ -269,7 +350,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   try{const url=URL.createObjectURL(file);setError('');setImageError(null);setPicked({file,slot,format,url,decoded:false,base:draftBase(active.snapshot,slot+'.'+format)})}catch{setImageError({slot,message:'无法预览所选图片'})}
  }
  async function upload(){
-  if(!picked?.decoded||!pickedCurrent||blocked||!active||!active.snapshot.canSaveFiles||prepare.current)return
+  if(!picked?.decoded||!pickedCurrent||blocked||!active||!active.snapshot.canSaveFiles||prepare.current||picked.slot==='cover'&&!canSaveCover)return
   const selected=picked,expected=shaFor(active.snapshot,selected.slot+'.'+selected.format)
   if(expected===undefined)return
   // Confirmation and the synchronous prepare gate in submit precede even the file read.
@@ -286,8 +367,52 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   }catch(e){if(!controller.signal.aborted)setError(errorText(e))}
   finally{if(check.current===controller)check.current=null}
  }
- const visibleReceipts=kinds.flatMap(kind=>{const receipt=receipts[kind];return receipt?.actor===writes.actor&&!writes.checking?[receipt.result]:[]})
+ const visibleReceiptEntries=kinds.flatMap(kind=>{const receipt=receipts[kind];return receipt&&receipt.actor===writes.actor&&!writes.checking&&(!active||active.snapshot.repositoryId===receipt.evidence.repositoryId)?[{kind,receipt}]:[]})
+ const visibleReceipts=visibleReceiptEntries.map(({receipt})=>receipt.result)
  const github='https://github.com/'+owner+'/'+repo
+ const coverCandidates:CoverCandidate[]=active?.snapshot.headSha&&active.snapshot.canSaveFiles&&baseline?.profile?(['cover.jpg','cover.webp'] as const).flatMap(path=>{
+  const file=active.snapshot.images?.[path]
+  if(file?.state!=='ready'||!file.sha)return []
+  const url='https://raw.githubusercontent.com/'+owner+'/'+repo+'/'+active.snapshot.headSha+'/'+path
+  const previous=receipts['venture-cover']
+  const verified=previous&&previous.actor===writes.actor&&previous.evidence.repositoryId===active.snapshot.repositoryId&&confirmedFile(previous.result)&&previous.result.headSha===active.snapshot.headSha&&previous.result.fileSha===file.sha&&previous.result.path===path&&previous.result.url===url
+  if(baseline.profile?.cover===url||previous&&previous.actor===writes.actor&&previous.evidence.repositoryId===active.snapshot.repositoryId&&confirmedFile(previous.result)&&previous.result.url===baseline.profile?.cover&&previous.result.path===path&&previous.result.fileSha===file.sha)return []
+  return [{key:JSON.stringify([writes.actor,active.snapshot.repositoryId,active.snapshot.headSha,path,file.sha]),path,url,fileSha:file.sha,verified:!!(file.recoverable||verified)}]
+ }):[]
+ const selectedCover=coverCandidates.find(c=>c.key===coverSelection?.key)
+ // Ordinary settings reads only enumerate pinned tree metadata. An explicit
+ // candidate choice checks its bytes at the same root, before offering save.
+ async function selectCoverCandidate(candidate:CoverCandidate){
+  const prior=live.current,actor=writes.actor,revision=writes.revision
+  if(!prior||actor===null||!canSaveCover||picked||prepare.current||read.current||!api.getProfileFiles)return
+  setCoverSelection(null);setImageError(null)
+  if(candidate.verified){setCoverSelection({key:candidate.key,decoded:false});return}
+  const controller=new AbortController();read.current=controller;setLoading(true)
+  try{
+   const snapshot=await api.getProfileFiles(owner,repo,actor,controller.signal,false,candidate.path)
+   if(controller.signal.aborted||actorRef.current!==actor||revisionRef.current!==revision||live.current!==prior)return
+   const image=snapshot.images?.[candidate.path]
+   if(snapshot.actorId!==actor||snapshot.repositoryId!==prior.snapshot.repositoryId||snapshot.branch!=='main'||snapshot.headSha!==prior.snapshot.headSha||
+     !snapshot.canSaveProfile||!snapshot.canSaveFiles||snapshot.protectedBranch||!sameFile(draftBase(prior.snapshot,'venture.config.yaml'),snapshot,'venture.config.yaml')||
+     image?.state!=='ready'||image.sha!==candidate.fileSha||image.recoverable!==true){
+    setImageError({slot:'cover',message:'图片或项目资料版本无法核验，请重新读取后选择。'});return
+   }
+   setCoverSelection({key:candidate.key,decoded:false})
+  }catch(e){if(!controller.signal.aborted&&actorRef.current===actor)setImageError({slot:'cover',message:errorText(e)})}
+  finally{if(read.current===controller){read.current=null;setLoading(false)}}
+ }
+ function recoverCover(){
+  if(!active||!canSaveCover||picked||!selectedCover||!coverSelection?.decoded||prepare.current)return
+  const patch=coverPatch(active.snapshot,selectedCover.url)
+  if(patch)void submit({action:'save_profile',profile:patch.profile},new TextEncoder().encode(patch.text),true)
+ }
+ function matchingReceipt(kind:VentureWriteKind){
+  const record=writes.records[kind],receipt=receipts[kind],e=record?.fileEvidence
+  return record&&e&&receipt&&receipt.actor===writes.actor&&sameEvidence(receipt.evidence,e)&&sourceOf(receipt.result)===record.source&&
+   (record.state==='pending_pr'&&receipt.result.state==='awaiting_pr_merge'||record.state==='pending'&&(receipt.result.state==='file_unknown'||receipt.result.state==='partial_failure'))?receipt:null
+ }
+ const pendingProfile=writes.records['venture-config']?.state==='pending_pr'&&writes.records['venture-config']?.fileEvidence?.repositoryId===active?.snapshot.repositoryId
+ const profileMatchesPending=!!pendingProfile&&!!prepared&&matchingReceipt('venture-config')?.submittedText===prepared.text
  function conflictActions(path:'venture.config.yaml'|'README.md',original:DraftBase,label:string){
   if(!active)return null
   const current=active.snapshot,canAdopt=sameFile(original,current,path)&&!!current.headSha
@@ -314,23 +439,43 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    const record=writes.records[kind],e=record?.fileEvidence
    if(!e||record.state==='confirmed'||writes.checking||readmeOnly&&(writes.actor!==expectedActor||e.repositoryId!==expectedRepositoryId))return null
    const key=JSON.stringify([kind,e,record.source]),checked=recovery?.key===key?recovery.check:null
-   return <div key={kind} role="status" className={styles.profileReceipt}><p>{fileLabel(e.path)}：{record.state==='pending_pr'?'修改已提交，等待合并后生效':'写入结果待核查，不能重复提交'}</p>
-    <a href={record.source??github+'/blob/'+e.expectedHeadSha+'/'+e.path} target="_blank" rel="noreferrer">查看原文件或提交</a>{' '}
-    <a href={github+'/blob/main/'+e.path} target="_blank" rel="noreferrer">查看当前文件</a>
-    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>void checkOriginal(kind)}><RefreshIcon/>核查文件结果</button>
-    {checked&&<p>{checked.currentMatches?'当前文件与原提交内容一致':'当前文件与原提交内容不同或不存在'}。{checked.commitMatches!==undefined?(checked.commitMatches?'原提交文件内容一致。':'原提交文件内容不同。'):''}此核查不证明原请求的因果结果。</p>}
-    <button type="button" disabled={!writes.ready||writes.pending} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){setRecovery(null);if(writes.actor!==null)void load(writes.actor,'session')}}}><CheckIcon/>人工核查后解除文件锁</button></div>
+   const pendingPr=record.state==='pending_pr',prUrl=pendingPr&&record.source&&record.source.toLowerCase().startsWith(github.toLowerCase()+'/pull/')&&/^\d+$/.test(record.source.slice(github.length+6))?record.source:null
+   const disabled=!writes.ready||writes.pending||preparing||!!active&&active.snapshot.repositoryId!==e.repositoryId
+   const receipt=matchingReceipt(kind)
+   return <div key={kind} role="status" className={styles.profileReceipt+' '+styles.receiptNotice}>
+    <strong>{fileLabel(e.path)}：{pendingPr?'修改已提交，等待审核合并':'写入结果待核查，不能重复提交'}</strong>
+    <p>{pendingPr?'在 GitHub 审核并合并后，修改将生效。':'暂时无法确认修改结果，请先核查。'}</p>
+    {active&&active.snapshot.repositoryId!==e.repositoryId&&<p>原操作的项目身份已变化，请在 GitHub 核查原项目。</p>}
+    <div className={styles.receiptActions}>
+     {prUrl?<a className={styles.receiptPrimary} href={prUrl} target="_blank" rel="noreferrer">查看修改申请</a>:pendingPr&&<a href={github+'/blob/'+e.expectedHeadSha+'/'+e.path} target="_blank" rel="noreferrer">查看原文件</a>}
+     <button className={pendingPr?undefined:styles.primaryAction} type="button" disabled={disabled} onClick={()=>void checkOriginal(kind)}><RefreshIcon/>{pendingPr?'核查修改结果':'核查文件结果'}</button>
+     {!pendingPr&&record.source&&<a href={record.source} target="_blank" rel="noreferrer">查看原提交</a>}
+    </div>
+    {checked&&<p>{checked.currentMatches?'当前文件与原提交内容一致':'当前文件与原提交内容不同或不存在，尚未确认生效'}。{checked.commitMatches!==undefined?(checked.commitMatches?'原提交文件内容一致。':'原提交文件内容不同。'):''}此核查不证明原请求的因果结果。{pendingPr&&!checked.currentMatches&&'请查看修改申请。'}</p>}
+    <details className={styles.secondaryDetails}><summary>核查与恢复</summary>
+     <div className={styles.receiptActions}><a href={github+'/blob/'+e.expectedHeadSha+'/'+e.path} target="_blank" rel="noreferrer">查看原文件</a>
+      <a href={github+'/blob/main/'+e.path} target="_blank" rel="noreferrer">查看当前文件</a>
+      {receipt?.result.commitSha&&<a href={github+'/commit/'+receipt.result.commitSha} target="_blank" rel="noreferrer">查看文件提交</a>}
+      {receipt?.result.error&&<p>{receipt.result.error}</p>}
+      <button type="button" disabled={disabled} onClick={()=>{if(window.confirm('确认已在 GitHub 核查原文件、提交及审核状态，只解除核查锁？')&&writes.clear(kind)){if(receipt)setReceipts(old=>old[kind]===receipt?{...old,[kind]:undefined}:old);setRecovery(null);if(writes.actor!==null)void load(writes.actor,'session')}}}><CheckIcon/>人工核查后解除文件锁</button>
+     </div>
+    </details></div>
   })
  }
  function imageReceiptMessage(result:ProfileResult){
   const slot=result.path.startsWith('cover.')?'cover':result.path.startsWith('banner.')?'banner':null
   if(!slot||!result.url)return '文件已保存'
-  if(active&&!active.stale&&!loading&&baseline?.profile?.[slot]===result.url)return '图片已上传，项目资料已引用'
+  if(active&&!active.stale&&!loading&&baseline?.profile?.[slot]===result.url)return slot==='cover'?'封面已保存':'图片已上传，项目资料已引用'
+  if(slot==='cover'){
+   const saved=receipts['venture-config']
+   if(saved&&saved.actor===writes.actor&&saved.evidence.repositoryId===receipts['venture-cover']?.evidence.repositoryId&&saved.coverUrl===result.url&&confirmedFile(saved.result))return '封面引用已提交，当前生效状态尚待核验'
+   return '图片已上传，封面尚未保存'
+  }
   if(active&&!active.stale&&active.profile?.[slot]===result.url)return '图片已上传，保存项目资料后生效'
   return '图片文件已上传'
  }
  function receiptFor(path:string){
-    return visibleReceipts.filter(r=>r.path===path||(path==='cover'&&r.path.startsWith('cover.'))||(path==='banner'&&r.path.startsWith('banner.'))).map(visibleReceipt=><div key={visibleReceipt.path} role="status" className={styles.profileReceipt}><p>{fileLabel(visibleReceipt.path)}：{visibleReceipt.state==='file_committed'?(imageReceiptMessage(visibleReceipt)):visibleReceipt.state==='file_unchanged'?'文件内容未变化':visibleReceipt.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':'修改结果尚未确认，请先核查'}</p>
+    return visibleReceiptEntries.filter(({kind,receipt})=>matchingReceipt(kind)!==receipt).map(({receipt})=>receipt.result).filter(r=>r.path===path||(path==='cover'&&r.path.startsWith('cover.'))||(path==='banner'&&r.path.startsWith('banner.'))).map(visibleReceipt=><div key={visibleReceipt.path} role="status" className={styles.profileReceipt}><p>{fileLabel(visibleReceipt.path)}：{visibleReceipt.state==='file_committed'?(imageReceiptMessage(visibleReceipt)):visibleReceipt.state==='file_unchanged'?(visibleReceipt.path.startsWith('cover.')?imageReceiptMessage(visibleReceipt):'文件内容未变化'):visibleReceipt.state==='awaiting_pr_merge'?'修改已提交，等待合并后生效':'修改结果尚未确认，请先核查'}</p>
    {visibleReceipt.commitSha&&<a href={github+'/commit/'+visibleReceipt.commitSha} target="_blank" rel="noreferrer">查看文件提交</a>}
    {visibleReceipt.prUrl&&<a href={visibleReceipt.prUrl} target="_blank" rel="noreferrer">查看修改申请</a>}
    {visibleReceipt.url&&<label className={styles.formField}>图片文件链接<input readOnly value={visibleReceipt.url} onFocus={e=>e.currentTarget.select()}/></label>}
@@ -359,20 +504,32 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     {selected&&picked&&<>
      {!pickedCurrent&&<p role="status">图片目标版本已变化，请重新选择图片后核对替换目标。</p>}
      <div className={styles.fieldActions}>
-      <button type="button" className={styles.primaryAction} disabled={disabled||!pickedCurrent||!picked.decoded||!active||shaFor(active.snapshot,slot+'.'+picked.format)===undefined} onClick={()=>void upload()}><SettingsActionIcon name="upload"/>上传{label}</button>
+      <button type="button" className={styles.primaryAction} disabled={disabled||!pickedCurrent||!picked.decoded||!active||shaFor(active.snapshot,slot+'.'+picked.format)===undefined||slot==='cover'&&!canSaveCover} onClick={()=>void upload()}><SettingsActionIcon name="upload"/>{slot==='cover'?'上传并保存封面':'上传横幅'}</button>
       <button type="button" disabled={blocked} onClick={()=>{if(!prepare.current){setPicked(null);setImageError(null)}}}><SettingsActionIcon name="close"/>取消选择</button>
      </div>
     </>}
-    <p className={styles.fieldHint}>JPG 或静态有损 WebP。上传后保存项目资料才会引用图片。</p>
+    <p className={styles.fieldHint}>JPG 或静态有损 WebP。{slot==='cover'?'上传并保存仅修改封面，不提交其他资料草稿。':'上传后保存项目资料才会引用图片。'}</p>
+    {slot==='cover'&&!canSaveCover&&<p role="status">请先核对项目资料的版本、权限和待核查操作，才能上传并保存封面。</p>}
+    {slot==='cover'&&coverCandidates.length>0&&<details className={styles.secondaryDetails}><summary>已有封面文件</summary>
+     <p>可核验并预览当前版本的图片，只保存封面引用，无需重新上传。</p>
+     <div className={styles.receiptActions}>{coverCandidates.map(candidate=><button key={candidate.key} type="button" disabled={!canSaveCover||!!picked} aria-pressed={selectedCover?.key===candidate.key} onClick={()=>void selectCoverCandidate(candidate)}>预览 {candidate.path}</button>)}</div>
+     {selectedCover&&<><img key={selectedCover.key} className={styles.imagePreview} src={selectedCover.url} referrerPolicy="no-referrer" alt="已上传封面文件预览" onLoad={event=>{
+      const {naturalWidth:w,naturalHeight:h}=event.currentTarget
+      if(w>0&&h>0&&w<=4096&&h<=4096&&w*h<=16000000)setCoverSelection(old=>old?.key===selectedCover.key?{...old,decoded:true}:old)
+      else{setCoverSelection(null);setImageError({slot:'cover',message:'已上传图片的尺寸无法核验'})}
+     }} onError={()=>{setCoverSelection(null);setImageError({slot:'cover',message:'已上传图片无法预览，请重新核验。'})}}/>
+     <button type="button" className={styles.primaryAction} disabled={!canSaveCover||!!picked||!coverSelection?.decoded} onClick={recoverCover}>继续保存封面</button></>}
+    </details>}
    </>}
    {imageError?.slot===slot&&<p role="alert">{imageError.message}</p>}
+   {slot==='cover'&&active&&!active.stale&&!loading&&visibleReceiptEntries.some(({kind,receipt})=>kind==='venture-config'&&!!receipt.coverUrl&&confirmedFile(receipt.result)&&receipt.coverUrl===baseline?.profile?.cover)&&!visibleReceipts.some(r=>r.path.startsWith('cover.')&&r.url===baseline?.profile?.cover)&&<p role="status">封面已保存</p>}
    {recoveryFor(kind)}{receiptFor(slot)}
   </div>
  }
  if(!enabled)return null
  return <section className={styles.panel+' '+styles.profileFiles+(readmeOnly?'':' '+styles.profileSettings)} aria-label={readmeOnly?'活动详细介绍':'项目资料与详细介绍'}>
   <dialog ref={uploadDialog} className={styles.uploadDialog} aria-modal="true" aria-busy="true" aria-labelledby="profile-upload-status" onCancel={event=>event.preventDefault()}>
-   <p id="profile-upload-status" role="status" tabIndex={-1}><SettingsActionIcon name="upload"/>正在上传图片，请勿离开页面</p>
+   <p id="profile-upload-status" role="status" tabIndex={-1}><SettingsActionIcon name="upload"/>{uploadStage==='cover-save'?'正在保存封面，请勿离开页面':'正在上传图片，请勿离开页面'}</p>
   </dialog>
   <h2>{readmeOnly?'活动详细介绍':'项目资料与详细介绍'}</h2>
   {(!active||active.snapshot.branch!=='main')&&kinds.flatMap(kind=>recoveryFor(kind))}
@@ -389,7 +546,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {active.readmeConflict&&<p role="alert">详细介绍草稿的原版本已变化，请核对后处理。</p>}
    <button type="button" className={styles.compactAction} disabled={loading||writes.pending||preparing} onClick={()=>{if((profileDirty||readmeDirty||descriptionDirty)&&!window.confirm('重新读取将放弃未保存的资料或详细介绍草稿，继续？'))return;if(writes.actor!==null)void load(writes.actor,'discard')}}><RefreshIcon/>重新读取资料文件</button>
    {readmeOnly&&active.snapshot.headSha!==interactionHead&&<p role="status">活动来源版本已变化，请重新读取活动配置并核验管理权限。</p>}
-   {active.snapshot.protectedBranch&&<p role="status">当前分支需要审核，详细介绍{!readmeOnly&&'与图片'}暂不能在这里直接提交。{!readmeOnly&&!active.snapshot.canSaveProfile&&' 当前资料也不满足维护申请条件。'}</p>}
+   {active.snapshot.protectedBranch&&<p role="status" className={styles.protectedNotice}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5m0 3v1"/></svg><span>当前分支需要审核，暂不支持{readmeOnly?'直接修改详细介绍':'直接上传图片或修改详细介绍'}。{!readmeOnly&&!active.snapshot.canSaveProfile&&' 当前资料也不满足维护申请条件。'}</span></p>}
    {!active.snapshot.protectedBranch&&!active.snapshot.canSaveFiles&&<p role="status">当前 GitHub App 未授予 Contents 写入权限，资料文件仅供读取。</p>}
 
    {!readmeOnly&&(active.profile?<div className={styles.profileFieldGroup}>
@@ -409,7 +566,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    {active.profile&&<div className={styles.profileFieldGroup}>
     {!prepared&&!active.profileConflict&&<p role="alert">请核对项目名称、简介及图片链接。</p>}
     <div className={styles.fieldActions}><button type="button" className={styles.primaryAction} disabled={!editProfile||!prepared||(!profileDirty&&active.snapshot.config?.state!=='missing')} onClick={()=>{if(prepared&&active.profile)void submit({action:'save_profile',profile:active.profile},new TextEncoder().encode(prepared.text))}}><CheckIcon/>保存项目资料</button></div>
-    {profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
+    {pendingProfile?<p role="status">{profileMatchesPending?'已提交，待合并生效':profileDirty?'当前修改待审核，合并后请重新读取；当前草稿仍有未确认的修改。':'当前修改待审核，合并后请重新读取。'}</p>:profileDirty&&<p role="status">项目资料有未保存的修改。</p>}
     {active.profileConflict&&conflictActions('venture.config.yaml',active.profileConflict,'项目资料')}
    </div>}
    {recoveryFor('venture-config')}{receiptFor('venture.config.yaml')}</>}

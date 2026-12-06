@@ -913,6 +913,33 @@ function boundedJpeg(size){
  while(remaining){let total=Math.min(65537,remaining);if(remaining-total>0&&remaining-total<4)total-=4-(remaining-total);extra.push(segment(224,Buffer.alloc(total-4)));remaining-=total}
  return Buffer.concat([base.subarray(0,2),...extra,base.subarray(2)])
 }
+
+test('historical cover candidates are byte-verified only on explicit selection at the pinned root',async()=>{
+ const mock=fixedMock({rootFiles:{'README.md':'# Existing','cover.jpg':boundedJpeg(1024),'cover.webp':Buffer.from('not an image')},appPermissions:{contents:'write'}})
+ const handler=createRepoConfigHandler({fetcher:mock.fetcher})
+ async function view(extra=''){
+  const before=mock.calls.length
+  const response=await handler.fetch(productionRequest('https://example.test/api/repo-config?owner='+OWNER+'&repo='+REPO+'&view=profile&actorId=7'+extra,{headers:{cookie:http.post('/api/repo-config',{}).headers.get('cookie')}}))
+  return {response,body:await response.json(),calls:mock.calls.slice(before)}
+ }
+ const normal=await view()
+ assert.equal(normal.response.status,200,JSON.stringify(normal.body))
+ assert.equal(normal.body.images['cover.jpg'].state,'ready')
+ assert.equal(normal.body.images['cover.jpg'].recoverable,undefined)
+ assert.equal(normal.calls.filter(c=>c.path.includes('/contents/cover.')).length,0)
+ const valid=await view('&recoverCover=cover.jpg')
+ assert.equal(valid.response.status,200,JSON.stringify(valid.body))
+ assert.equal(valid.body.images['cover.jpg'].recoverable,true)
+ assert.equal(valid.calls.filter(c=>c.method==='GET'&&c.path.endsWith('/contents/cover.jpg')).length,1)
+ assert.equal(valid.body.headSha,normal.body.headSha)
+ const invalid=await view('&recoverCover=cover.webp')
+ assert.equal(invalid.response.status,200)
+ assert.equal(invalid.body.images['cover.webp'].recoverable,undefined)
+ const denied=await view('&recoverCover=README.md')
+ assert.ok(denied.response.status>=400)
+ assert.deepEqual(writes(mock.calls),[])
+})
+
 test('project cover and banner keep the exact per-file 1 MiB upload boundary',async()=>{
  assert.equal(IMAGE_LIMIT,1048576)
  const at=boundedJpeg(IMAGE_LIMIT),over=boundedJpeg(IMAGE_LIMIT+1)
