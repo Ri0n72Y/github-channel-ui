@@ -9,11 +9,16 @@ export function useTopicCovers(api:TopicPageApi,projects:TopicRepository[],ready
   const [revision,setRevision]=useState(0),[values,setValues]=useState<Map<string,string|null>>(()=>new Map())
   const [limited,setLimited]=useState(false)
   const stoppedMode=useRef(authenticated)
+  const refreshMode=useRef(authenticated)
   function refresh(){
     const old=batch.current
     const resume=old.stopped&&stoppedMode.current===authenticated
-    old.controller.abort();batch.current=newBatch(resume?[]:[...projects])
-    if(resume){for(const key of old.attempted)if(!old.requests.has(key)||values.has(key))batch.current.attempted.add(key)}
+    const changedMode=refreshMode.current!==authenticated
+    refreshMode.current=authenticated
+    // Normal list refresh reuses still-valid per-project projections. A
+    // changed login mode may explicitly recheck the previous display.
+    old.controller.abort();batch.current=newBatch(changedMode?[...projects]:[])
+    if(resume){for(const key of old.attempted)if(values.has(key))batch.current.attempted.add(key)}
     setLimited(false);setRevision(n=>n+1)
   }
   useEffect(()=>()=>batch.current.controller.abort(),[])

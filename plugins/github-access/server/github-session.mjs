@@ -38,7 +38,7 @@ export function createGithubSessionHandler({ read = readSession, getUser = githu
         const wait=readQuotaWait(quotaFetcher,scope)
         if(wait)return Response.json({error:'GitHub Session service unavailable'},{status:429,headers:{...Object.fromEntries(headers),...wait}})
         // Coalesce this display-only check, without keeping settled identity or grants.
-        const result=await pendingRead(quotaFetcher,'session-display|'+scope,async()=>{
+        const result=await pendingRead(quotaFetcher,'session-display|'+scope+'|'+String(env.GITHUB_APP_ID??''),async()=>{
           const response=await getUser('/user',session.token,{redirect:'manual'})
           if(response.status===401)return {body:{authenticated:false},status:200}
           if(await isGitHubRateLimited(response))return {body:{error:'GitHub Session service unavailable'},status:429,hints:noteReadQuota(response,{fetcher:quotaFetcher,scope,stage:'session',authentication:'session',hints:rateLimitHeaders(response)})}

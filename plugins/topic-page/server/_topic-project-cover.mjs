@@ -15,8 +15,8 @@ export async function readTopicProjectCover(request,fetcher=fetch){
   if(request.method!=='GET')return reply({error:'Method not allowed'},405)
   try{
     const params=new URL(request.url).searchParams
-    if([...params.keys()].some(k=>!['owner','repo','view','repositoryId','__lc_route'].includes(k)||params.getAll(k).length!==1)||
-       params.get('view')!=='cover'||!/^[1-9]\d*$/.test(params.get('repositoryId')||'')||!Number.isSafeInteger(Number(params.get('repositoryId'))))
+    if([...params.keys()].some(k=>!['owner','repo','view','repositoryId','refresh','__lc_route'].includes(k)||params.getAll(k).length!==1)||
+       params.get('view')!=='cover'||params.has('refresh')&&params.get('refresh')!=='1'||!/^[1-9]\d*$/.test(params.get('repositoryId')||'')||!Number.isSafeInteger(Number(params.get('repositoryId'))))
       throw fail('项目封面参数无效',400)
     const {owner,repo}=requireTopicTarget(request),id=Number(params.get('repositoryId')),base=repoPath(owner,repo)
     // A valid existing OAuth session may use its own quota. Never mint a token or fall back after an upstream failure.
@@ -58,7 +58,7 @@ export async function readTopicProjectCover(request,fetcher=fetch){
     // before projecting any data. This is an observed public snapshot, not an atomic visibility lock.
     if(token&&(await publicMetadata()).default_branch!==branch)throw fail('项目默认分支已变化',409)
     return {repositoryId:id,full_name:metadata.full_name,cover_url:cover}
-    })
+    },params.get('refresh')==='1')
     return reply(value)
   }catch(error){return topicError(error)}
 }

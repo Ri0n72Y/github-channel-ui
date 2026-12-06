@@ -46,6 +46,7 @@ function publicProject(item) {
     stargazers_count: Number.isSafeInteger(item.stargazers_count) ?
       item.stargazers_count : 0,
     language: typeof item.language === 'string' ? item.language : null,
+    ...(typeof item.pushed_at==='string'&&Number.isFinite(Date.parse(item.pushed_at))?{pushedAt:item.pushed_at}:{}),
     ...(ownerAvatar ? { owner_avatar_url: ownerAvatar } : {}),
     ...(cover ? { cover_url: cover } : {}),
   }

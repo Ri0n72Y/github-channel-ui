@@ -153,3 +153,23 @@ test('project Cover is a bounded public default-HEAD projection, not a readiness
     assert.equal((await endpoint.fetch(new Request('https://example.test'+path,{method:'POST'}))).status,405);assert.equal(calls,0)
   }finally{http.restore()}
 })
+
+test('Cover upstream cache coalesces requests and explicit recheck observes deletion or visibility changes',async()=>{
+ const head='a'.repeat(40),tree='b'.repeat(40),path='https://example.test/api/topic-projects?view=cover&owner=member&repo=project&repositoryId=42'
+ let calls=0,privateNow=false
+ const endpoint=createTopicProjectsEndpoint({fetcher:async address=>{
+  calls++;const u=new URL(address)
+  if(u.pathname==='/repos/member/project')return respond(200,{id:42,private:privateNow,full_name:'member/project',default_branch:'main'})
+  if(u.pathname.endsWith('/branches/main'))return respond(200,{name:'main',commit:{sha:head,commit:{tree:{sha:tree}}}})
+  if(u.pathname.endsWith('/git/trees/'+tree))return respond(200,{sha:tree,truncated:false,tree:[]})
+  throw Error('unexpected '+address)
+ }})
+ const get=(suffix='')=>endpoint.fetch(new Request(path+suffix))
+ const [a,b]=await Promise.all([get(),get()])
+ assert.equal(a.status,200);assert.equal(b.status,200);assert.equal(calls,3)
+ assert.equal((await get()).status,200);assert.equal(calls,3)
+ privateNow=true
+ assert.equal((await get('&refresh=1')).status,404);assert.equal(calls,4)
+ assert.equal((await get()).status,404);assert.equal(calls,5)
+ privateNow=false;assert.equal((await get()).status,200);assert.equal(calls,8)
+})

@@ -475,3 +475,37 @@ test('Topic waits survive a document reload in the same session, isolate new ses
   if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
  }
 })
+
+test('public uploaded Cover projection survives ordinary reload, invalidates on version, expiry and account change',async()=>{
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {browserRequest}=await vite.ssrLoadModule('/plugins/shared/src/browser-http.ts')
+ const previous={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,now:Date.now}
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)}
+ const marker='c'.repeat(43),other='d'.repeat(43),old='https://raw.githubusercontent.com/member/p1/'+'a'.repeat(40)+'/cover.jpg',fresh='https://raw.githubusercontent.com/member/p1/'+'b'.repeat(40)+'/cover.webp'
+ const project={id:1,owner:'member',name:'p1',full_name:'member/p1',html_url:'https://github.com/member/p1',description:'',language:null,stargazers_count:0,pushedAt:'2026-12-01T00:00:00Z'}
+ let now=Date.now(),value=old,calls=[]
+ function reload(epoch=marker){globalThis.window=Object.assign(new EventTarget(),{sessionStorage});globalThis.document={cookie:'__Host-lc-topic-read-epoch='+epoch};return createTopicPageApi(browserRequest)}
+ try{
+  Date.now=()=>now
+  globalThis.fetch=async address=>{const u=new URL(address,'https://local.test');calls.push(u);return value==='limited'?Response.json({error:'limited',stage:'cover'},{status:429,headers:{'Retry-After':'1','X-LC-Topic-Quota-Mode':'session'}}):Response.json({repositoryId:1,full_name:'member/p1',cover_url:value})}
+  assert.equal(await reload().getProjectCover(project,signal(),false,true),old)
+  assert.equal(await reload().getProjectCover(project,signal(),false,true),old);assert.equal(calls.length,1)
+  value=fresh;const changed={...project,pushedAt:'2026-12-02T00:00:00Z'}
+  assert.equal(await reload().getProjectCover(changed,signal(),false,true),fresh)
+  assert.equal(calls.at(-1).searchParams.get('refresh'),'1')
+  value=null;now+=31000
+  assert.equal(await reload().getProjectCover(changed,signal(),false,true),null)
+  assert.equal(await reload().getProjectCover(changed,signal(),false,true),null);assert.equal(calls.length,3)
+  value='https://cdn.example.test/opaque?signature=secret'
+  assert.equal(await reload(other).getProjectCover(changed,signal(),false,true),value)
+  assert.doesNotMatch([...storage.values()].join(' '),/signature|secret/)
+  await reload(other).getProjectCover(changed,signal(),false,true);assert.equal(calls.length,5)
+  value='limited';await assert.rejects(reload(other).getProjectCover(changed,signal(),true,true),{status:429})
+  await assert.rejects(reload(other).getProjectCover(changed,signal(),false,true),{status:429});assert.equal(calls.length,6)
+  value=fresh;now+=2000;assert.equal(await reload(other).getProjectCover(changed,signal(),false,true),fresh);assert.equal(calls.length,7)
+ }finally{
+  Date.now=previous.now;globalThis.fetch=previous.fetch
+  if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window
+  if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
+ }
+})
