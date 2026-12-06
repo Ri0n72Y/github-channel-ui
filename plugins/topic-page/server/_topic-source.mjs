@@ -146,17 +146,14 @@ export function createTopicSourceStore({fetcher=fetch,logger=console,now=Date.no
   const sources = createTopicReadCache({ttl:300000,limit:16,now})
   const pages = createTopicReadCache({ttl:120000,limit:80,now})
   // Attach display evidence to the cached base object, never a separately timed cache.
-  const candidates=new WeakMap(),projections=new WeakMap(),snapshotKeys=new WeakMap(),refreshed=new WeakMap()
+  const candidates=new WeakMap(),projections=new WeakMap(),snapshotKeys=new WeakMap()
   const scopedKey=(owner,repo,token)=>keyFor(owner,repo)+topicCredentialScope(token)+'|'
   const snapshotFor=(owner,repo,refresh,token)=>{
-    const key=scopedKey(owner,repo,token),cached=sources.peek(key)
-    // Repeated successful explicit refreshes in a short window cannot repeatedly
-    // invalidate the same verified source and its Search pages. Explicit writes
-    // still invalidate every credential scope immediately.
-    if(refresh&&cached&&refreshed.has(cached)&&now()-refreshed.get(cached)<10000)return Promise.resolve(cached)
+    const key=scopedKey(owner,repo,token)
+    // Explicit rechecks must observe current upstream state. Pending refreshes
+    // coalesce; active quota waits prevent repeat upstream fan-out.
     return sources.get(key,()=>readSource(owner,repo,fetcher,logger,false,(snapshot,entry)=>{
       candidates.set(snapshot,entry);snapshotKeys.set(snapshot,key)
-      if(refresh)refreshed.set(snapshot,now())
     },token,now),refresh,()=>pages.invalidate(key))
   }
   async function display(owner,repo,refresh,token){

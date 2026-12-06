@@ -464,7 +464,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     void checkReportTarget()
   }
   return <TopicPageView owner={owner} repo={repo} configOnly={configOnly} participation={configOnly?undefined:api.participation}
-    snapshot={state.snapshot} projects={covers.projects} coverLimited={covers.limited} onProjectRefresh={()=>{if(covers.limited&&!state.error){covers.refresh();return}if(state.moreError){void loadMore();return}retryPart.current=state.snapshot&&state.error?.stage==='topic-search'?'list':'all';covers.refresh();setRevision(n=>n+1)}} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+state.snapshot?.headSha+':'+state.snapshot?.configSha} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading&&!state.error}
+    snapshot={state.snapshot} projects={covers.projects} coverLimited={covers.limited} onProjectRefresh={()=>{if(covers.limited&&!state.error){covers.refresh();return}if(state.moreError){void loadMore();return}retryPart.current=state.snapshot&&state.error?.stage==='topic-search'?'list':'all';covers.refresh();setRevision(n=>n+1)}} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+revision} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading&&!state.error}
     error={state.error} windowExhausted={state.windowExhausted}
     canLoadMore={!!state.cursor} loadingMore={state.loadingMore}
     moreError={state.moreError} sentinelRef={sentinelRef}

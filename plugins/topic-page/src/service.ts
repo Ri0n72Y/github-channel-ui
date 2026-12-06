@@ -190,7 +190,6 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   // Public presentation only: remember confirmed absence as null, retain successful values on refresh failure.
   // Bounded for the Search window, not a limit on eligible projects. No persistent credentials or drafts.
   const covers=new Map<string,{value:string|null;expires:number}>(),coverPending=new Map<string,Promise<string|null>>()
-  const refreshed=new WeakMap<TopicSnapshot,number>()
   async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false){
     signal.throwIfAborted()
     const target=coverTarget(project),identity=projectCoverKey(project)
@@ -226,14 +225,12 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
         throw topicError('Topic 来源快照无效',502,'snapshot')
       return value
     }
-    const cached=snapshots.peek(key),repeat=refresh&&cached&&refreshed.has(cached)&&Date.now()-refreshed.get(cached)!<10000
     const base=await observe(snapshots.get(key,async()=>{
       const value=await load(display,refresh)
       const {effectiveBanner,...source}=value
       if(effectiveBanner)displays.set(source,Promise.resolve(value))
-      if(refresh)refreshed.set(source,Date.now())
       return source
-    },refresh&&!repeat,()=>pages.invalidate(key)),signal)
+    },refresh,()=>pages.invalidate(key)),signal)
     if(!display)return base
     if(snapshots.peek(key)!==base)throw topicError('来源快照已失效，请刷新 TopicPage',409,'snapshot')
     if(base.config?.cover)return base

@@ -51,15 +51,14 @@ export default function TopicParticipation({owner,repo,api,snapshot,projects,lis
   const valid=!!snapshot?.config&&snapshot.configState==='ready'&&stableActor(snapshot.repository.id)
   const navKey=valid&&stableActor(navigationActor)&&snapshot!.repository.full_name.toLowerCase()===(owner+'/'+repo).toLowerCase()
     ?JSON.stringify([path,navigationActor,navigationRevision,snapshot!.repository.id,snapshot!.headSha,snapshot!.config!.topic]):''
-  const [navigation,setNavigation]=useState<{key:string;api:ParticipationApi;value:ParticipationMatch;at:number}|null>(null)
+  const [navigation,setNavigation]=useState<{key:string;api:ParticipationApi;value:ParticipationMatch}|null>(null)
   useEffect(()=>{
     if(!api.myProject||!navigationAllowed||!navKey||!snapshot?.config||!stableActor(snapshot.repository.id)||!stableActor(navigationActor))return
-    if(navigation?.key===navKey&&navigation.api===api&&navigation.value.match!=='unconfirmed'&&Date.now()-navigation.at<10000)return
     const controller=new AbortController(),source={sourceId:snapshot.repository.id,sourceHead:snapshot.headSha,topic:snapshot.config.topic}
     setNavigation(null)
     void api.myProject({owner,repo},navigationActor,source,controller.signal).then(value=>{
-      if(!controller.signal.aborted)setNavigation({key:navKey,api,value,at:Date.now()})
-    }).catch(()=>{if(!controller.signal.aborted)setNavigation({key:navKey,api,value:{match:'unconfirmed'},at:Date.now()})})
+      if(!controller.signal.aborted)setNavigation({key:navKey,api,value})
+    }).catch(()=>{if(!controller.signal.aborted)setNavigation({key:navKey,api,value:{match:'unconfirmed'}})})
     return ()=>controller.abort()
   },[api,navKey,navigationAllowed])
   const match=navigationAllowed&&navKey&&navigation?.key===navKey&&navigation.api===api?navigation.value:null

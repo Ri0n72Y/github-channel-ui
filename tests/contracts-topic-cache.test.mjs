@@ -324,10 +324,14 @@ test('Topic public source and Search use valid sealed sessions without sending c
   const [a,b]=await Promise.all([auth(list,projects,'topic-fixture-one'),auth(list,projects,'topic-fixture-one')])
   assert.equal(a.status,200);assert.deepEqual(await a.json(),await b.json())
   assert.deepEqual(counts(m.calls),[7,4,1])
-  await auth(meta,source+'&refresh=1','topic-fixture-one')
+  const beforeRefresh=counts(m.calls)
+  const [freshA,freshB]=await Promise.all([auth(meta,source+'&refresh=1','topic-fixture-one'),auth(meta,source+'&refresh=1','topic-fixture-one')])
+  assert.equal(freshA.status,200);assert.equal(freshB.status,200)
+  assert.deepEqual(counts(m.calls),[beforeRefresh[0]+4,beforeRefresh[1]+2,beforeRefresh[2]])
   const after=counts(m.calls)
-  await auth(meta,source+'&refresh=1','topic-fixture-one')
-  assert.deepEqual(counts(m.calls),after)
+  // A later explicit recheck is not suppressed by a success cooldown.
+  assert.equal((await auth(meta,source+'&refresh=1','topic-fixture-one')).status,200)
+  assert.deepEqual(counts(m.calls),[after[0]+4,after[1]+2,after[2]])
   throttle=true
   const limited=await auth(list,projects,'topic-fixture-one')
   assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'30')
