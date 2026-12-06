@@ -279,6 +279,15 @@ test('member permission and registration reject revocation at the second strict 
 
 test('missing personal installation blocks member capability and registration before any Bot token or business mutation',async()=>{
  for(const personalStatus of [404,429,503])await mocked({personalStatus},async mock=>{
-  for(const call of [permission,submit]){mock.calls.length=0;const result=await call(),body=await result.json();assert.equal(body.state,personalStatus===404?'account_installation_required':'account_installation_unknown');assert.equal(body.outcomeUnknown,false);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/operator/installation']);assert.deepEqual(mock.writes,[])}
+  for(const [index,call] of [permission,submit].entries()){
+   mock.calls.length=0;const result=await call(),body=await result.json()
+   assert.equal(body.state,personalStatus===404?'account_installation_required':'account_installation_unknown')
+   assert.equal(body.outcomeUnknown,false)
+   if(personalStatus===429){
+    assert.equal(result.status,429)
+    assert.deepEqual(mock.calls.map(c=>c.path),index===0?['/user','/users/operator/installation']:['/user'],'active App quota wait prevents another installation GET, never authorizes a write')
+   }else assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/operator/installation'])
+   assert.deepEqual(mock.writes,[])
+  }
  })
 })

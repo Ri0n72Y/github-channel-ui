@@ -356,7 +356,12 @@ test('Topic configuration personal installation gate denies independent capabili
  for(const personalStatus of [404,429,503]){
   const mock=configMock({personalStatus}),handler=createTopicConfigEndpoint({fetcher:mock.fetcher});const expected=personalStatus===404?'account_installation_required':'account_installation_unknown'
   const cap=await handler.fetch(productionRequest(configUrl+'?owner=sample&repo=repo&capability=1&actorId=42',{headers:{cookie:post().headers.get('cookie')}}));assert.equal((await cap.json()).state,expected);assert.deepEqual(mock.calls.map(c=>c.path),['/user','/users/sample/installation'])
-  mock.calls.length=0;const response=await handler.fetch(post()),body=await response.json();assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false);assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/sample/installation']])
+  mock.calls.length=0;const response=await handler.fetch(post()),body=await response.json()
+  assert.equal(body.state,expected);assert.equal(body.outcomeUnknown,false)
+  if(personalStatus===429){
+   assert.equal(cap.status,429);assert.equal(response.status,429)
+   assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user']],'active App quota wait prevents repeat installation read and any mutation')
+  }else assert.deepEqual(mock.calls.map(c=>[c.method,c.path]),[['GET','/user'],['GET','/users/sample/installation']])
  }
 })
 
