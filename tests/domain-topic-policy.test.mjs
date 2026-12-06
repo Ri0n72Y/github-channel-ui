@@ -71,7 +71,7 @@ test('a sparse whitelist advances the actual cursor, excludes the source and dup
   assert.equal(result.windowExhausted,false)
 })
 
-test('Masonry keeps existing cards stationary when appending and only shifts cards below a resized card in the same column',()=>{
+test('Masonry keeps stable appends stationary and rebalances measured height changes',()=>{
   const keys=['a','b','c','d','e']
   const heights=[100,180,90,70,60]
   const input={keys,heights,width:500,gap:10}
@@ -89,6 +89,33 @@ test('Masonry keeps existing cards stationary when appending and only shifts car
     {left:0,top:0,width:245},{left:255,top:0,width:245},
     {left:0,top:150,width:245},{left:255,top:190,width:245},{left:0,top:250,width:245},
   ])
+})
+
+test('Masonry rebalances late covers in a five-column list, including shrink and stable append',()=>{
+  const keys=['a','b','c','d','e','f'], width=1200
+  const short=[100,100,100,100,80,80], tall=[100,100,100,100,320,320]
+  const before=layoutMasonry({keys,heights:short,width})
+  assert.deepEqual(before.assignments,[0,1,2,3,4,4])
+  assert.equal(before.positions[5].top,93)
+  const after=layoutMasonry({keys,heights:tall,width,previous:before})
+  assert.deepEqual(after.assignments,[0,1,2,3,4,0])
+  assert.equal(after.positions[5].top,113)
+  assert.equal(after.height,433)
+  const same=layoutMasonry({keys,heights:tall,width,previous:after})
+  assert.deepEqual(same,after)
+  const appended=layoutMasonry({keys:[...keys,'g'],heights:[...tall,70],width,previous:after})
+  assert.deepEqual(appended.positions.slice(0,6),after.positions)
+  assert.equal(appended.assignments[6],1)
+  const failed=layoutMasonry({keys,heights:[100,100,100,100,80,320],width,previous:after})
+  assert.deepEqual(failed.assignments,[0,1,2,3,4,4])
+  assert.equal(failed.height,413)
+  // Noise within one measurement bucket has no effect; fractional card
+  // heights and available width are conservative for collision/overflow.
+  const fraction=layoutMasonry({keys,heights:tall.map(h=>h+0.1),width:1200.3})
+  const noise=layoutMasonry({keys,heights:tall.map(h=>h+0.2),width:1200.4,previous:fraction})
+  assert.deepEqual(noise,fraction)
+  assert.equal(fraction.positions[5].top,113.5)
+  assert.ok(fraction.positions.every(p=>p.left+p.width<=1200.3))
 })
 
 test('Masonry geometry contains every card and does not overlap across measured viewport widths',()=>{

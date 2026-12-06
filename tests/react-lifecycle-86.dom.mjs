@@ -5195,6 +5195,117 @@ test('Title uses verified v2 cover only after explicit banner sources and does n
  }
 })
 
+
+test('Registered Topic Masonry balances progressive covers, coalesces measurements and keeps source order and focus',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain\nwhitelist: false\n',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ const project=id=>({id,name:'p'+id,owner:'member',full_name:'member/p'+id,html_url:'https://github.com/member/p'+id,description:'Project '+id,stargazers_count:0,language:null})
+ const pending=deferred(),calls=[],observers=new Set(),frames=new Map()
+ const oldRect=HTMLElement.prototype.getBoundingClientRect,oldObserver=globalThis.ResizeObserver,oldRaf=window.requestAnimationFrame,oldCancel=window.cancelAnimationFrame
+ let width=1200,frameId=0,measurements=0,app
+ const measured=new Map()
+ function rect(w,h){return {x:0,y:0,left:0,top:0,right:w,bottom:h,width:w,height:h}}
+ HTMLElement.prototype.getBoundingClientRect=function(){
+  if(this.getAttribute('aria-label')==='Topic 项目'||this.getAttribute('aria-label')==='正在加载项目')return rect(width,parseFloat(this.style.height)||0)
+  if(this.hasAttribute('data-topic-masonry-item')){
+   measurements++
+   const title=this.querySelector('h3')?.textContent
+   const value=measured.get(title)??(title==='p5'||title==='p6'?80:100)
+   return rect(parseFloat(this.style.width)||width,value)
+  }
+  return oldRect.call(this)
+ }
+ globalThis.ResizeObserver=class{
+  constructor(callback){this.callback=callback;observers.add(this)}
+  observe(){}
+  disconnect(){observers.delete(this)}
+ }
+ window.requestAnimationFrame=fn=>{const id=++frameId;frames.set(id,fn);return id}
+ window.cancelAnimationFrame=id=>frames.delete(id)
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test');assert.equal(init.method??'GET','GET');calls.push(u.pathname+u.search)
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:false})
+  if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  assert.equal(u.pathname,'/api/topic-projects')
+  if(u.searchParams.get('view')==='cover'){
+   const id=Number(u.searchParams.get('repositoryId'))
+   if(id===5)await pending.promise
+   return Response.json({repositoryId:id,full_name:'member/p'+id,cover_url:id===5||id===6?'https://cdn.example.test/p'+id+'.jpg':null})
+  }
+  const page=Number(u.searchParams.get('page'))
+  return Response.json({page,offset:0,perPage:100,totalCount:7,hasNext:page===1,nextPage:page===1?2:null,nextOffset:page===1?0:null,windowExhausted:false,items:page===1?Array.from({length:6},(_,i)=>project(i+1)):[project(7)]})
+ })
+ const cards=()=>[...app.host.querySelectorAll('[role="listitem"]')]
+ const list=()=>app.host.querySelector('[role="list"][aria-label="Topic 项目"]')
+ const geometry=()=>cards().map(c=>({left:parseFloat(c.style.left),top:parseFloat(c.style.top),width:parseFloat(c.style.width)}))
+ const image=id=>app.host.querySelector('img[alt="member/p'+id+' 项目封面"]')
+ const names=()=>cards().map(c=>c.querySelector('h3').textContent)
+ async function until(condition){for(let i=0;i<80&&!condition();i++)await act(async()=>{await new Promise(r=>setTimeout(r,10))});assert.ok(condition())}
+ async function measure(){
+  const callbacks=[...frames.values()];frames.clear()
+  await act(async()=>callbacks.forEach(fn=>fn(0)))
+ }
+ function notify(){for(const observer of observers)observer.callback([])}
+ function assertGeometry(){
+  const boxes=geometry(),height=parseFloat(list().style.height)
+  assert.equal(list().dataset.measured,'true')
+  for(const [i,b] of boxes.entries()){
+   const h=measured.get(names()[i])??(names()[i]==='p5'||names()[i]==='p6'?80:100)
+   assert.ok(b.left>=0&&b.top>=0&&b.left+b.width<=width+1e-7&&b.top+h<=height+1e-7)
+   for(const [j,other] of boxes.slice(0,i).entries()){
+    const otherH=measured.get(names()[j])??(names()[j]==='p5'||names()[j]==='p6'?80:100)
+    assert.ok(b.left+b.width<=other.left+1e-7||other.left+other.width<=b.left+1e-7||b.top+h<=other.top||other.top+otherH<=b.top)
+   }
+  }
+  assert.equal(height,Math.max(...boxes.map((b,i)=>b.top+Math.ceil((measured.get(names()[i])??(names()[i]==='p5'||names()[i]==='p6'?80:100))*2)/2)))
+ }
+ try{
+  app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+  await until(()=>cards().length===6&&calls.some(c=>c.includes('repositoryId=5')))
+  assert.deepEqual(names(),['p1','p2','p3','p4','p5','p6'])
+  const original=cards(),focus=original[5].querySelector('a')
+  focus.focus();assert.equal(document.activeElement,focus)
+  const before=geometry();assert.equal(before[5].left,before[4].left);assert.equal(before[5].top,93)
+  assertGeometry()
+  pending.resolve();await until(()=>image(5)&&image(6))
+  const readCount=calls.length
+  measured.set('p5',320);measured.set('p6',320)
+  await act(async()=>{image(5).dispatchEvent(new Event('load'));image(6).dispatchEvent(new Event('load'));notify();notify()})
+  const scheduled=frames.size;assert.ok(scheduled>=1)
+  const count=measurements;await measure()
+  const balanced=geometry();assert.equal(balanced[5].left,0);assert.equal(balanced[5].top,113)
+  assert.equal(parseFloat(list().style.height),433);assertGeometry()
+  assert.equal(measurements-count,6,'one layout measurement for the same-frame events')
+  assert.deepEqual(cards(),original);assert.equal(document.activeElement,focus)
+  notify();await measure();assert.deepEqual(geometry(),balanced);assert.equal(frames.size,0)
+  assert.equal(calls.length,readCount,'layout events do not issue business requests')
+  // A real image error removes its image, and the measured height drops.
+  measured.set('p5',80);await act(async()=>image(5).dispatchEvent(new Event('error')))
+  assert.equal(image(5),null);notify();await measure()
+  const failed=geometry();assert.equal(failed[5].left,failed[4].left);assert.equal(failed[5].top,93)
+  assertGeometry();assert.equal(document.activeElement,focus);assert.equal(calls.length,readCount)
+  // Same-column width change, text wrapping, then a column-count change.
+  width=1150;measured.set('p1',180);await act(async()=>window.dispatchEvent(new Event('resize')));await measure()
+  assert.notEqual(geometry()[0].width,failed[0].width);assertGeometry()
+  width=700;await act(async()=>window.dispatchEvent(new Event('resize')));await measure()
+  assert.equal(new Set(geometry().map(b=>b.left)).size,3);assertGeometry()
+  const stable=geometry(),appendButton=buttonWith(app.host,'加载更多')
+  await act(async()=>appendButton.click());await until(()=>cards().length===7)
+  await until(()=>calls.some(c=>c.includes('repositoryId=7')))
+  assert.deepEqual(geometry().slice(0,6),stable);assertGeometry()
+  assert.deepEqual(cards().slice(0,6),original);assert.equal(document.activeElement,focus)
+  assert.deepEqual(names(),['p1','p2','p3','p4','p5','p6','p7'])
+  assert.equal(calls.filter(c=>c.includes('/api/topic-projects?')&&!c.includes('view=cover')).length,2)
+ }finally{
+  pending.resolve()
+  if(app)await app.close()
+  HTMLElement.prototype.getBoundingClientRect=oldRect
+  if(oldObserver===undefined)delete globalThis.ResizeObserver;else globalThis.ResizeObserver=oldObserver
+  window.requestAnimationFrame=oldRaf;window.cancelAnimationFrame=oldCancel
+ }
+})
+
 test('Topic covers are progressive, stop on rate limit, keep list and synchronize only on manual refresh',async()=>{
  const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
