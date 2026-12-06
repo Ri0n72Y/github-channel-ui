@@ -674,3 +674,44 @@ test('public read routes authenticate only repository metadata with the existing
   for(const [k,v] of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v}
  }
 })
+
+test('concurrent project home and issue reads share only a pending access flight; strict fresh checks remain independent',async()=>{
+ const mock=fakeGitHub()
+ await visitor(mock,async()=>{
+  const pair=await Promise.all([get(repoHome,'/api/repo-home'+target),get(issueComments,'/api/issue-comments'+target+'&number=2')])
+  assert.deepEqual(pair.map(r=>r.status),[200,200])
+  assert.equal(mock.calls.filter(c=>c.path===prefix).length,1,'two display requests share one metadata GET instead of two')
+  assert.equal(mock.calls.filter(c=>c.path===prefix+'/installation').length,1)
+  assert.equal(mock.calls.filter(c=>c.path.endsWith('/access_tokens')).length,1,'one scoped token POST instead of two')
+  const before=mock.calls.length
+  assert.equal((await get(repoHome,'/api/repo-home'+target)).status,200)
+  assert.equal(mock.calls.slice(before).filter(c=>c.path===prefix).length,1,'a subsequent explicit read is fresh')
+  assert.equal(mock.calls.slice(before).filter(c=>c.method==='POST').length,1)
+  const count=mock.calls.length
+  const options={owner:'collective',repo:'ledger',env,fetcher:mock.fetcher,metadataToken:'fixture-user-token'}
+  await Promise.all([publicIssueReadAccess(options),issueReadAccess(options)])
+  const reads=mock.calls.slice(count)
+  assert.equal(reads.filter(c=>c.path===prefix&&c.auth==='Bearer fixture-user-token').length,2)
+  assert.equal(reads.filter(c=>c.method==='POST').length,2,'strict read must not reuse public access evidence')
+  const split=mock.calls.length
+  await Promise.all([publicIssueReadAccess(options),publicIssueReadAccess({...options,metadataToken:'another-user'})])
+  assert.equal(mock.calls.slice(split).filter(c=>c.path===prefix).length,2,'credentials remain isolated')
+ })
+})
+
+test('repository metadata 429 stops same-session Topic and repository requests without changing credentials',async()=>{
+ const {github}=await import('../plugins/topic-page/server/_topic.mjs')
+ const mock=fakeGitHub({repositoryResponse:reply(429,{}, {'Retry-After':'30'})})
+ const options={owner:'collective',repo:'ledger',env,fetcher:mock.fetcher,metadataToken:'fixture-user-token'}
+ await assert.rejects(publicIssueReadAccess(options),{status:429})
+ const count=mock.calls.length
+ await assert.rejects(publicIssueReadAccess(options),{status:429})
+ await assert.rejects(github(prefix,{fetcher:mock.fetcher,token:'fixture-user-token'}),{status:429})
+ assert.equal(mock.calls.length,count,'active core wait stops repeat metadata and Topic core reads')
+ await assert.rejects(publicIssueReadAccess({...options,metadataToken:'another-user'}),{status:429})
+ assert.equal(mock.calls.length,count+1)
+ assert.equal(mock.calls.at(-1).auth,'Bearer another-user')
+ await assert.rejects(publicIssueReadAccess({...options,metadataToken:undefined}),{status:429})
+ assert.equal(mock.calls.length,count+2)
+ assert.equal(mock.calls.at(-1).auth,undefined)
+})
