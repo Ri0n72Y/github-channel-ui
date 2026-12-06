@@ -61,7 +61,7 @@ async function allowedInstallation({ fetcher, token, owner, repo, installationRe
   try {
     // The resolver uses the current App JWT solely to verify installation access.
     // It never produces a token suitable for a report write.
-    installation = await installationResolver({ owner, repo, fetcher })
+    installation = await installationResolver({ owner, repo, fetcher, metadataToken: token })
   } catch (error) {
     if (error instanceof ProbeError && [403, 404].includes(error.status)) {
       return { error: reply({ state: 'rejected', stage: 'installation',

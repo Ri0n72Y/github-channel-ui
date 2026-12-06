@@ -13,10 +13,11 @@ export default {
     try { config = oauthConfig(request) }
     catch { return json({ error: 'GitHub OAuth is not configured' }, 503) }
     if (!validOrigin(request, config.origin)) return json({ error: 'Invalid request origin' }, 400)
-    if (!readSession(request)) return json({ error: 'GitHub login required', relogin: true }, 401)
+    const session = readSession(request)
+    if (!session) return json({ error: 'GitHub login required', relogin: true }, 401)
     const params = new URL(request.url).searchParams
     try {
-      const result = await inspectInstallation({ owner: params.get('owner'), repo: params.get('repo') })
+      const result = await inspectInstallation({ owner: params.get('owner'), repo: params.get('repo'), metadataToken: session.token })
       return json(result)
     } catch (error) {
       if (error instanceof ProbeError) return json({ error: error.message, ...(error.state ? {state:error.state} : {}) }, error.status,error.status===429?error.rateLimitHeaders:{})

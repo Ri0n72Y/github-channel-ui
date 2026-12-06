@@ -1,3 +1,4 @@
+import { sessionCookie } from '../api/_oauth.mjs'
 import {blobSha} from './helpers/topic-read-fixture.mjs'
 import { productionRequest } from './helpers/production-request.mjs'
 import {ventureFile,operationsIssue,projectHead,projectFileSha} from './helpers/project-wire-fixture.mjs'
@@ -623,4 +624,53 @@ test('home activity proof stays on the default HEAD and adds at most three same-
       assert.ok(mock.calls.every(c=>c.method==='GET'))
     })
   }
+})
+
+test('public read routes authenticate only repository metadata with the existing sealed session',async()=>{
+ const oauthEnv={GITHUB_APP_CLIENT_ID:'Iv-test',GITHUB_APP_CLIENT_SECRET:'test-secret',VERCEL:'1',VERCEL_ENV:'production',GITHUB_OAUTH_COOKIE_KEY:Buffer.alloc(32,7).toString('base64url')}
+ const saved=Object.fromEntries(Object.keys(oauthEnv).map(k=>[k,process.env[k]]))
+ Object.assign(process.env,oauthEnv)
+ const cookie=sessionCookie('fixture-user-token',3600,Buffer.alloc(32,7),'https://labour.test').split(';')[0]
+ const request=(path,session=cookie)=>productionRequest('https://labour.test'+path,{headers:{cookie:session}})
+ try{
+  for(const options of [{},{missingInstallation:true},{installation:{permissions:{metadata:'read'}}}]){
+   const mock=fakeGitHub(options)
+   await visitor(mock,async endpoints=>{
+    for(const [handler,path,,status] of endpoints){
+     const before=mock.calls.length
+     const response=await handler.fetch(request(path))
+     assert.equal(response.status,status,path)
+     const calls=mock.calls.slice(before)
+     assert.equal(calls[0].path,prefix,path)
+     assert.equal(calls[0].auth,'Bearer fixture-user-token',path)
+     assert.equal(calls.filter(c=>c.auth==='Bearer fixture-user-token').length,1,path)
+     assert.match(calls[1].auth,/^Bearer ey/)
+     if(options.missingInstallation||options.installation)assert.equal(calls.filter(c=>c.method==='POST').length,0,path)
+     else assert.equal(calls.filter(c=>c.method==='POST').length,1,path)
+     assert.doesNotMatch(await response.text(),/fixture-user-token/)
+    }
+   })
+  }
+  const anonymous=fakeGitHub({missingInstallation:true})
+  await visitor(anonymous,async()=>{
+   assert.equal((await repoHome.fetch(request('/api/repo-home'+target,'__Host-lc-session=invalid'))).status,200)
+   assert.equal(anonymous.calls[0].auth,undefined)
+  })
+  for(const [response,status] of [
+   [reply(200,{...repository,private:true}),404],
+   [reply(200,{...repository,visibility:'internal'}),404],
+   [reply(429,{},{'Retry-After':'30'}),429],
+  ]){
+   const mock=fakeGitHub({repositoryResponse:response})
+   await visitor(mock,async()=>{
+    const res=await repoHome.fetch(request('/api/repo-home'+target))
+    assert.equal(res.status,status)
+    assert.equal(mock.calls.length,1,'no alternate credential or installation request')
+    assert.equal(mock.calls[0].auth,'Bearer fixture-user-token')
+    if(status===429)assert.equal(res.headers.get('Retry-After'),'30')
+   })
+  }
+ }finally{
+  for(const [k,v] of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v}
+ }
 })

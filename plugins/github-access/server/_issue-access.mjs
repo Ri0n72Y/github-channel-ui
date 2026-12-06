@@ -1,3 +1,4 @@
+import { readSession } from './_oauth.mjs'
 import { ProbeError, resolveInstalledRepository, resolvePublicReadRepository, validRepository, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 
 const GH = 'https://api.github.com'
@@ -147,7 +148,7 @@ async function token422Reason(response) {
 /** @summary Read an installed public repository with minimal token grants or safe public GET. */
 async function readAccess({
   owner, repo, env = process.env, fetcher = fetch,
-  permissions = ['issues', 'contents'],
+  permissions = ['issues', 'contents'], request, metadataToken,
 }, allowUnconfirmed) {
   if (!Array.isArray(permissions) || permissions.length < 1 ||
       permissions.some(p => p !== 'issues' && p !== 'contents') ||
@@ -155,7 +156,9 @@ async function readAccess({
     throw new IssueAccessError('Invalid public read permission selection', 400)
   }
   const resolve = allowUnconfirmed ? resolvePublicReadRepository : resolveInstalledRepository
-  const resolved = await resolve({ owner, repo, env, fetcher })
+  // Only a server-verified session may authenticate the public metadata GET.
+  if (request && metadataToken === undefined) { try { metadataToken = readSession(request)?.token } catch { /* Anonymous public read. */ } }
+  const resolved = await resolve({ owner, repo, env, fetcher, metadataToken })
   if (resolved.repositoryAccess === 'unconfirmed') {
     return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'unconfirmed', repository: resolved.repository }
   }
