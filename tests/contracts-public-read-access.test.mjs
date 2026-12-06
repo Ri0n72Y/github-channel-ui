@@ -678,7 +678,7 @@ test('public read routes authenticate only repository metadata with the existing
 test('concurrent project home and issue reads share only a pending access flight; strict fresh checks remain independent',async()=>{
  const mock=fakeGitHub()
  await visitor(mock,async()=>{
-  const pair=await Promise.all([get(repoHome,'/api/repo-home'+target),get(issueComments,'/api/issue-comments'+target+'&number=2')])
+  const pair=await Promise.all([get(repoHome,'/api/repo-home'+target),get(issueComments,'/api/issue-comments'+target+'&number=2&page=1')])
   assert.deepEqual(pair.map(r=>r.status),[200,200])
   assert.equal(mock.calls.filter(c=>c.path===prefix).length,1,'two display requests share one metadata GET instead of two')
   assert.equal(mock.calls.filter(c=>c.path===prefix+'/installation').length,1)

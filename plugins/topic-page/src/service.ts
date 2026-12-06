@@ -192,6 +192,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   // Public presentation only: remember confirmed absence as null, retain successful values on refresh failure.
   // Bounded for the Search window, not a limit on eligible projects. No persistent credentials or drafts.
   const covers=new Map<string,{value:string|null;expires:number;version:string}>(),coverPending=new Map<string,Promise<string|null>>()
+  const latestCover=new Map<string,symbol>()
   async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false){
     signal.throwIfAborted()
     const target=coverTarget(project),identity=projectCoverKey(project)
@@ -201,27 +202,29 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
     const persisted=request===browserRequest?readCoverProjection(identity,version,budget.epoch,authenticated):undefined
     if(!refresh&&cached&&cached.version===version&&cached.expires>Date.now())return cached.value
     if(!refresh&&persisted?.valid)return persisted.value
-    const recheck=refresh||!!cached&&cached.version!==version||!!persisted&&!persisted.valid
+    const recheck=refresh||!!cached&&(cached.version!==version||cached.expires<=Date.now())||!!persisted&&!persisted.valid
     const flightKey=key+'|'+version+'|'+recheck
     let pending=coverPending.get(flightKey)
     if(!pending){
       if(coverPending.size>=1000)throw topicError('项目封面读取繁忙',503,'cover')
+      const generation=Symbol();latestCover.set(key,generation)
       pending=(async()=>{
         const data=responseObject(await read(request,'/api/topic-projects?'+new URLSearchParams({view:'cover',owner:target.owner,repo:target.name,repositoryId:String(project.id),...(recheck?{refresh:'1'}:{})}),AbortSignal.timeout(60000),'topic-cover:'+(authenticated?'authenticated':'anonymous')))
         const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
         if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
           throw topicError('项目封面回读无法核验',502,'cover')
         if(request===browserRequest&&topicBudget('cover').scope!==budget.scope)throw new DOMException('Aborted','AbortError')
+        if(latestCover.get(key)!==generation)throw new DOMException('Aborted','AbortError')
         covers.delete(key);covers.set(key,{value:cover,expires:Date.now()+30000,version})
         if(covers.size>1000)covers.delete(covers.keys().next().value!)
         if(request===browserRequest)writeCoverProjection(identity,version,budget.epoch,authenticated,cover)
         return cover
       })().catch(error=>{
-        if(request===browserRequest&&topicBudget('cover').scope===budget.scope&&[404,409].includes(error?.status)){
-          covers.delete(key);dropCoverProjection(identity,budget.epoch,authenticated)
+        if(latestCover.get(key)===generation&&[404,409].includes(error?.status)&& (request!==browserRequest||topicBudget('cover').scope===budget.scope)){
+          covers.delete(key);if(request===browserRequest)dropCoverProjection(identity,budget.epoch,authenticated)
         }
         throw error
-      }).finally(()=>coverPending.delete(flightKey))
+      }).finally(()=>{coverPending.delete(flightKey);if(latestCover.get(key)===generation)latestCover.delete(key)})
       coverPending.set(flightKey,pending)
     }
     return observe(pending,signal)

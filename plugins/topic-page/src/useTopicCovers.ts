@@ -9,11 +9,11 @@ export function useTopicCovers(api:TopicPageApi,projects:TopicRepository[],ready
   const [revision,setRevision]=useState(0),[values,setValues]=useState<Map<string,string|null>>(()=>new Map())
   const [limited,setLimited]=useState(false)
   const stoppedMode=useRef(authenticated)
-  const refreshMode=useRef(authenticated)
+  const refreshMode=useRef<boolean|null>(null)
   function refresh(){
     const old=batch.current
     const resume=old.stopped&&stoppedMode.current===authenticated
-    const changedMode=refreshMode.current!==authenticated
+    const changedMode=refreshMode.current!==null&&refreshMode.current!==authenticated
     refreshMode.current=authenticated
     // Normal list refresh reuses still-valid per-project projections. A
     // changed login mode may explicitly recheck the previous display.
@@ -24,6 +24,7 @@ export function useTopicCovers(api:TopicPageApi,projects:TopicRepository[],ready
   useEffect(()=>()=>batch.current.controller.abort(),[])
   useEffect(()=>{
     if(!ready||!api.getProjectCover)return
+    if(refreshMode.current===null)refreshMode.current=authenticated
     if(batch.current.controller.signal.aborted)batch.current=newBatch(batch.current.refresh)
     const current=batch.current,abort=new AbortController(),get=api.getProjectCover
     const refreshKeys=new Set(current.refresh.map(projectCoverKey))
@@ -46,7 +47,8 @@ export function useTopicCovers(api:TopicPageApi,projects:TopicRepository[],ready
           if(!active())return
           current.attempted.add(key)
           if((error as TopicPageError)?.status===429){current.stopped=true;stoppedMode.current=authenticated;setLimited(true);return}
-          // Failure is not confirmed absence; keep any earlier successful cover.
+          if([404,409].includes((error as TopicPageError)?.status??0))setValues(old=>{const next=new Map(old);next.delete(key);return next})
+          // Other failures are not confirmed absence; keep prior public display.
         }
       }
     })()

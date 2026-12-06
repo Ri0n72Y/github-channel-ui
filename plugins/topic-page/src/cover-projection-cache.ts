@@ -24,8 +24,8 @@ function save(store:Store){try{window.sessionStorage.setItem(STORAGE,JSON.string
 export function readCoverProjection(identity:string,version:string,epoch:string,authenticated:boolean){
   const scope=namespace(epoch,authenticated)
   if(!scope||!version||typeof window==='undefined')return undefined
-  const entry=load(scope).entries[identity]
-  if(!entry||!safeValue(identity,entry.value)||!Number.isSafeInteger(entry.expires)||entry.expires>Date.now()+TTL||typeof entry.version!=='string')return undefined
+  const entries=load(scope).entries,entry=entries[identity]
+  if(!Object.hasOwn(entries,identity)||!entry||!safeValue(identity,entry.value)||!Number.isSafeInteger(entry.expires)||entry.expires>Date.now()+TTL||typeof entry.version!=='string')return undefined
   return {valid:entry.version===version&&entry.expires>Date.now(),value:entry.value}
 }
 export function dropCoverProjection(identity:string,epoch:string,authenticated:boolean){
