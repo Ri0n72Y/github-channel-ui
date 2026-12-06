@@ -5,7 +5,7 @@ import TopicProjectCard from './TopicProjectCard'
 import type { TopicRepository } from './service'
 import styles from './topic-page.module.css'
 
-/** @summary Both Topic routes share measured, shortest-column Masonry while keeping source order in the DOM. */
+/** @summary Both Topic routes share measured, height-first Masonry while keeping source order in the DOM. */
 export default function TopicMasonry({ projects, loading=false }: { projects: readonly TopicRepository[]; loading?:boolean }) {
   const root = useRef<HTMLDivElement | null>(null)
   const previous = useRef<MasonryPlacement | null>(null)

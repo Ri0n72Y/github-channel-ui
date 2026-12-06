@@ -5196,7 +5196,7 @@ test('Title uses verified v2 cover only after explicit banner sources and does n
 })
 
 
-test('Registered Topic Masonry balances progressive covers, coalesces measurements and keeps source order and focus',async()=>{
+test('Registered Topic Masonry packs tall covers separately, coalesces measurements and keeps source order and focus',async()=>{
  const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
  const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
  const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain\nwhitelist: false\n',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
@@ -5275,8 +5275,12 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
   await act(async()=>{image(5).dispatchEvent(new Event('load'));image(6).dispatchEvent(new Event('load'));notify();notify()})
   const scheduled=frames.size;assert.ok(scheduled>=1)
   const count=measurements;await measure()
-  const balanced=geometry();assert.equal(balanced[5].left,0);assert.equal(balanced[5].top,113)
-  assert.equal(parseFloat(list().style.height),433);assertGeometry()
+  const balanced=geometry()
+  assert.notEqual(balanced[4].left,balanced[5].left)
+  assert.equal(balanced[4].top,0);assert.equal(balanced[5].top,0)
+  assert.equal(balanced[3].left,balanced[0].left);assert.equal(balanced[3].top,113)
+  for(const tall of balanced.slice(4,6))assert.equal(balanced.filter(b=>b.left===tall.left).length,1)
+  assert.equal(parseFloat(list().style.height),320);assertGeometry()
   assert.equal(measurements-count,10,'one layout measurement for the same-frame events')
   assert.deepEqual(cards(),original);assert.equal(document.activeElement,focus)
   notify();await measure();assert.deepEqual(geometry(),balanced);assert.equal(frames.size,0)
@@ -5284,7 +5288,10 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
   // A real image error removes its image, and the measured height drops.
   measured.set('p5',80);await act(async()=>image(5).dispatchEvent(new Event('error')))
   assert.equal(image(5),null);notify();await measure()
-  const failed=geometry();assert.equal(failed[5].left,failed[4].left);assert.equal(failed[5].top,93)
+  const failed=geometry()
+  assert.equal(failed[4].left,failed[0].left);assert.equal(failed[4].top,113)
+  assert.equal(failed[5].top,0);assert.equal(failed.filter(b=>b.left===failed[5].left).length,1)
+  assert.equal(parseFloat(list().style.height),320)
   assertGeometry();assert.equal(document.activeElement,focus);assert.equal(calls.length,readCount)
   // Same-column width change, text wrapping, then a column-count change.
   width=1150;measured.set('p1',180);await act(async()=>window.dispatchEvent(new Event('resize')));await measure()

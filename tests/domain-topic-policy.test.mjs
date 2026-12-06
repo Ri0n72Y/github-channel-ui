@@ -91,30 +91,44 @@ test('Masonry keeps stable appends stationary and rebalances measured height cha
   ])
 })
 
-test('Masonry rebalances late covers in a five-column list, including shrink and stable append',()=>{
+test('Masonry gives late tall covers separate columns and stacks short cards, including shrink and stable append',()=>{
   const keys=['a','b','c','d','e','f'], width=1200
   const short=[100,100,100,100,80,80], tall=[100,100,100,100,320,320]
   const before=layoutMasonry({keys,heights:short,width})
   assert.deepEqual(before.assignments,[0,1,2,3,4,4])
   assert.equal(before.positions[5].top,93)
   const after=layoutMasonry({keys,heights:tall,width,previous:before})
-  assert.deepEqual(after.assignments,[0,1,2,3,4,0])
-  assert.equal(after.positions[5].top,113)
-  assert.equal(after.height,433)
+  assert.deepEqual(after.assignments,[0,1,2,0,3,4])
+  assert.equal(after.positions[3].top,113)
+  assert.equal(after.positions[4].top,0)
+  assert.equal(after.positions[5].top,0)
+  assert.equal(after.height,320)
   const same=layoutMasonry({keys,heights:tall,width,previous:after})
   assert.deepEqual(same,after)
   const appended=layoutMasonry({keys:[...keys,'g'],heights:[...tall,70],width,previous:after})
   assert.deepEqual(appended.positions.slice(0,6),after.positions)
   assert.equal(appended.assignments[6],1)
   const failed=layoutMasonry({keys,heights:[100,100,100,100,80,320],width,previous:after})
-  assert.deepEqual(failed.assignments,[0,1,2,3,4,4])
-  assert.equal(failed.height,413)
+  assert.deepEqual(failed.assignments,[0,1,2,3,0,4])
+  assert.equal(failed.positions[4].top,113)
+  assert.equal(failed.positions[5].top,0)
+  assert.equal(failed.height,320)
+  // The tall cards need not be image cards: only measured height matters.
+  // Changing the column width/count forces a fresh partition; one-column
+  // geometry always stays in source order.
+  const narrower=layoutMasonry({keys,heights:tall,width:700,previous:after})
+  assert.deepEqual(narrower.assignments,[0,0,0,1,1,2])
+  assert.equal(narrower.height,433)
+  const single=layoutMasonry({keys,heights:tall,width:320,previous:narrower})
+  assert.deepEqual(single.positions.map(p=>p.top),[0,113,226,339,452,785])
+  assert.equal(single.height,1105)
   // Noise within one measurement bucket has no effect; fractional card
   // heights and available width are conservative for collision/overflow.
   const fraction=layoutMasonry({keys,heights:tall.map(h=>h+0.1),width:1200.3})
   const noise=layoutMasonry({keys,heights:tall.map(h=>h+0.2),width:1200.4,previous:fraction})
   assert.deepEqual(noise,fraction)
-  assert.equal(fraction.positions[5].top,113.5)
+  assert.equal(fraction.positions[3].top,113.5)
+  assert.equal(fraction.height,320.5)
   assert.ok(fraction.positions.every(p=>p.left+p.width<=1200.3))
 })
 
