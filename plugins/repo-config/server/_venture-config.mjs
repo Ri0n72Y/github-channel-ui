@@ -765,9 +765,11 @@ export function createVentureConfigHandler(deps={}){
         const actor=await inspectActor(privateArgs)
         if(actor.userPermissions.admin!==true)deny('当前账号无法管理项目设置',403,'permission_denied')
         if(view==='profile'||view==='readme'||view==='profile_check'){
-          const allowed=['owner','repo','view','actorId','__lc_route',...(view==='profile_check'?['repositoryId','path','digest','commitSha']:[])]
+          const allowed=['owner','repo','view','actorId','__lc_route',...(view==='profile_check'?['repositoryId','path','digest','commitSha']:view==='profile'?['recoverCover']:[])]
           if(deps.publication||query.getAll('actorId').length!==1||query.get('actorId')!==String(actor.user.id)||[...query.keys()].some(k=>!allowed.includes(k)||query.getAll(k).length!==1))deny('资料请求身份无效',403,'actor_changed')
-          const result=view!=='profile_check'?await profileView(privateArgs,actor,{get:githubRequest,target:targetState,rules:readBranchRules,readmeOnly:view==='readme'}):await checkProfileFile(privateArgs,actor,query,{get:githubRequest,target:targetState})
+          const recoverCover=query.get('recoverCover')
+          if(recoverCover!==null&&!['cover.jpg','cover.webp'].includes(recoverCover))deny('无效封面核验路径',400,'rejected')
+          const result=view!=='profile_check'?await profileView(privateArgs,actor,{get:githubRequest,target:targetState,rules:readBranchRules,readmeOnly:view==='readme',recoverCover}):await checkProfileFile(privateArgs,actor,query,{get:githubRequest,target:targetState})
           return reply(result,200,{repositoryAccess:'installed'})
         }
         if(query.has('expectedRepoId')){

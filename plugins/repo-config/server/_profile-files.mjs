@@ -67,7 +67,7 @@ async function projectText(args,root,path,get){
   try{const value=await readProfileFile(args,root,path,get,{text:true});return {state:value.state,sha:value.sha,text:value.text}}
   catch(error){return {state:'blocked',error:error.message}}
 }
-export async function profileView(args,actor,{get,target,rules,readmeOnly=false}){
+export async function profileView(args,actor,{get,target,rules,readmeOnly=false,recoverCover}){
   if(actor.userPermissions.admin!==true)fail('缺少项目管理权限',403,'permission_denied')
   const base={state:readmeOnly?'readme_file':'profile_files',actorId:actor.user.id,repositoryId:actor.repositoryId}
   const repo=await target({...args,actor})
@@ -80,10 +80,21 @@ export async function profileView(args,actor,{get,target,rules,readmeOnly=false}
   const config=await projectText(args,root,VENTURE_FILE,get)
   const doc=config.state==='blocked'?{state:'invalid_config'}:parseVentureDocument(config.text,args.owner,args.repo)
   const contents=actor.appPermissions.contents==='write',writable=contents&&!protectedBranch
+  const images=Object.fromEntries(paths.slice(2).map(path=>[path,fileState(root,path)]))
+  // No extra image GET on an ordinary settings read. Explicit selection
+  // validates one regular file at the already verified root, using the same
+  // bytes/format gate as upload; upstream errors are not swallowed.
+  if(recoverCover&&writable&&doc.state!=='invalid_config'&&config.state!=='blocked'&&images[recoverCover]?.state==='ready'){
+    const candidate=await readProfileFile(args,root,recoverCover,get)
+    try{
+      profileImageBytes(candidate.bytes.toString('base64'),recoverCover.slice(6))
+      images[recoverCover]={...images[recoverCover],recoverable:true}
+    }catch{/* Invalid bytes are never a verified candidate. */}
+  }
   return {...base,branch:'main',headSha:root.head,protectedBranch,
     canSaveProfile:doc.state!=='invalid_config'&&contents&&(!protectedBranch||doc.state==='ready'&&actor.appPermissions.pull_requests==='write'),
     canSaveFiles:writable,...(repo.description===null||typeof repo.description==='string'?{repositoryDescription:repo.description??'',canSaveDescription:actor.appPermissions.administration==='write'}:{}),config:{...config,documentState:doc.state},readme,
-    images:Object.fromEntries(paths.slice(2).map(path=>[path,fileState(root,path)]))}
+    images}
 }
 function profileFields(body,owner,repo){
   const data=body.profile

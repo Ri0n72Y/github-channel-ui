@@ -3,7 +3,7 @@ import {repositoryAccess} from '../../github-access/src/repository-access'
 import {parseVentureDocument,type VentureProfileFields} from '../../repo-home/src/venture-domain.mjs'
 import {stableActor,type FileWriteEvidence} from '../../shared/src/write-check'
 export type ProfilePath='venture.config.yaml'|'README.md'|'cover.jpg'|'cover.webp'|'banner.jpg'|'banner.webp'
-export type ProfileFileState={state:'ready'|'missing';sha:string|null;text?:string|null}|{state:'blocked';error?:string}
+export type ProfileFileState={state:'ready'|'missing';sha:string|null;text?:string|null;recoverable?:true}|{state:'blocked';error?:string}
 export type ProfileSnapshot={actorId:number;repositoryId:number;branch:string;headSha?:string;protectedBranch?:boolean;reason?:string;canSaveProfile:boolean;canSaveFiles:boolean;repositoryDescription?:string;canSaveDescription?:boolean;
   config?:ProfileFileState&{documentState:string};readme?:ProfileFileState;images?:Record<string,ProfileFileState>}
 export type ProfileAction={action:'save_profile';profile:VentureProfileFields}|{action:'save_readme';content:string}|{action:'upload_profile_image';slot:'cover'|'banner';format:'jpg'|'webp';content:string;replace:boolean}
@@ -11,7 +11,7 @@ export type ProfileResult={state:'file_committed'|'file_unchanged'|'file_unknown
 export type ProfileCheck={currentMatches:boolean;commitMatches?:boolean;headSha:string}
 export interface ProfileApi{
  saveRepositoryDescription?(owner:string,repo:string,actor:number,repositoryId:number,expectedDescription:string,description:string,signal:AbortSignal):Promise<'description_saved'|'description_unchanged'>
- getProfileFiles(owner:string,repo:string,actor:number,signal:AbortSignal,readmeOnly?:boolean):Promise<ProfileSnapshot>
+ getProfileFiles(owner:string,repo:string,actor:number,signal:AbortSignal,readmeOnly?:boolean,recoverCover?:'cover.jpg'|'cover.webp'):Promise<ProfileSnapshot>
  writeProfileFile(owner:string,repo:string,actor:number,evidence:FileWriteEvidence,action:ProfileAction,signal:AbortSignal):Promise<ProfileResult>
  checkProfileFile(owner:string,repo:string,actor:number,evidence:FileWriteEvidence,commitSha:string|undefined,signal:AbortSignal):Promise<ProfileCheck>
 }
@@ -40,7 +40,13 @@ function parseSnapshot(raw:unknown,owner:string,repo:string,actor:number,readmeO
  const configWire=responseObject(p.config),config=file(configWire,true),readme=file(p.readme,true),imagesWire=responseObject(p.images),images:Record<string,ProfileFileState>={}
  const state=config.state==='blocked'?'invalid_config':parseVentureDocument(config.text??null,owner,repo).state
  if(configWire.documentState!==state||p.canSaveProfile&&(state==='invalid_config'||p.protectedBranch&&state!=='ready')||Object.keys(imagesWire).length!==4)return bad()
- for(const path of paths)images[path]=file(imagesWire[path],false)
+ for(const path of paths){
+   const image=file(imagesWire[path],false),raw=responseObject(imagesWire[path])
+   if(raw.recoverable!==undefined){
+     if(raw.recoverable!==true||image.state!=='ready'||!path.startsWith('cover.'))return bad()
+     images[path]={...image,recoverable:true}
+   }else images[path]=image
+ }
  if((p.repositoryDescription!==undefined||p.canSaveDescription!==undefined)&&(typeof p.repositoryDescription!=='string'||typeof p.canSaveDescription!=='boolean'))return bad()
  return {...base,headSha:p.headSha,protectedBranch:p.protectedBranch,...(typeof p.repositoryDescription==='string'?{repositoryDescription:p.repositoryDescription,canSaveDescription:p.canSaveDescription===true}:{}),config:{...config,documentState:state},readme,images}
 }
@@ -76,8 +82,8 @@ function parseResult(raw:unknown,owner:string,repo:string,action:ProfileAction,e
 export function createProfileApi(request:RequestFn=browserRequest,invalidate?:(owner:string,repo:string)=>void):ProfileApi{
  const scope=(owner:string,repo:string,actor:number)=>'profile-files:'+owner.toLowerCase()+'/'+repo.toLowerCase()+':'+actor
  return Object.freeze<ProfileApi>({
-  async getProfileFiles(owner,repo,actor,signal,readmeOnly=false){
-   const {body,response}=await readScopedResponse(request,scope(owner,repo,actor),'/api/repo-config?'+new URLSearchParams({owner,repo,actorId:String(actor),view:readmeOnly?'readme':'profile'}),signal)
+  async getProfileFiles(owner,repo,actor,signal,readmeOnly=false,recoverCover){
+   const {body,response}=await readScopedResponse(request,scope(owner,repo,actor),'/api/repo-config?'+new URLSearchParams({owner,repo,actorId:String(actor),view:readmeOnly?'readme':'profile',...(recoverCover&&!readmeOnly?{recoverCover}:{})}),signal)
    if(repositoryAccess(response)!=='installed')return bad()
    return parseSnapshot(body,owner,repo,actor,readmeOnly)
   },

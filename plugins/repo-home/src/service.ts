@@ -19,6 +19,8 @@ export type RepoHomeData = ReadEvidence & {
   readonly activity?:ReadFailureDetails & {state:'available'|'missing'|'invalid'|'unknown'}
   readonly profile?:{displayName?:string;description?:string;banner?:string;cover?:string}
   readonly effectiveBanner?:{state:'configured';source:'topic'|'venture';url:string}|{state:'missing'|'unavailable'}
+  /** Already validated v2 cover for Title, only when configured banner is absent. */
+  readonly titleCoverFallback?:string
   readonly venture?: ReadFailureDetails & {state:string;branch:string;headSha?:string;fileSha?:string|null;displayName?:string;description?:string;version?:1|2;banner?:string;cover?:string;updates?:number;error?:string}
 }
 export type RepoFeedIssue = { readonly id: number; readonly number: number; readonly state: string;
@@ -136,8 +138,12 @@ function parseHome(value: unknown,owner:string,name:string): RepoHomeData {
   const url=safeVentureCover(b?.url,owner,name)
   const configurationMatches=b?.configurationState==='ready'&&['ready','source_invalid','source_unlocked','error'].includes(venture.state)||b?.configurationState==='config_missing'&&venture.state==='config_missing'||b?.configurationState==='profile_only'&&venture.state==='profile_only'&&!!profile
   const effectiveBanner:RepoHomeData['effectiveBanner']=b?identity(b)&&configurationMatches&&b.state==='configured'&&url&&((b.source==='venture'&&(b.configurationState==='ready'||b.configurationState==='profile_only')&&(rawBanner===undefined?venture.state!=='ready'&&venture.state!=='profile_only':localBanner===url))||(b.source==='topic'&&activity?.state==='available'&&rawBanner===undefined))?{state:'configured',source:b.source as 'venture'|'topic',url}:{state:'unavailable'}:undefined
+  // Never treat an invalid explicit banner as absence. Narrow projections
+  // must pass the existing repository, branch, HEAD and file SHA checks above.
+  const titleCoverFallback=rawBanner===undefined&&legacyBanner===undefined?
+    profile?.cover??(venture.state==='ready'&&venture.version===2?venture.cover:undefined):undefined
   return {
-    ...(profile?{profile}:{}),...(activity?{activity}:{}),...(effectiveBanner?{effectiveBanner}:{}),
+    ...(profile?{profile}:{}),...(activity?{activity}:{}),...(effectiveBanner?{effectiveBanner}:{}),...(titleCoverFallback?{titleCoverFallback}:{}),
     repository: {
       ...(typeof repo.id==='number'&&Number.isSafeInteger(repo.id)&&repo.id>0?{id:repo.id}:{}),
       full_name: requiredString(repo.full_name, 'full_name'),
