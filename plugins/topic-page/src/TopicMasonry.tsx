@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { layoutMasonry, masonryColumns } from './masonry.mjs'
+import { layoutMasonry, masonryColumns, masonryMetrics } from './masonry.mjs'
 import type { MasonryPlacement } from './masonry.mjs'
 import TopicProjectCard from './TopicProjectCard'
 import type { TopicRepository } from './service'
 import styles from './topic-page.module.css'
 
-/** @summary Both Topic routes share measured, shortest-column Masonry while keeping source order in the DOM. */
+/** @summary Both Topic routes share measured, height-first Masonry while keeping source order in the DOM. */
 export default function TopicMasonry({ projects, loading=false }: { projects: readonly TopicRepository[]; loading?:boolean }) {
   const root = useRef<HTMLDivElement | null>(null)
   const previous = useRef<MasonryPlacement | null>(null)
@@ -29,9 +29,8 @@ export default function TopicMasonry({ projects, loading=false }: { projects: re
       if (disposed) return
       const width = node.getBoundingClientRect().width
       if (!Number.isFinite(width) || width <= 0) return
-      const columns = masonryColumns(width)
+      const { columns, columnWidth: cardWidth } = masonryMetrics(width)
       if(loading&&columns!==placeholderCount){setPlaceholderCount(columns);return}
-      const cardWidth = Math.max(1, (width - 13 * (columns - 1)) / columns)
       const cards = Array.from(node.querySelectorAll<HTMLElement>('[data-topic-masonry-item]'))
       if (cards.length !== keys.length) return
       // Apply the final column width before measuring wrapped text and natural cover heights.
