@@ -15,7 +15,7 @@ export function paramsFor(request, pagination = false) {
   return { owner, repo, branch, page: pagination ? Number(raw) : 1 }
 }
 export const accessFor = (owner, repo, permissions) => issueReadAccess({ owner, repo, permissions })
-export const publicAccessFor = (owner, repo, permissions) => publicIssueReadAccess({ owner, repo, permissions })
+export const publicAccessFor = (owner, repo, permissions, request) => publicIssueReadAccess({ owner, repo, permissions, request })
 export async function repoFetch(fetcher, token, path, init = {}, missing = false) {
   let response
   try {

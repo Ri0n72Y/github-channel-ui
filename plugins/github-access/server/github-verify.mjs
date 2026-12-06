@@ -23,7 +23,7 @@ export default {
       try{actor=await requirePersonalInstallation({token:session.token})}
       catch(error){return personalInstallationRejection(error)}
       const {id,login}=actor
-      const resolved = await resolveInstalledRepository({ owner, repo })
+      const resolved = await resolveInstalledRepository({ owner, repo, metadataToken: session.token })
       const fullName = (owner + '/' + repo).toLowerCase()
       let found
       for (let page = 1; page <= 5; page++) {

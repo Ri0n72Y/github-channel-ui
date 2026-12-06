@@ -96,7 +96,7 @@ export async function inspectActor({ owner, repo, token, fetcher, resolve = reso
     else await requirePersonalInstallation({token,actor:user,fetcher})
   }
 
-  const installed = await resolve({ owner, repo, fetcher })
+  const installed = await resolve({ owner, repo, fetcher, metadataToken: token })
   const expected = (owner + '/' + repo).toLowerCase()
   let target = null
   for (let page = 1; page <= 5; page++) {
@@ -787,7 +787,7 @@ export function createVentureConfigHandler(deps={}){
           }
           return reply({...current,repositoryId:actor.repositoryId,capability:cap,...(imported?{importPreview:imported}:{})},200,{repositoryAccess:'installed'})
         }
-        const access=await accessFactory({owner,repo,permissions:['contents','issues']})
+        const access=await accessFactory({owner,repo,permissions:['contents','issues'],metadataToken:session.token})
         if(access.repositoryAccess!=='installed')deny('请重新核验项目授权',403,'repo_access_required')
         if(view==='summary')return reply(await summary(args,access,read),200,access)
         const snapshot=view==='venture'?await venturePreview(args,access,read):await readVentureSource(access,owner,repo,{read})

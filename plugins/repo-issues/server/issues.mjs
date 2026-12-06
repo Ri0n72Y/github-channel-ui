@@ -39,7 +39,7 @@ export function createIssuesHandler({ readAccess = publicIssueReadAccess,
       }
       try {
         const view=projectReadView(request,'issues',['ready'],['owner','repo'])
-        const access = await readAccess({ owner, repo, permissions: ['issues','contents'] })
+        const access = await readAccess({ owner, repo, permissions: ['issues','contents'], request })
         const project=await requireProjectReady(access,owner,repo,{read:projectRead})
         const readiness=view?projectReadEvidence(access,owner,repo,project):null
         const issues = []

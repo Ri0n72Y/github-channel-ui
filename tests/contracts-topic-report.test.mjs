@@ -175,7 +175,7 @@ test('a verified report creates exactly one Issue as the current actor and reval
  for(const start of [0,7]){
   const calls=s.calls.slice(start,start+7)
   assert.equal(calls[0].authorization,'Bearer user-alice');http.assertApp(calls[1].authorization)
-  assert.equal(calls[2].authorization,undefined)
+  assert.equal(calls[2].authorization,'Bearer user-alice')
   assert.ok(calls.slice(3,5).every(c=>c.method==='GET'&&/^Bearer ey/.test(c.authorization)))
   assert.ok(calls.slice(5).every(c=>c.method==='GET'&&c.authorization==='Bearer user-alice'))
  }
