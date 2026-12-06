@@ -32,9 +32,13 @@ export function checkTopicBudget(request:RequestFn,budget:Budget,signal:AbortSig
   if(until>Date.now())throw requestFailure('GitHub API 已限流，请稍后重试',429,{state:'rate_limited',retryAfter:String(Math.ceil((until-Date.now())/1000))})
 }
 export function noteTopicBudget(request:RequestFn,budget:Budget,details:ReadFailureDetails,mode:string|null,resource:string|null=null){
+  if(details.status!==429)return
+  // A response issued in a prior credential generation cannot extend the
+  // current session's in-memory or persisted wait. Raw is still a separate
+  // public resource and is not attributed to a personal credential.
+  if(epoch()!==budget.epoch||(!budget.epoch&&currentSessionGeneration()!==budget.generation))return
   noteReadRateLimit(request,budget.scope,details)
-  if(details.status!==429||request!==browserRequest||typeof window==='undefined'||
-     epoch()!==budget.epoch||(!budget.epoch&&currentSessionGeneration()!==budget.generation)||
+  if(request!==browserRequest||typeof window==='undefined'||
      !budget.epoch&&mode!=='anonymous'&&resource!=='raw')return
   const now=Date.now(),numeric=(v:unknown)=>typeof v==='string'&&/^\d{1,12}$/.test(v)
   let until=Math.max(numeric(details.retryAfter)?now+Number(details.retryAfter)*1000:0,numeric(details.rateLimitReset)?Number(details.rateLimitReset)*1000:0)
