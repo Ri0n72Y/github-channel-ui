@@ -509,3 +509,52 @@ test('public uploaded Cover projection survives ordinary reload, invalidates on 
   if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
  }
 })
+
+
+test('Cover pending version and real session changes cannot persist or deliver superseded results',async()=>{
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {browserRequest}=await vite.ssrLoadModule('/plugins/shared/src/browser-http.ts')
+ const {emitSessionChanged}=await vite.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const previous={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch}
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)}
+ const marker='e'.repeat(43),project={id:1,owner:'member',name:'p1',full_name:'member/p1',html_url:'https://github.com/member/p1',description:'',language:null,stargazers_count:0,pushedAt:'2026-12-01T00:00:00Z'}
+ const changed={...project,pushedAt:'2026-12-02T00:00:00Z'}
+ const old='https://raw.githubusercontent.com/member/p1/'+'a'.repeat(40)+'/cover.jpg',fresh='https://raw.githubusercontent.com/member/p1/'+'b'.repeat(40)+'/cover.webp'
+ const calls=[],gates=[]
+ const wire=cover=>Response.json({repositoryId:1,full_name:'member/p1',cover_url:cover})
+ try{
+  globalThis.window=Object.assign(new EventTarget(),{sessionStorage})
+  globalThis.document={cookie:'__Host-lc-topic-read-epoch='+marker}
+  globalThis.fetch=async address=>{calls.push(new URL(address,'https://local.test'));const gate=refreshGate();gates.push(gate);return await gate.promise}
+  const api=createTopicPageApi(browserRequest)
+  const consumer=new AbortController(),a=api.getProjectCover(project,consumer.signal,false,true),aRejected=assert.rejects(a,{name:'AbortError'})
+  const oldShared=assert.rejects(api.getProjectCover(project,signal(),false,true),{name:'AbortError'})
+  consumer.abort();await aRejected
+  const b=api.getProjectCover(changed,signal(),false,true),joined=api.getProjectCover(changed,signal(),false,true)
+  assert.equal(calls.length,2);assert.equal(calls[1].searchParams.get('version'),changed.pushedAt)
+  assert.equal(calls[1].searchParams.get('refresh'),'1')
+  gates[1].resolve(wire(fresh));assert.equal(await b,fresh);assert.equal(await joined,fresh)
+  gates[0].resolve(wire(old));await oldShared
+  const stored=()=>JSON.parse(storage.get('labourchain:public-cover-projections:v1')).entries['1:member/p1']
+  assert.equal(stored().version,changed.pushedAt);assert.equal(stored().value,fresh)
+  const a2=api.getProjectCover(project,signal(),true,true),a2Rejected=assert.rejects(a2,{name:'AbortError'})
+  const b2=api.getProjectCover(changed,signal(),false,true),joined2=api.getProjectCover(changed,signal(),false,true)
+  assert.equal(calls.length,4);assert.equal(calls[3].searchParams.get('refresh'),'1')
+  gates[2].resolve(wire(old));await a2Rejected
+  gates[3].resolve(wire(fresh));assert.equal(await b2,fresh);assert.equal(await joined2,fresh)
+  assert.equal(stored().version,changed.pushedAt);assert.equal(stored().value,fresh)
+  const stale=api.getProjectCover(changed,signal(),true,true),staleRejected=assert.rejects(stale,{name:'AbortError'})
+  emitSessionChanged()
+  const next=api.getProjectCover(changed,signal(),false,true)
+  assert.equal(calls.length,6)
+  gates[5].resolve(wire(null));assert.equal(await next,null)
+  gates[4].resolve(wire(old));await staleRejected
+  assert.equal(stored().value,null)
+  assert.equal(await api.getProjectCover(changed,signal(),false,true),null);assert.equal(calls.length,6)
+ }finally{
+  for(const gate of gates)gate.resolve(wire(null))
+  globalThis.fetch=previous.fetch
+  if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window
+  if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
+ }
+})

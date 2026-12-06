@@ -15,13 +15,17 @@ export async function readTopicProjectCover(request,fetcher=fetch){
   if(request.method!=='GET')return reply({error:'Method not allowed'},405)
   try{
     const params=new URL(request.url).searchParams
-    if([...params.keys()].some(k=>!['owner','repo','view','repositoryId','refresh','__lc_route'].includes(k)||params.getAll(k).length!==1)||
+    if([...params.keys()].some(k=>!['owner','repo','view','repositoryId','refresh','version','__lc_route'].includes(k)||params.getAll(k).length!==1)||
        params.get('view')!=='cover'||params.has('refresh')&&params.get('refresh')!=='1'||!/^[1-9]\d*$/.test(params.get('repositoryId')||'')||!Number.isSafeInteger(Number(params.get('repositoryId'))))
       throw fail('项目封面参数无效',400)
+    const version=params.get('version')??''
+    if(params.has('version')&&(!version||version.length>64||!Number.isFinite(Date.parse(version))))throw fail('项目封面版本参数无效',400)
     const {owner,repo}=requireTopicTarget(request),id=Number(params.get('repositoryId')),base=repoPath(owner,repo)
     // A valid existing OAuth session may use its own quota. Never mint a token or fall back after an upstream failure.
     const token=topicSessionToken(request)
-    const cacheKey=owner.toLowerCase()+'/'+repo.toLowerCase()+'|'+id+'|'+topicCredentialScope(token)+'|'
+    // The observed Search push version partitions flights, not proof of HEAD or permission.
+    // In particular, refreshes for different observed versions cannot join each other.
+    const cacheKey=JSON.stringify([owner.toLowerCase(),repo.toLowerCase(),id,topicCredentialScope(token),version])
     const value=await coverStore(fetcher).get(cacheKey,async()=>{
     const get=path=>github(path,{fetcher,stage:'cover',token})
     async function publicMetadata(){

@@ -43,7 +43,7 @@ export interface TopicPageApi extends Partial<ProfileApi> {
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean, display?:boolean): Promise<TopicSnapshot>
   invalidateSource?(route:TopicRoute):void
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
-  getProjectCover?(project:TopicRepository,signal:AbortSignal,refresh?:boolean,authenticated?:boolean):Promise<string|null>
+  getProjectCover?(project:TopicRepository,signal:AbortSignal,refresh?:boolean,authenticated?:boolean,sessionScope?:string):Promise<string|null>
   getSession(signal: AbortSignal): Promise<boolean>
   getSessionActor?(signal:AbortSignal):Promise<AppSession>
   getConfigCapability?(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>
@@ -191,42 +191,49 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   const displays=new WeakMap<TopicSnapshot,Promise<TopicSnapshot>>()
   // Public presentation only: remember confirmed absence as null, retain successful values on refresh failure.
   // Bounded for the Search window, not a limit on eligible projects. No persistent credentials or drafts.
-  const covers=new Map<string,{value:string|null;expires:number;version:string}>(),coverPending=new Map<string,Promise<string|null>>()
-  const latestCover=new Map<string,symbol>()
-  async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false){
+  const covers=new Map<string,{value:string|null;expires:number;version:string}>()
+  const latestCover=new Map<string,{generation:symbol;version:string;recheck:boolean;promise:Promise<string|null>}>()
+  let pendingCount=0,coverSession:string|undefined,reusePersisted=true
+  async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false,sessionScope=''){
     signal.throwIfAborted()
     const target=coverTarget(project),identity=projectCoverKey(project)
     if(!target||!identity)throw topicError('项目封面目标无效',400,'cover')
-    const budget=topicBudget('cover'),scope=request===browserRequest?budget.scope+':'+authenticated:'fixture'
-    const key=scope+'|'+identity,version=project.pushedAt??'',cached=covers.get(key)
+    const budget=topicBudget('cover')
+    const session=JSON.stringify([budget.epoch,budget.generation,authenticated,sessionScope])
+    // A changed live session must not consume the prior document generation's projection,
+    // even if its opaque marker is unchanged. A fresh document may reuse a matching short-TTL projection.
+    if(coverSession!==undefined&&coverSession!==session){reusePersisted=false;covers.clear();latestCover.clear()}
+    coverSession=session
+    const key=identity,version=project.pushedAt??'',cached=covers.get(key),active=latestCover.get(key)
     const persisted=request===browserRequest?readCoverProjection(identity,version,budget.epoch,authenticated):undefined
-    if(!refresh&&cached&&cached.version===version&&cached.expires>Date.now())return cached.value
-    if(!refresh&&persisted?.valid)return persisted.value
-    const recheck=refresh||!!cached&&(cached.version!==version||cached.expires<=Date.now())||!!persisted&&!persisted.valid
-    const flightKey=key+'|'+version+'|'+recheck
-    let pending=coverPending.get(flightKey)
-    if(!pending){
-      if(coverPending.size>=1000)throw topicError('项目封面读取繁忙',503,'cover')
-      const generation=Symbol();latestCover.set(key,generation)
-      pending=(async()=>{
-        const data=responseObject(await read(request,'/api/topic-projects?'+new URLSearchParams({view:'cover',owner:target.owner,repo:target.name,repositoryId:String(project.id),...(recheck?{refresh:'1'}:{})}),AbortSignal.timeout(60000),'topic-cover:'+(authenticated?'authenticated':'anonymous')))
-        const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
-        if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
-          throw topicError('项目封面回读无法核验',502,'cover')
-        if(request===browserRequest&&topicBudget('cover').scope!==budget.scope)throw new DOMException('Aborted','AbortError')
-        if(latestCover.get(key)!==generation)throw new DOMException('Aborted','AbortError')
-        covers.delete(key);covers.set(key,{value:cover,expires:Date.now()+30000,version})
-        if(covers.size>1000)covers.delete(covers.keys().next().value!)
-        if(request===browserRequest)writeCoverProjection(identity,version,budget.epoch,authenticated,cover)
-        return cover
-      })().catch(error=>{
-        if(latestCover.get(key)===generation&&[404,409].includes(error?.status)&& (request!==browserRequest||topicBudget('cover').scope===budget.scope)){
-          covers.delete(key);if(request===browserRequest)dropCoverProjection(identity,budget.epoch,authenticated)
-        }
-        throw error
-      }).finally(()=>{coverPending.delete(flightKey);if(latestCover.get(key)===generation)latestCover.delete(key)})
-      coverPending.set(flightKey,pending)
-    }
+    const changed=!!active&&active.version!==version
+    if(!refresh&&!changed&&cached&&cached.version===version&&cached.expires>Date.now())return cached.value
+    if(!refresh&&!changed&&reusePersisted&&persisted?.valid)return persisted.value
+    const recheck=refresh||changed||!!cached&&(cached.version!==version||cached.expires<=Date.now())||!!persisted&&(!persisted.valid||!reusePersisted)
+    // Only the latest in-flight generation can be joined; late old completions are discarded.
+    if(active&&active.version===version&&(!recheck||active.recheck))return observe(active.promise,signal)
+    if(pendingCount>=1000)throw topicError('项目封面读取繁忙',503,'cover')
+    const generation=Symbol()
+    const current=()=>{const now=topicBudget('cover');return coverSession===session&&now.epoch===budget.epoch&&now.generation===budget.generation&&latestCover.get(key)?.generation===generation}
+    pendingCount++
+    const pending=(async()=>{
+      const data=responseObject(await read(request,'/api/topic-projects?'+new URLSearchParams({view:'cover',owner:target.owner,repo:target.name,repositoryId:String(project.id),...(version?{version}:{}),...(recheck?{refresh:'1'}:{})}),AbortSignal.timeout(60000),'topic-cover:'+(authenticated?'authenticated':'anonymous')))
+      const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
+      if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
+        throw topicError('项目封面回读无法核验',502,'cover')
+      if(!current())throw new DOMException('Aborted','AbortError')
+      covers.delete(key);covers.set(key,{value:cover,expires:Date.now()+30000,version})
+      if(covers.size>1000)covers.delete(covers.keys().next().value!)
+      if(request===browserRequest)writeCoverProjection(identity,version,budget.epoch,authenticated,cover)
+      return cover
+    })().catch(error=>{
+      if(!current())throw new DOMException('Aborted','AbortError')
+      if([404,409].includes(error?.status)){
+        covers.delete(key);if(request===browserRequest)dropCoverProjection(identity,budget.epoch,authenticated)
+      }
+      throw error
+    }).finally(()=>{pendingCount--;if(latestCover.get(key)?.generation===generation)latestCover.delete(key)})
+    latestCover.set(key,{generation,version,recheck,promise:pending})
     return observe(pending,signal)
   }
   function invalidateSource(route:TopicRoute){const key=sourceKey(route);snapshots.invalidate(key);pages.invalidate(key)}

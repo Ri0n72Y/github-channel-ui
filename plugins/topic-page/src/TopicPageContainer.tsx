@@ -13,7 +13,7 @@ import TopicPageView from './TopicPageView'
 import {useTopicCovers} from './useTopicCovers'
 import {resourcePath} from '../../repo-issues/src/target.mjs'
 import {retainSessionSnapshot} from '../../github-access/src/access'
-import { subscribeSessionChanged,recheckSessionAfterRejection } from '../../shared/src/session-change'
+import { subscribeSessionChanged,recheckSessionAfterRejection,currentSessionGeneration } from '../../shared/src/session-change'
 
 type Cursor = { readonly page: number; readonly offset: number }
 type ReadState = {
@@ -55,12 +55,13 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   })
   const [authenticated, setAuthenticated] = useState(false)
   const [sessionResolved,setSessionResolved]=useState(false)
-  const covers=useTopicCovers(api,state.projects,!configOnly&&sessionResolved&&!state.loading&&!state.error&&snapshotRevision.current===revision,authenticated)
   const [canUseApp,setCanUseApp]=useState(false)
   const [appMessage,setAppMessage]=useState('')
   const [sessionRevision, setSessionRevision] = useState(0)
   const actor=useRef<number|null>(null)
   const [actorId,setActorId]=useState<number|null>(null)
+  const coverScope=JSON.stringify([currentSessionGeneration(),authenticated,actorId])
+  const covers=useTopicCovers(api,state.projects,!configOnly&&sessionResolved&&!state.loading&&!state.error&&snapshotRevision.current===revision,authenticated,coverScope)
   const [reportChecked,setReportChecked]=useState('')
   const [configChecked,setConfigChecked]=useState('')
   const [ledgerError,setLedgerError]=useState({report:'',config:''})
