@@ -5345,10 +5345,11 @@ test('Topic covers are progressive, stop on rate limit, keep list and synchroniz
    assert.deepEqual(requests,[1,2]);assert.equal(cards().length,3);assert.equal(image(1).getAttribute('src'),cover)
    assert.ok([...app.host.querySelectorAll('a')].some(a=>a.textContent==='请先登录 GitHub'))
    await act(async()=>image(1).dispatchEvent(new Event('error',{bubbles:true})));assert.equal(image(1).getAttribute('src'),fallback)
-   actor=42;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')));await flush()
-   assert.deepEqual(requests,[1,2]);assert.ok(app.host.querySelector('p[role="alert"]'))
-   mode='fresh';await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click())
+   mode='fresh';actor=42;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await until(()=>requests.length===5&&image(3)?.getAttribute('src')===fresh)
+   // A changed identity starts a new batch; a normal list refresh reuses its valid projections.
+   await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click());await flush()
+   await until(()=>image(3)?.getAttribute('src')===fresh)
    assert.deepEqual(requests,[1,2,1,2,3]);assert.equal(image(1).getAttribute('src'),fresh);assert.equal(image(2),null)
    assert.equal(app.host.querySelector('p[role="alert"]'),null)
    await app.close();app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
@@ -5566,4 +5567,51 @@ test('Session coalesces current-generation 429, preserves unknown installation a
   assert.equal(reads,current+1);assert.ok(app.host.querySelector('button[aria-label="other-user"]'))
   assert.equal(app.host.querySelector('button[aria-label$="重试安装状态检查"]'),null)
  }finally{Date.now=clock;await app?.close()}
+})
+
+
+test('Registered Topic Cover batches isolate same-mode actor changes, late responses and list versions',async()=>{
+ const Topic=(await server.ssrLoadModule('/plugins/topic-page/src/TopicPageContainer.tsx')).default
+ const {createTopicPageApi}=await server.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {emitSessionRefresh}=await server.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const snapshot={repository:{id:50,owner:'sample',name:'repo',full_name:'sample/repo',html_url:'https://github.com/sample/repo'},readme:'# Activity',coverUrl:null,config:{topic:'labourchain',whitelist:false},configState:'ready',configText:'topic: labourchain',configSha:'a'.repeat(40),headSha:'b'.repeat(40),defaultBranch:'main',allowedRepositories:[]}
+ const a='2026-12-01T00:00:00Z',b='2026-12-02T00:00:00Z'
+ let actor=41,version=a
+ const old='https://cdn.example.test/old.webp',newer='https://cdn.example.test/new.webp',latest='https://cdn.example.test/latest.webp'
+ const requests=[],gates=[]
+ const api=createTopicPageApi(async(address,init={})=>{
+  const u=new URL(address,'https://local.test')
+  assert.equal(init.method??'GET','GET')
+  if(u.pathname==='/api/github-session')return Response.json({authenticated:true,user:{id:actor,login:'member',avatarUrl:null},accountInstallation:{state:'not_installed'}})
+  if(u.pathname==='/api/topic-page')return Response.json(snapshot)
+  assert.equal(u.pathname,'/api/topic-projects')
+  if(u.searchParams.get('view')!=='cover')return Response.json({page:1,offset:0,perPage:100,totalCount:1,hasNext:false,nextPage:null,nextOffset:null,windowExhausted:false,items:[{id:1,name:'p1',owner:'member',full_name:'member/p1',html_url:'https://github.com/member/p1',description:'Project',stargazers_count:0,language:null,pushedAt:version}]})
+  requests.push([actor,u.searchParams.get('version')])
+  const gate=deferred();gates.push(gate)
+  const cover=await gate.promise
+  return Response.json({repositoryId:1,full_name:'member/p1',cover_url:cover})
+ })
+ const app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
+ const image=()=>app.host.querySelector('img[alt="member/p1 项目封面"]')?.getAttribute('src')
+ async function until(condition){for(let i=0;i<80&&!condition();i++)await act(async()=>{await new Promise(r=>setTimeout(r,10))});assert.ok(condition())}
+ try{
+  await until(()=>requests.length===1)
+  actor=42;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>requests.length===2)
+  assert.deepEqual(requests,[[41,a],[42,a]])
+  version=b;await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click())
+  await until(()=>requests.length===3)
+  assert.deepEqual(requests,[[41,a],[42,a],[42,b]])
+  await act(async()=>gates[2].resolve(latest));await until(()=>image()===latest)
+  await act(async()=>{gates[1].resolve(newer);gates[0].resolve(old)});await flush()
+  assert.equal(image(),latest)
+  await act(async()=>app.host.querySelector('button[aria-label="刷新项目"]').click());await flush()
+  await until(()=>image()===latest);assert.equal(requests.length,3)
+  await act(async()=>emitSessionRefresh());await flush()
+  assert.equal(requests.length,3)
+  actor=43;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+  await until(()=>requests.length===4)
+  assert.deepEqual(requests.at(-1),[43,b])
+  await act(async()=>gates[3].resolve(null));await until(()=>!image())
+ }finally{for(const gate of gates)gate.resolve(null);await app.close()}
 })

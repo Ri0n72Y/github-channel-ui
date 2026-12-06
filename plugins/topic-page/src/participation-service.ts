@@ -1,3 +1,4 @@
+import {topicBudget,checkTopicBudget,noteTopicBudget} from './topic-read-budget'
 import { readAppSession, officialActionUrl, type AppSession } from '../../github-access/src/access'
 import { browserRequest, record, requestFailure, responseObject, checkReadRateLimit,noteReadRateLimit,readRateLimitDetails,type RequestFn } from '../../shared/src/browser-http'
 import { stableActor } from '../../shared/src/write-check'
@@ -69,10 +70,12 @@ export function createParticipationApi(request:RequestFn=browserRequest):Partici
   async function call(url:string,signal:AbortSignal,body?:object,scope?:string){
     let response:Response,data:unknown
     const write=body!==undefined
+    const budget=!write&&scope?topicBudget('participation'):null
+    if(budget)checkTopicBudget(request,budget,signal)
     if(!write&&scope)checkReadRateLimit(request,scope,signal)
     try{
       response=await request(url,{signal,credentials:'same-origin',cache:'no-store',...(write?{method:'POST',headers:{'Content-Type':'application/json','X-LabourChain-Write':'1'},body:JSON.stringify(body)}:{})})
-      if(!write){signal.throwIfAborted();if(scope&&response.status===429)noteReadRateLimit(request,scope,{status:429,...readRateLimitDetails(response)})}
+      if(!write){signal.throwIfAborted();if(scope&&response.status===429){const details={status:429,...readRateLimitDetails(response)};noteReadRateLimit(request,scope,details);if(budget)noteTopicBudget(request,budget,details,'session')}}
       try{data=await response.json()}catch(error){if(!write&&response.status===429)throw requestFailure('GitHub API 已限流',429,{state:'rate_limited',...readRateLimitDetails(response)});throw error}
     }catch(error){if(!write){signal.throwIfAborted();if(error instanceof Error&&'status' in error&&error.status===429)throw error}throw requestFailure(write?'参与结果待确认，请核查原项目':'暂时无法读取参与信息',502,{outcomeUnknown:write})}
     if(!write)signal.throwIfAborted()

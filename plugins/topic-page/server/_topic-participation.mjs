@@ -4,7 +4,7 @@ import { writeRequestBody } from '../../github-access/server/_issue-interaction.
 import { inspectInstallation, readPersonalActor, resolveInstalledRepository, ProbeError, isGitHubRateLimited, rateLimitHeaders } from '../../github-access/server/_installation-probe.mjs'
 import { personalRepositoryEvidence, personalRepositoryPage, personalPublicProject } from '../../github-access/server/_personal-repositories.mjs'
 import { readParticipationSource } from './_topic-source.mjs'
-import { TopicFetchError } from './_topic.mjs'
+import { TopicFetchError,checkTopicQuota,recordTopicLimit } from './_topic.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
 import { creationPath,validCreationActor,validDescription,parseCreationReceipt } from '../../repository-create/src/domain.mjs'
 import { topicCreationPath, resourcePath } from '../../repo-issues/src/target.mjs'
@@ -102,6 +102,15 @@ const targetFields=['targetOwner','targetRepo','targetId']
 const creationActions=['preview_create_topic','create_topic_repository','join_created_repository']
 const creationFields=['expectedTopic','sourceId','sourceHead','expectedLogin','name','description']
 export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date.now}={}){
+  const displayActors=new Map()
+  async function displayActor(token){
+    const key=fingerprint(token),active=displayActors.get(key)
+    if(active)return active
+    if(displayActors.size>=16)deny('暂时无法读取参与信息',503)
+    const read=readPersonalActor(token,fetcher).finally(()=>displayActors.delete(key))
+    displayActors.set(key,read)
+    return read
+  }
   async function gh(path,token,init={}){
     return fetcher('https://api.github.com'+path,{...init,redirect:'manual',signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000),
       headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'LabourChain-TopicParticipation',
@@ -112,8 +121,12 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     return new Denied('无法确认 GitHub 仓库权限或主题', [401,403,404,422].includes(response.status)?response.status:502)
   }
   async function get(path,token,signal){
+    checkTopicQuota(fetcher,token,'core','participation')
     const response=await gh(path,token,signal?{signal}:{})
-    if(response.status!==200)throw await failure(response)
+    if(response.status!==200){
+      if(await isGitHubRateLimited(response))throw new Denied('GitHub 请求受限，请稍后重试',429,'rate_limited',recordTopicLimit(response,{fetcher,token,resource:'core',stage:'participation'}))
+      throw await failure(response)
+    }
     let data;try{data=await response.json()}catch{deny('GitHub 响应无效',502)}
     return {data,response}
   }
@@ -190,7 +203,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     deny('无法确认完整参赛项目，暂不能新增参与。',409,'participation_unconfirmed')
   }
   async function myProject(actor,token,p,signal){
-    const snapshot=await store.snapshot(p.owner,p.repo),source=snapshot.repository
+    const snapshot=await store.snapshot(p.owner,p.repo,false,token),source=snapshot.repository
     if(snapshot.configState!=='ready'||!topicName(snapshot.config?.topic)||
       source.id!==Number(p.sourceId)||snapshot.headSha!==p.sourceHead||
       snapshot.config.topic!==p.expectedTopic||!store.isCurrent(p.owner,p.repo,snapshot))
@@ -226,8 +239,8 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
     return {chosen:project(data),scan}
   }
   async function readTopics(path,token){const {data,response}=await get(path+'/topics?per_page=100&page=1',token);return parseTopics(data,response)}
-  async function fresh(p){
-    const s=await readParticipationSource(p.owner,p.repo,fetcher)
+  async function fresh(p,token){
+    const s=await readParticipationSource(p.owner,p.repo,fetcher,token)
     if(!s.config||!topicName(s.config.topic)||!validId(s.repository.id))deny('活动参与条件无法确认',409,'source_changed')
     return s
   }
@@ -304,11 +317,12 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       const session=readSession(request)
       if(!session?.token)deny('请先登录 GitHub',401,'unauthenticated')
       const token=session.token
-      const actor=await readPersonalActor(token,fetcher)
+      checkTopicQuota(fetcher,token,'core','participation')
+      const actor=await (view==='participation_my_project'||view==='participation_candidates'?displayActor(token):readPersonalActor(token,fetcher))
       if(actor.id!==p.actorId||creationActions.includes(view)&&actor.login.toLowerCase()!==p.expectedLogin.toLowerCase())deny('当前 GitHub 账号已变化，请重新核验',403,'actor_changed')
       if(view==='participation_my_project')return await myProject(actor,token,p,request.signal)
       if(view==='participation_check'){
-        const s=await fresh(p)
+        const s=await fresh(p,token)
         if(Number(p.sourceId)!==s.repository.id||p.expectedTopic!==s.config.topic)deny('原活动主题已变化，请在 GitHub 核查',409,'source_changed')
         const path=repoPath(p.targetOwner,p.targetRepo)
         // Current UAT proves the actor; public-only evidence survives installation removal.
@@ -320,7 +334,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
       }
       const installation=await personal(actor,p.initializeInteraction===true&&['preview_create_topic','create_topic_repository'].includes(view))
       if(creationActions.includes(view)){
-        const s=await fresh(p),stamp=sourceStamp(s),targetName=full(actor.login,p.name)
+        const s=await fresh(p,token),stamp=sourceStamp(s),targetName=full(actor.login,p.name)
         if(s.repository.id!==p.sourceId||s.headSha!==p.sourceHead||s.config.topic!==p.expectedTopic||targetName===stamp.name)
           deny('活动信息已更新，请重新确认',409,'source_changed')
         if(!registered(s,{full_name:targetName}))deny('此活动仅收录已登记项目，请联系活动管理者',403,'not_registered')
@@ -343,7 +357,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           if(result?.state!=='created'||!repository||repository.id===s.repository.id)return reply({state:'unknown',error:'创建结果待确认',outcomeUnknown:true},502)
           const created={state:'created',repository}
           try{
-            const current=await fresh(p)
+            const current=await fresh(p,token)
             if(!same(stamp,sourceStamp(current)))deny('活动信息已更新，请重新确认',409,'source_changed')
             if(clock()>=proof.exp)deny('确认已过期，请重新选择项目',403,'invalid_proof')
             const currentActor=await readPersonalActor(token,fetcher)
@@ -370,7 +384,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
         const page=Number(p.page||1)
         if(!Number.isInteger(page)||page<1||page>5)deny('项目分页超出范围',400)
         // Cached public source is display evidence only; preview and POST use fresh source.
-        const s=await store.snapshot(p.owner,p.repo)
+        const s=await store.snapshot(p.owner,p.repo,false,token)
         if(!s.config||!validId(s.repository.id)||!store.isCurrent(p.owner,p.repo,s))deny('活动参与条件无法确认',409,'source_changed')
         const list=await pageList(installation,token,page)
         const items=[...new Map(list.repositories.filter(item=>identity(item,actor,item?.owner?.login,item?.name)&&
@@ -384,7 +398,7 @@ export function createTopicParticipationEndpoint({fetcher=fetch,store,clock=Date
           proof.source?.name!==full(p.owner,p.repo)||proof.target?.id!==p.targetId||proof.target?.name!==full(p.targetOwner,p.targetRepo))
           deny('确认已过期或不匹配，请重新选择',403,'invalid_proof')
       }
-      const s=await fresh(p),stamp=sourceStamp(s)
+      const s=await fresh(p,token),stamp=sourceStamp(s)
       if(proof&&!same(proof.source,stamp))deny('活动信息已更新，请重新确认',409,'source_changed')
       const {chosen,scan}=await target(actor,token,installation,p,s),path=repoPath(chosen.owner,chosen.repo)
       const names=await readTopics(path,token)

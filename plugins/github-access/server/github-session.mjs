@@ -1,4 +1,5 @@
-import { oauthHeaders, readSession } from './_oauth.mjs'
+import {readCredentialScope,readQuotaWait,noteReadQuota,pendingRead} from './_read-quota.mjs'
+import { oauthHeaders, readSession,topicReadEpochForSession } from './_oauth.mjs'
 import { github } from './_issue-interaction.mjs'
 import {inspectPersonalInstallation,isGitHubRateLimited,rateLimitHeaders} from './_installation-probe.mjs'
 import { createGithubLogoutHandler } from './_github-logout.mjs'
@@ -30,18 +31,26 @@ export function createGithubSessionHandler({ read = readSession, getUser = githu
       try { session = read(request) }
       catch { return Response.json({ error: 'Session check unavailable' }, { status: 503, headers }) }
       if (!session) return Response.json({ authenticated: false }, { headers })
+      const marker=topicReadEpochForSession(request,session)
+      if(marker)headers.append('Set-Cookie',marker)
       try {
-        const response = await getUser('/user', session.token,{redirect:'manual'})
-        if (response.status === 401) return Response.json({ authenticated: false }, { headers })
-        if(await isGitHubRateLimited(response))return Response.json({error:'GitHub Session service unavailable'},{status:429,headers:{...Object.fromEntries(new Headers(headers)),...rateLimitHeaders(response)}})
-        if (response.status!==200) return Response.json({ error: 'GitHub Session service unavailable' },
-          { status: 503, headers })
-        const actor=await response.json()
-        const user = publicGitHubProfile(actor)
-        if (!user) return Response.json({ error: 'Invalid GitHub user profile' },
-          { status: 502, headers })
-        const {status:_status,...accountInstallation}=await inspectPersonalInstallation({actor,fetcher,env,includeAction:true})
-        return Response.json({ authenticated: true, user,accountInstallation }, { headers })
+        const quotaFetcher=getUser===github?fetch:fetcher,scope=readCredentialScope(session.token)
+        const wait=readQuotaWait(quotaFetcher,scope)
+        if(wait)return Response.json({error:'GitHub Session service unavailable'},{status:429,headers:{...Object.fromEntries(headers),...wait}})
+        // Coalesce this display-only check, without keeping settled identity or grants.
+        const result=await pendingRead(quotaFetcher,'session-display|'+scope+'|'+String(env.GITHUB_APP_ID??''),async()=>{
+          const response=await getUser('/user',session.token,{redirect:'manual'})
+          if(response.status===401)return {body:{authenticated:false},status:200}
+          if(await isGitHubRateLimited(response))return {body:{error:'GitHub Session service unavailable'},status:429,hints:noteReadQuota(response,{fetcher:quotaFetcher,scope,stage:'session',authentication:'session',hints:rateLimitHeaders(response)})}
+          if(response.status!==200)return {body:{error:'GitHub Session service unavailable'},status:503}
+          const actor=await response.json(),user=publicGitHubProfile(actor)
+          if(!user)return {body:{error:'Invalid GitHub user profile'},status:502}
+          const {status:_status,...accountInstallation}=await inspectPersonalInstallation({actor,fetcher:quotaFetcher,env,includeAction:true})
+          return {body:{authenticated:true,user,accountInstallation},status:200}
+        },()=>new Error('Session read busy'))
+        if(result.hints)for(const [key,value] of Object.entries(result.hints))headers.set(key,value)
+        return Response.json(result.body,{status:result.status,headers})
+
       } catch {
         return Response.json({ error: 'GitHub Session service unavailable' },
           { status: 503, headers })

@@ -1,8 +1,21 @@
+import {readCredentialScope,readQuotaWait,noteReadQuota} from '../../github-access/server/_read-quota.mjs'
+import {readSession} from '../../github-access/server/_oauth.mjs'
 import { validTopicRepository, parseTopicYaml } from '../src/domain.mjs'
 import {isGitHubRateLimited,rateLimitHeaders} from '../../github-access/server/_installation-probe.mjs'
 import { TopicReadCacheBusyError } from '../src/topic-read-cache.mjs'
 
 const GH = 'https://api.github.com'
+// Only the server interprets the signed, origin-bound session cookie.
+export function topicSessionToken(request){try{return readSession(request)?.token}catch{return undefined}}
+export const topicCredentialScope=readCredentialScope
+const quotaHeaders=(token,resource)=>({'X-LC-Topic-Quota-Mode':token?'session':'anonymous','X-LC-Topic-Quota-Resource':resource})
+export function checkTopicQuota(fetcher,token,resource,stage,now=Date.now){
+  const hints=readQuotaWait(fetcher,readCredentialScope(token),resource,now)
+  if(hints)throw Object.assign(new TopicFetchError((resource==='raw'?'Raw CDN':'GitHub API')+' 限流，请稍后重试',429,stage),{rateLimitHeaders:{...quotaHeaders(token,resource),...hints}})
+}
+export function recordTopicLimit(response,{fetcher,token,resource,stage,logger=console,now=Date.now}){
+  return {...noteReadQuota(response,{fetcher,scope:readCredentialScope(token),resource,stage,authentication:token?'session':'anonymous',hints:rateLimitHeaders(response),logger,now}),...quotaHeaders(token,resource)}
+}
 export class TopicFetchError extends Error {
   constructor(message, status = 502, stage = 'source') {
     super(message); this.status = status; this.stage = stage
@@ -26,7 +39,9 @@ export function repoPath(owner, repo, suffix = '') {
   return '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + suffix
 }
 /** @summary Fetch public GitHub resources with bounded timeouts and explicit rate-limit errors. */
-export async function github(path, { fetcher = fetch, stage = 'source', token } = {}) {
+export async function github(path, { fetcher = fetch, stage = 'source', token, logger=console, now=Date.now } = {}) {
+  const resource=path.startsWith('/search/')?'search':'core'
+  checkTopicQuota(fetcher,token,resource,stage,now)
   let response
   try {
     response = await fetcher(GH + path, { redirect: 'manual', signal: AbortSignal.timeout(10000),
@@ -37,7 +52,7 @@ export async function github(path, { fetcher = fetch, stage = 'source', token } 
   if (!response.ok) throw Object.assign(new TopicFetchError(
     limited ? 'GitHub API 限流，请稍后重试' : 'GitHub API HTTP ' + response.status,
     limited ? 429 : [400, 401, 403, 404, 422].includes(response.status) ?
-      response.status : 502, stage),{rateLimitHeaders:limited?rateLimitHeaders(response):{}})
+      response.status : 502, stage),{rateLimitHeaders:limited?recordTopicLimit(response,{fetcher,token,resource,stage,logger,now}):{}})
   try { return await response.json() }
   catch { throw new TopicFetchError('GitHub 返回无效 JSON', 502, stage) }
 }
@@ -62,7 +77,7 @@ export async function topicConfig(owner, repo, args) {
 export async function publicRepository(owner, repo, args) {
   const repository = await github(repoPath(owner, repo),
     { ...args, stage: 'repository' })
-  if (repository?.private !== false || typeof repository.full_name !== 'string' ||
+  if (repository?.private !== false || repository.visibility!==undefined&&repository.visibility!=='public' || typeof repository.full_name !== 'string' ||
       repository.full_name.toLowerCase() !== (owner + '/' + repo).toLowerCase()) {
     throw new TopicFetchError('仅支持公开 GitHub 仓库', 404, 'repository')
   }

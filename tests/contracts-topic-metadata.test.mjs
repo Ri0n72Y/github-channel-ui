@@ -153,3 +153,58 @@ test('project Cover is a bounded public default-HEAD projection, not a readiness
     assert.equal((await endpoint.fetch(new Request('https://example.test'+path,{method:'POST'}))).status,405);assert.equal(calls,0)
   }finally{http.restore()}
 })
+
+test('Cover upstream cache coalesces requests and explicit recheck observes deletion or visibility changes',async()=>{
+ const head='a'.repeat(40),tree='b'.repeat(40),path='https://example.test/api/topic-projects?view=cover&owner=member&repo=project&repositoryId=42'
+ let calls=0,privateNow=false
+ const endpoint=createTopicProjectsEndpoint({fetcher:async address=>{
+  calls++;const u=new URL(address)
+  if(u.pathname==='/repos/member/project')return respond(200,{id:42,private:privateNow,full_name:'member/project',default_branch:'main'})
+  if(u.pathname.endsWith('/branches/main'))return respond(200,{name:'main',commit:{sha:head,commit:{tree:{sha:tree}}}})
+  if(u.pathname.endsWith('/git/trees/'+tree))return respond(200,{sha:tree,truncated:false,tree:[]})
+  throw Error('unexpected '+address)
+ }})
+ const get=(suffix='')=>endpoint.fetch(new Request(path+suffix))
+ const [a,b]=await Promise.all([get(),get()])
+ assert.equal(a.status,200);assert.equal(b.status,200);assert.equal(calls,3)
+ assert.equal((await get()).status,200);assert.equal(calls,3)
+ privateNow=true
+ assert.equal((await get('&refresh=1')).status,404);assert.equal(calls,4)
+ assert.equal((await get()).status,404);assert.equal(calls,5)
+ privateNow=false;assert.equal((await get()).status,200);assert.equal(calls,8)
+})
+
+
+test('Cover partitions overlapping normal and refresh reads by observed version, including late old completion',async()=>{
+ const base='/repos/member/project',path='https://example.test/api/topic-projects?view=cover&owner=member&repo=project&repositoryId=42'
+ const a='a'.repeat(40),b='b'.repeat(40),ta='c'.repeat(40),tb='d'.repeat(40)
+ const oldVersion='2026-12-01T00:00:00Z',newVersion='2026-12-02T00:00:00Z'
+ for(const oldRefresh of [false,true]){
+  let release,entered,phase='A',calls=0
+  const blocked=new Promise(r=>release=r),started=new Promise(r=>entered=r)
+  const cover='https://raw.githubusercontent.com/member/project/'+b+'/cover.webp'
+  const bytes=Buffer.from('version: 2\nkind: profile\ndisplay-name: Project\ncover: '+cover+'\n')
+  const data={path:'venture.config.yaml',type:'file',encoding:'base64',size:bytes.length,sha:createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),content:bytes.toString('base64')}
+  const endpoint=createTopicProjectsEndpoint({fetcher:async address=>{
+   calls++;const u=new URL(address)
+   if(u.pathname===base)return respond(200,{id:42,private:false,full_name:'member/project',default_branch:'main'})
+   if(u.pathname===base+'/branches/main')return respond(200,{name:'main',commit:{sha:phase==='A'?a:b,commit:{tree:{sha:phase==='A'?ta:tb}}}})
+   if(u.pathname===base+'/git/trees/'+ta){entered();await blocked;return respond(200,{sha:ta,truncated:false,tree:[]})}
+   if(u.pathname===base+'/git/trees/'+tb)return respond(200,{sha:tb,truncated:false,tree:[{path:data.path,type:'blob',mode:'100644',sha:data.sha,size:data.size}]})
+   if(u.pathname===base+'/contents/venture.config.yaml'){assert.equal(u.searchParams.get('ref'),b);return respond(200,data)}
+   throw Error('unexpected '+address)
+  }})
+  const get=(version,refresh=false)=>endpoint.fetch(new Request(path+'&version='+encodeURIComponent(version)+(refresh?'&refresh=1':'')))
+  const old=get(oldVersion,oldRefresh)
+  try{
+   await started;phase='B'
+   const [fresh,joined]=await Promise.all([get(newVersion,true),get(newVersion,true)])
+   assert.equal(fresh.status,200);assert.equal(joined.status,200)
+   assert.equal((await fresh.json()).cover_url,cover);assert.equal((await joined.json()).cover_url,cover)
+   assert.equal(calls,7)
+   release();assert.equal((await (await old).json()).cover_url,null)
+   assert.equal((await (await get(newVersion)).json()).cover_url,cover);assert.equal(calls,7)
+   assert.equal((await get('invalid')).status,400);assert.equal(calls,7)
+  }finally{release();await old}
+ }
+})

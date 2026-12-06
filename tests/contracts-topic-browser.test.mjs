@@ -432,3 +432,129 @@ test('browser Cover cache coalesces public repository identity, remembers absenc
   await assert.rejects(api.getProjectCover({...p(1),html_url:'https://github.com/other/p1'},signal()),{status:400})
   assert.deepEqual(calls,[1,2,1,3,1])
 })
+
+test('Topic waits survive a document reload in the same session, isolate new sessions, and do not persist credentials',async()=>{
+ const {topicBudget,checkTopicBudget,noteTopicBudget}=await vite.ssrLoadModule('/plugins/topic-page/src/topic-read-budget.ts')
+ const {browserRequest}=await vite.ssrLoadModule('/plugins/shared/src/browser-http.ts')
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const previous={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,now:Date.now}
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)}
+ const marker='a'.repeat(43),next='b'.repeat(43)
+ const reload=value=>{
+   globalThis.window=Object.assign(new EventTarget(),{sessionStorage})
+   globalThis.document={cookie:'__Host-lc-topic-read-epoch='+value}
+ }
+ let calls=0,now=Date.now()
+ try{
+  Date.now=()=>now;reload(marker)
+  globalThis.fetch=async()=>{calls++;return Response.json({error:'limited',stage:'repository'},{status:429,headers:{'Retry-After':'30','X-LC-Topic-Quota-Mode':'session','X-LC-Topic-Quota-Resource':'core'}})}
+  const first=createTopicPageApi(browserRequest)
+  await assert.rejects(first.getSnapshot(route,signal()),{status:429});assert.equal(calls,1)
+  reload(marker)
+  const again=createTopicPageApi(browserRequest)
+  await assert.rejects(again.getSnapshot(route,signal(),true),{status:429});assert.equal(calls,1)
+  checkTopicBudget(browserRequest,topicBudget('search'),signal())
+  const stored=JSON.parse(storage.get('labourchain:topic-read-waits:v1'))
+  assert.deepEqual(stored,{epoch:marker,waits:{source:now+30000}})
+  reload(next)
+  globalThis.fetch=async()=>{calls++;return Response.json(sourceSnapshot())}
+  assert.equal((await createTopicPageApi(browserRequest).getSnapshot(route,signal())).headSha,sourceSnapshot().headSha)
+  assert.equal(calls,2)
+  const stale=topicBudget('source');reload(marker)
+  noteTopicBudget(browserRequest,stale,{status:429,retryAfter:'90'},'session')
+  now+=31000
+  checkTopicBudget(browserRequest,topicBudget('source'),signal())
+  // Raw CDN is independent of the account's credential.
+  noteTopicBudget(browserRequest,topicBudget('source'),{status:429,retryAfter:'15'},'anonymous','raw')
+  reload(next);assert.throws(()=>checkTopicBudget(browserRequest,topicBudget('source'),signal()),{status:429})
+  checkTopicBudget(browserRequest,topicBudget('cover'),signal())
+  now+=16000;checkTopicBudget(browserRequest,topicBudget('source'),signal())
+ }finally{
+  Date.now=previous.now;globalThis.fetch=previous.fetch
+  if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window
+  if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
+ }
+})
+
+test('public uploaded Cover projection survives ordinary reload, invalidates on version, expiry and account change',async()=>{
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {browserRequest}=await vite.ssrLoadModule('/plugins/shared/src/browser-http.ts')
+ const previous={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,now:Date.now}
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)}
+ const marker='c'.repeat(43),other='d'.repeat(43),old='https://raw.githubusercontent.com/member/p1/'+'a'.repeat(40)+'/cover.jpg',fresh='https://raw.githubusercontent.com/member/p1/'+'b'.repeat(40)+'/cover.webp'
+ const project={id:1,owner:'member',name:'p1',full_name:'member/p1',html_url:'https://github.com/member/p1',description:'',language:null,stargazers_count:0,pushedAt:'2026-12-01T00:00:00Z'}
+ let now=Date.now(),value=old,calls=[]
+ function reload(epoch=marker){globalThis.window=Object.assign(new EventTarget(),{sessionStorage});globalThis.document={cookie:'__Host-lc-topic-read-epoch='+epoch};return createTopicPageApi(browserRequest)}
+ try{
+  Date.now=()=>now
+  globalThis.fetch=async address=>{const u=new URL(address,'https://local.test');calls.push(u);return value==='limited'?Response.json({error:'limited',stage:'cover'},{status:429,headers:{'Retry-After':'1','X-LC-Topic-Quota-Mode':'session'}}):Response.json({repositoryId:1,full_name:'member/p1',cover_url:value})}
+  assert.equal(await reload().getProjectCover(project,signal(),false,true),old)
+  assert.equal(await reload().getProjectCover(project,signal(),false,true),old);assert.equal(calls.length,1)
+  value=fresh;const changed={...project,pushedAt:'2026-12-02T00:00:00Z'}
+  assert.equal(await reload().getProjectCover(changed,signal(),false,true),fresh)
+  assert.equal(calls.at(-1).searchParams.get('refresh'),'1')
+  value=null;now+=31000
+  assert.equal(await reload().getProjectCover(changed,signal(),false,true),null)
+  assert.equal(await reload().getProjectCover(changed,signal(),false,true),null);assert.equal(calls.length,3)
+  value='https://cdn.example.test/opaque?signature=secret'
+  assert.equal(await reload(other).getProjectCover(changed,signal(),false,true),value)
+  assert.doesNotMatch([...storage.values()].join(' '),/signature|secret/)
+  await reload(other).getProjectCover(changed,signal(),false,true);assert.equal(calls.length,5)
+  value='limited';await assert.rejects(reload(other).getProjectCover(changed,signal(),true,true),{status:429})
+  await assert.rejects(reload(other).getProjectCover(changed,signal(),false,true),{status:429});assert.equal(calls.length,6)
+  value=fresh;now+=2000;assert.equal(await reload(other).getProjectCover(changed,signal(),false,true),fresh);assert.equal(calls.length,7)
+ }finally{
+  Date.now=previous.now;globalThis.fetch=previous.fetch
+  if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window
+  if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
+ }
+})
+
+
+test('Cover pending version and real session changes cannot persist or deliver superseded results',async()=>{
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const {browserRequest}=await vite.ssrLoadModule('/plugins/shared/src/browser-http.ts')
+ const {emitSessionChanged}=await vite.ssrLoadModule('/plugins/shared/src/session-change.ts')
+ const previous={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch}
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)}
+ const marker='e'.repeat(43),project={id:1,owner:'member',name:'p1',full_name:'member/p1',html_url:'https://github.com/member/p1',description:'',language:null,stargazers_count:0,pushedAt:'2026-12-01T00:00:00Z'}
+ const changed={...project,pushedAt:'2026-12-02T00:00:00Z'}
+ const old='https://raw.githubusercontent.com/member/p1/'+'a'.repeat(40)+'/cover.jpg',fresh='https://raw.githubusercontent.com/member/p1/'+'b'.repeat(40)+'/cover.webp'
+ const calls=[],gates=[]
+ const wire=cover=>Response.json({repositoryId:1,full_name:'member/p1',cover_url:cover})
+ try{
+  globalThis.window=Object.assign(new EventTarget(),{sessionStorage})
+  globalThis.document={cookie:'__Host-lc-topic-read-epoch='+marker}
+  globalThis.fetch=async address=>{calls.push(new URL(address,'https://local.test'));const gate=refreshGate();gates.push(gate);return await gate.promise}
+  const api=createTopicPageApi(browserRequest)
+  const consumer=new AbortController(),a=api.getProjectCover(project,consumer.signal,false,true),aRejected=assert.rejects(a,{name:'AbortError'})
+  const oldShared=assert.rejects(api.getProjectCover(project,signal(),false,true),{name:'AbortError'})
+  consumer.abort();await aRejected
+  const b=api.getProjectCover(changed,signal(),false,true),joined=api.getProjectCover(changed,signal(),false,true)
+  assert.equal(calls.length,2);assert.equal(calls[1].searchParams.get('version'),changed.pushedAt)
+  assert.equal(calls[1].searchParams.get('refresh'),'1')
+  gates[1].resolve(wire(fresh));assert.equal(await b,fresh);assert.equal(await joined,fresh)
+  gates[0].resolve(wire(old));await oldShared
+  const stored=()=>JSON.parse(storage.get('labourchain:public-cover-projections:v1')).entries['1:member/p1']
+  assert.equal(stored().version,changed.pushedAt);assert.equal(stored().value,fresh)
+  const a2=api.getProjectCover(project,signal(),true,true),a2Rejected=assert.rejects(a2,{name:'AbortError'})
+  const b2=api.getProjectCover(changed,signal(),false,true),joined2=api.getProjectCover(changed,signal(),false,true)
+  assert.equal(calls.length,4);assert.equal(calls[3].searchParams.get('refresh'),'1')
+  gates[2].resolve(wire(old));await a2Rejected
+  gates[3].resolve(wire(fresh));assert.equal(await b2,fresh);assert.equal(await joined2,fresh)
+  assert.equal(stored().version,changed.pushedAt);assert.equal(stored().value,fresh)
+  const stale=api.getProjectCover(changed,signal(),true,true),staleRejected=assert.rejects(stale,{name:'AbortError'})
+  emitSessionChanged()
+  const next=api.getProjectCover(changed,signal(),false,true)
+  assert.equal(calls.length,6)
+  gates[5].resolve(wire(null));assert.equal(await next,null)
+  gates[4].resolve(wire(old));await staleRejected
+  assert.equal(stored().value,null)
+  assert.equal(await api.getProjectCover(changed,signal(),false,true),null);assert.equal(calls.length,6)
+ }finally{
+  for(const gate of gates)gate.resolve(wire(null))
+  globalThis.fetch=previous.fetch
+  if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window
+  if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
+ }
+})

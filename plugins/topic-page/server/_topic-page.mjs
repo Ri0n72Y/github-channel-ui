@@ -1,4 +1,4 @@
-import { requireTopicTarget, topicError, TopicFetchError, reply } from './_topic.mjs'
+import { requireTopicTarget, topicError, TopicFetchError, reply, topicSessionToken } from './_topic.mjs'
 import { createTopicSourceStore, topicSourceStore } from './_topic-source.mjs'
 
 export function createTopicPageEndpoint({fetcher=fetch,logger=console,
@@ -13,7 +13,7 @@ export function createTopicPageEndpoint({fetcher=fetch,logger=console,
             query.has('topic') || query.getAll('view').length>1 || query.has('view')&&query.get('view')!=='display' || query.getAll('refresh').length>1 ||
             query.has('refresh') && query.get('refresh')!=='1')
           throw new TopicFetchError('Topic 来源参数无效',400,'route')
-        return reply(await (query.get('view')==='display'?store.display(owner,repo,query.get('refresh')==='1'):store.snapshot(owner,repo,query.get('refresh')==='1')))
+        return reply(await (query.get('view')==='display'?store.display(owner,repo,query.get('refresh')==='1',topicSessionToken(request)):store.snapshot(owner,repo,query.get('refresh')==='1',topicSessionToken(request))))
       } catch(error) { return topicError(error) }
     }
   })

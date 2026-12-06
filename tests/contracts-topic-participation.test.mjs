@@ -118,7 +118,7 @@ test('my project uses complete authorized topics, never Search or per-repository
   const meta=await s.handler.fetch(new Request('https://labour.test'+root+'?owner=sample&repo=repo'))
   assert.equal(meta.status,200)
   const store=createTopicSourceStore({fetcher:s.fixture.fetcher})
-  const snapshot=await store.snapshot('sample','repo')
+  const snapshot=await store.snapshot('sample','repo',false,'user-token')
   const handler=createTopicParticipationEndpoint({fetcher:s.fixture.fetcher,store})
   s.calls.length=0
   const fields={sourceId:50,sourceHead:snapshot.headSha,expectedTopic:'labourchain'}

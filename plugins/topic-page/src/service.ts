@@ -1,3 +1,5 @@
+import {topicBudget,checkTopicBudget,noteTopicBudget} from './topic-read-budget'
+import {readCoverProjection,writeCoverProjection,dropCoverProjection} from './cover-projection-cache'
 import {createProfileApi,type ProfileApi} from '../../repo-config/src/profile-service'
 import { createParticipationApi, type ParticipationApi } from './participation-service'
 import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
@@ -10,7 +12,7 @@ export type TopicRepository = {
   description: string; html_url: string; stargazers_count: number;
   language: string | null;
   /** Optional actual Venture Cover or original trusted GitHub Search image. */
-  cover_url?: string; fallback_cover_url?:string; owner_avatar_url?: string
+  cover_url?: string; fallback_cover_url?:string; owner_avatar_url?: string; pushedAt?:string
 }
 export type TopicSnapshot = {
   repository: { owner: string; name: string; full_name: string; html_url: string; id?:number }
@@ -41,7 +43,7 @@ export interface TopicPageApi extends Partial<ProfileApi> {
   getSnapshot(route: TopicRoute, signal: AbortSignal, refresh?: boolean, display?:boolean): Promise<TopicSnapshot>
   invalidateSource?(route:TopicRoute):void
   getProjects(route: TopicReadRoute, page: number, signal: AbortSignal, offset?: number, head?: string): Promise<TopicProjectsPage>
-  getProjectCover?(project:TopicRepository,signal:AbortSignal,refresh?:boolean,authenticated?:boolean):Promise<string|null>
+  getProjectCover?(project:TopicRepository,signal:AbortSignal,refresh?:boolean,authenticated?:boolean,sessionScope?:string):Promise<string|null>
   getSession(signal: AbortSignal): Promise<boolean>
   getSessionActor?(signal:AbortSignal):Promise<AppSession>
   getConfigCapability?(route:TopicRoute,signal:AbortSignal,actorId:number):Promise<TopicConfigCapability>
@@ -64,14 +66,18 @@ function query(route:TopicReadRoute,page?:number,offset?:number,head?:string){
   return new URLSearchParams(page===undefined?route:{...route,page:String(page),offset:String(offset||0),...(head?{head}:{})}).toString()
 }
 async function read(request:RequestFn,url:string,signal:AbortSignal,scope?:string):Promise<unknown>{
-  if(scope)checkReadRateLimit(request,scope,signal)
+  const family=scope?.startsWith('topic-source:')?'source':scope?.startsWith('topic-search:')?'search':scope?.startsWith('topic-cover:')?'cover':null
+  const budget=family?topicBudget(family):null
+  if(budget){try{checkTopicBudget(request,budget,signal)}catch(error){if(error instanceof Error)Object.assign(error,{stage:family==='search'?'topic-search':family==='cover'?'cover':'source'});throw error}}
+  else if(scope)checkReadRateLimit(request,scope,signal)
   signal.throwIfAborted()
   const response=await request(url,{cache:'no-store',signal,credentials:'same-origin'})
   signal.throwIfAborted()
   let hints=readRateLimitDetails(response)
+  const note=(details:{status:number;retryAfter?:string;rateLimitReset?:string})=>budget?noteTopicBudget(request,budget,details,response.headers.get('X-LC-Topic-Quota-Mode'),response.headers.get('X-LC-Topic-Quota-Resource')):scope?noteReadRateLimit(request,scope,details):undefined
   let body:unknown
   try{body=await response.json()}
-  catch{signal.throwIfAborted();if(response.status===429){if(scope)noteReadRateLimit(request,scope,{status:429,...hints});throw Object.assign(topicError('GitHub API 已限流',429),hints)};throw topicError('TopicPage API 响应无效',502)}
+  catch{signal.throwIfAborted();if(response.status===429){note({status:429,...hints});throw Object.assign(topicError('GitHub API 已限流',429),hints)};throw topicError('TopicPage API 响应无效',502)}
   signal.throwIfAborted()
   if(!response.ok){
     const result=record(body)
@@ -79,7 +85,7 @@ async function read(request:RequestFn,url:string,signal:AbortSignal,scope?:strin
       const numeric=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,12}$/.test(v)
       const longest=(a:string|undefined,b:unknown)=>numeric(b)&&(!a||Number(b)>Number(a))?b:a
       hints={retryAfter:longest(hints.retryAfter,result?.retryAfter),rateLimitReset:longest(hints.rateLimitReset,result?.rateLimitReset)}
-      if(scope)noteReadRateLimit(request,scope,{status:429,...hints})
+      note({status:429,...hints})
     }
     const error=topicError(typeof result?.error==='string'?result.error:
       'HTTP '+response.status,response.status,
@@ -141,7 +147,8 @@ function parseProject(value:unknown):TopicRepository{
     name:required(p.name,'name'),owner:p.owner as string|null,
     description:required(p.description,'description'),
     html_url:required(p.html_url,'html_url'),
-    stargazers_count:p.stargazers_count as number,language:p.language as string|null}
+    stargazers_count:p.stargazers_count as number,language:p.language as string|null,
+    ...(typeof p.pushedAt==='string'&&Number.isFinite(Date.parse(p.pushedAt))?{pushedAt:p.pushedAt}:{})}
   const cover=trustedSearchCover(p.cover_url)
   if(cover)return {
     ...result,cover_url:cover,
@@ -184,26 +191,49 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   const displays=new WeakMap<TopicSnapshot,Promise<TopicSnapshot>>()
   // Public presentation only: remember confirmed absence as null, retain successful values on refresh failure.
   // Bounded for the Search window, not a limit on eligible projects. No persistent credentials or drafts.
-  const covers=new Map<string,string|null>(),coverPending=new Map<string,Promise<string|null>>()
-  async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false){
+  const covers=new Map<string,{value:string|null;expires:number;version:string}>()
+  const latestCover=new Map<string,{generation:symbol;version:string;recheck:boolean;promise:Promise<string|null>}>()
+  let pendingCount=0,coverSession:string|undefined,reusePersisted=true
+  async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false,sessionScope=''){
     signal.throwIfAborted()
-    const target=coverTarget(project),key=projectCoverKey(project)
-    if(!target||!key)throw topicError('项目封面目标无效',400,'cover')
-    if(!refresh&&covers.has(key))return covers.get(key)!
-    let pending=coverPending.get(key)
-    if(!pending){
-      if(coverPending.size>=1000)throw topicError('项目封面读取繁忙',503,'cover')
-      pending=(async()=>{
-        const data=responseObject(await read(request,'/api/topic-projects?'+new URLSearchParams({view:'cover',owner:target.owner,repo:target.name,repositoryId:String(project.id)}),AbortSignal.timeout(60000),'topic-cover:'+(authenticated?'authenticated':'anonymous')))
-        const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
-        if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
-          throw topicError('项目封面回读无法核验',502,'cover')
-        covers.delete(key);covers.set(key,cover)
-        if(covers.size>1000)covers.delete(covers.keys().next().value!)
-        return cover
-      })().finally(()=>coverPending.delete(key))
-      coverPending.set(key,pending)
-    }
+    const target=coverTarget(project),identity=projectCoverKey(project)
+    if(!target||!identity)throw topicError('项目封面目标无效',400,'cover')
+    const budget=topicBudget('cover')
+    const session=JSON.stringify([budget.epoch,budget.generation,authenticated,sessionScope])
+    // A changed live session must not consume the prior document generation's projection,
+    // even if its opaque marker is unchanged. A fresh document may reuse a matching short-TTL projection.
+    if(coverSession!==undefined&&coverSession!==session){reusePersisted=false;covers.clear();latestCover.clear()}
+    coverSession=session
+    const key=identity,version=project.pushedAt??'',cached=covers.get(key),active=latestCover.get(key)
+    const persisted=request===browserRequest?readCoverProjection(identity,version,budget.epoch,authenticated):undefined
+    const changed=!!active&&active.version!==version
+    if(!refresh&&!changed&&cached&&cached.version===version&&cached.expires>Date.now())return cached.value
+    if(!refresh&&!changed&&reusePersisted&&persisted?.valid)return persisted.value
+    const recheck=refresh||changed||!!cached&&(cached.version!==version||cached.expires<=Date.now())||!!persisted&&(!persisted.valid||!reusePersisted)
+    // Only the latest in-flight generation can be joined; late old completions are discarded.
+    if(active&&active.version===version&&(!recheck||active.recheck))return observe(active.promise,signal)
+    if(pendingCount>=1000)throw topicError('项目封面读取繁忙',503,'cover')
+    const generation=Symbol()
+    const current=()=>{const now=topicBudget('cover');return coverSession===session&&now.epoch===budget.epoch&&now.generation===budget.generation&&latestCover.get(key)?.generation===generation}
+    pendingCount++
+    const pending=(async()=>{
+      const data=responseObject(await read(request,'/api/topic-projects?'+new URLSearchParams({view:'cover',owner:target.owner,repo:target.name,repositoryId:String(project.id),...(version?{version}:{}),...(recheck?{refresh:'1'}:{})}),AbortSignal.timeout(60000),'topic-cover:'+(authenticated?'authenticated':'anonymous')))
+      const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
+      if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
+        throw topicError('项目封面回读无法核验',502,'cover')
+      if(!current())throw new DOMException('Aborted','AbortError')
+      covers.delete(key);covers.set(key,{value:cover,expires:Date.now()+30000,version})
+      if(covers.size>1000)covers.delete(covers.keys().next().value!)
+      if(request===browserRequest)writeCoverProjection(identity,version,budget.epoch,authenticated,cover)
+      return cover
+    })().catch(error=>{
+      if(!current())throw new DOMException('Aborted','AbortError')
+      if([404,409].includes(error?.status)){
+        covers.delete(key);if(request===browserRequest)dropCoverProjection(identity,budget.epoch,authenticated)
+      }
+      throw error
+    }).finally(()=>{pendingCount--;if(latestCover.get(key)?.generation===generation)latestCover.delete(key)})
+    latestCover.set(key,{generation,version,recheck,promise:pending})
     return observe(pending,signal)
   }
   function invalidateSource(route:TopicRoute){const key=sourceKey(route);snapshots.invalidate(key);pages.invalidate(key)}
