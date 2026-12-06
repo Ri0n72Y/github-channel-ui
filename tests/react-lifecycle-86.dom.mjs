@@ -4591,7 +4591,7 @@ test('Profile and README saves are independent and an uncertain README remains l
  const {readWriteCheck}=await server.ssrLoadModule('/plugins/shared/src/write-check.ts')
  let actor=123,head='a'.repeat(40),profileText='version: 2\nkind: profile\ndisplay-name: Original\n',profileSha='b'.repeat(40),readme='# Original\n'
  let repositoryDescription='Existing introduction',descriptionUnknown=false
- let imagePost=null,profilePost=null,profileRead=null,interactionRead=null,coverSha=null,protectedProfile=false,checkMatches=false
+ let imagePost=null,profilePost=null,profileRead=null,interactionRead=null,coverSha=null,protectedProfile=false,filesAllowed=true,checkMatches=false
  const checks=[],posts=[],requests=[]
  const api=createRepoConfigApi(async(address,init={})=>{
   const url=new URL(address,'https://local.test'),view=url.searchParams.get('view')
@@ -4601,14 +4601,14 @@ test('Profile and README saves are independent and an uncertain README remains l
   if(init.method!=='POST'){
    if(view==='profile'){
     if(profileRead)await profileRead(init.signal)
-    return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:protectedProfile,canSaveProfile:true,canSaveFiles:!protectedProfile,repositoryDescription,canSaveDescription:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:protectedProfile?'ready':'profile_only'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,path==='cover.jpg'&&coverSha?{state:'ready',sha:coverSha,...(url.searchParams.get('recoverCover')===path?{recoverable:true}:{})}:{state:'missing',sha:null}]))},{headers:installedHeaders})
+    return Response.json({state:'profile_files',actorId:actor,repositoryId:50,branch:'main',headSha:head,protectedBranch:protectedProfile,canSaveProfile:filesAllowed||protectedProfile,canSaveFiles:filesAllowed&&!protectedProfile,repositoryDescription,canSaveDescription:true,config:{state:'ready',sha:profileSha,text:profileText,documentState:profileText.includes('kind: profile')?'profile_only':'ready'},readme:{state:'ready',sha:'e'.repeat(40),text:readme},images:Object.fromEntries(['cover.jpg','cover.webp','banner.jpg','banner.webp'].map(path=>[path,path==='cover.jpg'&&coverSha?{state:'ready',sha:coverSha,...(url.searchParams.get('recoverCover')===path?{recoverable:true}:{})}:{state:'missing',sha:null}]))},{headers:installedHeaders})
    }
    if(view==='profile_check'){
     checks.push(Object.fromEntries(url.searchParams))
     return Response.json({state:'file_check',actorId:actor,repositoryId:50,path:url.searchParams.get('path'),headSha:head,currentMatches:checkMatches},{headers:installedHeaders})
    }
    if(interactionRead)await interactionRead(init.signal)
-   return Response.json({state:protectedProfile?'ready':'profile_only',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:!protectedProfile,canSaveConfig:protectedProfile}},{headers:installedHeaders})
+   return Response.json({state:profileText.includes('kind: profile')?'profile_only':'ready',branch:'main',headSha:head,fileSha:profileSha,configText:profileText,capability:{state:'ready',user:{id:actor,login:'operator'},canInitialize:profileText.includes('kind: profile'),canSaveConfig:!profileText.includes('kind: profile')}},{headers:installedHeaders})
   }
   const body=JSON.parse(init.body);posts.push(body)
   if(body.action==='upload_profile_image'){
@@ -4972,9 +4972,143 @@ test('Profile and README saves are independent and an uncertain README remains l
    await until(()=>!currentDialog().open&&readWriteCheck({...coverScope(),kind:'venture-config'})?.state==='pending')
    assert.equal(posts.length,12);assert.equal(posts[11].action,'save_profile');assert.ok(button('保存项目资料').disabled)
    assert.equal(readWriteCheck(coverScope()),null);await flush();assert.equal(posts.length,12)
+   assert.match(app.host.textContent,/图片已上传，封面引用写入结果未知/)
+   assert.doesNotMatch(app.host.textContent,/封面尚未保存|封面已保存|本次封面引用尚未提交/)
+
+   // Keep these cases on the same registered route and the same original
+   // 90-second deadline/HTTP ports. Every new actor starts with independent locks.
+   async function freshCoverActor(id){
+    profileRead=null;profilePost=null;filesAllowed=true;protectedProfile=false
+    actor=id;await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+    await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
+   }
+   const caseSha=n=>n.toString(16).padStart(40,'0')
+   function stageImage(n,after){
+    const before=head,beforeFile=coverSha,configFile=profileSha,commit=caseSha(n),file=caseSha(n+1),url=validReceipt(commit,file).url
+    imagePost=body=>{
+     assertUpload(body,before,beforeFile);head=commit;coverSha=file;after?.()
+     return Response.json(validReceipt(commit,file))
+    }
+    return {commit,file,url,configFile}
+   }
+   function configScope(){return {...coverScope(),kind:'venture-config'}}
+   function assertReference(body,stage){
+    assert.equal(body.action,'save_profile');assert.equal(body.actorId,actor);assert.equal(body.expectedRepoId,50)
+    assert.equal(body.expectedHeadSha,stage.commit);assert.equal(body.expectedFileSha,stage.configFile)
+    assert.equal(body.profile.cover,stage.url)
+    const record=readWriteCheck(configScope())
+    assert.equal(record?.state,'pending')
+    assert.deepEqual(record.fileEvidence,{repositoryId:50,branch:'main',path:'venture.config.yaml',expectedHeadSha:stage.commit,expectedFileSha:stage.configFile,digest:body.expectedDigest})
+    assert.equal(readWriteCheck(coverScope())?.state,'confirmed')
+   }
+   // A definitive 429 keeps the image receipt, not a config lock, and
+   // preserves the retry hint. Nothing retries automatically.
+   await freshCoverActor(132)
+   const rateStart=posts.length,rateImage=stageImage(100)
+   profilePost=body=>{
+    assertReference(body,rateImage)
+    return Response.json({state:'rejected',outcomeUnknown:false,error:'rate limited'},{status:429,headers:{'Retry-After':'30'}})
+   }
+   await selectFile();await click('上传并保存封面')
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('本次封面尚未保存'))
+   assert.equal(posts.length,rateStart+2)
+   assert.equal(readWriteCheck(coverScope())?.state,'confirmed');assert.equal(readWriteCheck(configScope()),null)
+   assert.match(app.host.textContent,/请在 30 秒后重试/);assert.doesNotMatch(app.host.textContent,/封面引用写入结果未知|封面已保存/)
+   assert.ok(app.host.querySelector('a[href="https://github.com/sample/repo/commit/'+rateImage.commit+'"]'))
+   await flush();assert.equal(posts.length,rateStart+2)
+
+   // Stage 2 timeout: the image is already confirmed and must not be
+   // reuploaded. A late valid config reply cannot change the original lock.
+   await freshCoverActor(133)
+   const timeoutStart=posts.length,timeoutImage=stageImage(110),lateReference=deferred()
+   let referenceSignal
+   profilePost=(body,signal)=>{assertReference(body,timeoutImage);referenceSignal=signal;return lateReference.promise}
+   await selectFile();await click('上传并保存封面');await until(()=>posts.length===timeoutStart+2)
+   assert.equal(currentDialog().open,true)
+   assert.match(currentDialog().textContent,/正在保存封面/)
+   const originalConfig=readWriteCheck(configScope()),originalImage=readWriteCheck(coverScope())
+   await expireDeadline()
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('保存封面超时'))
+   assert.equal(referenceSignal.aborted,true)
+   assert.deepEqual(readWriteCheck(configScope()),originalConfig);assert.deepEqual(readWriteCheck(coverScope()),originalImage)
+   assert.match(app.host.textContent,/图片已上传，封面引用写入结果未知/)
+   assert.doesNotMatch(app.host.textContent,/封面尚未保存|封面已保存|本次封面引用尚未提交/)
+   assert.ok(button('保存项目资料').disabled)
+   await act(async()=>lateReference.resolve(Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:caseSha(112),commitSha:caseSha(112),fileSha:caseSha(113)})))
+   await flush();assert.equal(posts.length,timeoutStart+2);assert.deepEqual(readWriteCheck(configScope()),originalConfig)
+   assert.doesNotMatch(app.host.textContent,/封面已保存/)
+
+   // Account invalidation while the first readback is in flight. The late
+   // read must not carry authority into the new actor or send the second POST.
+   await freshCoverActor(134)
+   const switchedStart=posts.length,oldActorScope=coverScope(),firstRead=deferred()
+   let firstReadStarted=0,firstReadSignal
+   const switchedImage=stageImage(120,()=>{profileRead=async signal=>{firstReadStarted++;firstReadSignal=signal;await firstRead.promise}})
+   await selectFile();await click('上传并保存封面');await until(()=>firstReadStarted>0)
+   assert.equal(posts.length,switchedStart+1);assert.equal(readWriteCheck(oldActorScope)?.state,'confirmed')
+   profileRead=null;actor=135
+   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+   assert.equal(firstReadSignal.aborted,true)
+   await act(async()=>firstRead.resolve())
+   await until(()=>!currentDialog().open&&field('profile-display-name')&&!field('profile-display-name').disabled)
+   assert.equal(posts.length,switchedStart+1);assert.equal(readWriteCheck({...oldActorScope,kind:'venture-config'}),null)
+   assert.equal(readWriteCheck(configScope()),null);assert.equal(readWriteCheck(coverScope()),null)
+   assert.equal(readWriteCheck(oldActorScope)?.source,'https://github.com/sample/repo/commit/'+switchedImage.commit)
+   assert.doesNotMatch(app.host.textContent,/封面已保存|封面引用写入结果未知/)
+
+   // A changed configuration/head, or loss of the write capability on
+   // the first readback, must not authorize phase 2.
+   for(const [id,n,change] of [
+    [136,130,()=>{head=caseSha(132);profileSha=caseSha(133);profileText='version: 2\nkind: profile\ndisplay-name: External\n'}],
+    [137,140,()=>{filesAllowed=false}]
+   ]){
+    await freshCoverActor(id)
+    const start=posts.length,stage=stageImage(n,()=>{profileRead=async()=>{profileRead=null;change()}})
+    profilePost=()=>{throw Error('phase 2 must not be sent')}
+    await selectFile();await click('上传并保存封面')
+    await until(()=>!currentDialog().open&&app.host.textContent.includes('本次封面引用尚未提交'))
+    assert.equal(posts.length,start+1);assert.equal(readWriteCheck(configScope()),null)
+    assert.equal(readWriteCheck(coverScope())?.source,'https://github.com/sample/repo/commit/'+stage.commit)
+    assert.doesNotMatch(app.host.textContent,/封面已保存|封面引用写入结果未知/)
+    await flush();assert.equal(posts.length,start+1)
+   }
+
+   // A confirmed config receipt followed by failed readback is not a
+   // rejection, nor is it a confirmed current reference.
+   await freshCoverActor(138)
+   const confirmedStart=posts.length,confirmedImage=stageImage(150),referenceCommit=caseSha(152),referenceFile=caseSha(153)
+   profilePost=body=>{
+    assertReference(body,confirmedImage)
+    head=referenceCommit;profileSha=referenceFile
+    profileText='version: 2\nkind: profile\ndisplay-name: External\ncover: '+JSON.stringify(confirmedImage.url)+'\n'
+    profileRead=async()=>{throw Error('reference readback unavailable')}
+    return Response.json({state:'file_committed',path:'venture.config.yaml',branch:'main',headSha:referenceCommit,commitSha:referenceCommit,fileSha:referenceFile})
+   }
+   await selectFile();await click('上传并保存封面')
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('封面引用已提交，当前生效状态尚待核验'))
+   assert.equal(posts.length,confirmedStart+2)
+   assert.equal(readWriteCheck(configScope())?.state,'confirmed');assert.equal(readWriteCheck(coverScope())?.state,'confirmed')
+   assert.doesNotMatch(app.host.textContent,/封面尚未保存|封面已保存|封面引用写入结果未知/)
+
+   // A protected rule appearing after first readback can return a PR for
+   // a ready config. The image and PR remain separate facts.
+   profileText='version: 2\nupdates: 12\nteam: []\ndisplay-name: External\n'
+   await freshCoverActor(139)
+   const reviewStart=posts.length,reviewImage=stageImage(160),reviewBranch='labourchain/venture-'+'c'.repeat(24),reviewUrl='https://github.com/sample/repo/pull/89'
+   profilePost=body=>{
+    assertReference(body,reviewImage);protectedProfile=true
+    return Response.json({state:'awaiting_pr_merge',path:'venture.config.yaml',prNumber:89,prUrl:reviewUrl,branch:reviewBranch,branchUrl:'https://github.com/sample/repo/tree/'+reviewBranch,commitSha:caseSha(162),fileSha:caseSha(163)})
+   }
+   await selectFile();await click('上传并保存封面')
+   await until(()=>!currentDialog().open&&app.host.textContent.includes('封面引用待审核合并'))
+   assert.equal(posts.length,reviewStart+2);assert.equal(readWriteCheck(configScope())?.state,'pending_pr')
+   assert.equal(readWriteCheck(coverScope())?.state,'confirmed')
+   assert.equal(app.host.querySelectorAll('a[href="'+reviewUrl+'"]').length,1)
+   assert.doesNotMatch(app.host.textContent,/封面尚未保存|封面已保存|本次封面引用尚未提交/)
 
    // A protected branch retains its existing PR-only profile path and
    // never exposes direct image upload. The receipt and lock render once.
+   const protectedStart=posts.length
    actor=130;protectedProfile=true;profileText='version: 2\nupdates: 12\nteam: []\ndisplay-name: Original\n'
    await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
    await until(()=>field('profile-display-name')&&!field('profile-display-name').disabled)
@@ -4991,7 +5125,27 @@ test('Profile and README saves are independent and an uncertain README remains l
    await click('核查修改结果');await until(()=>app.host.textContent.includes('尚未确认生效'))
    checkMatches=true;await click('核查修改结果');await until(()=>app.host.textContent.includes('当前文件与原提交内容一致'))
    assert.equal(readWriteCheck({...coverScope(),kind:'venture-config'}).state,'pending_pr')
-   assert.equal(posts.length,13)
+   assert.equal(posts.length,protectedStart+1)
+
+   // With a different current config and unresolved prior draft, the
+   // in-memory receipt cannot assert the current candidate was submitted.
+   head=caseSha(170);profileSha=caseSha(171)
+   profileText='version: 2\nupdates: 12\nteam: []\ndisplay-name: External change\n'
+   await act(async()=>window.dispatchEvent(new Event('labourchain:session-change')))
+   await until(()=>app.host.textContent.includes('当前修改待审核，合并后请重新读取'))
+   assert.equal(app.host.querySelectorAll('a[href="'+prUrl+'"]').length,1)
+   assert.doesNotMatch(app.host.textContent,/已提交，待合并生效/)
+   assert.equal(readWriteCheck(configScope())?.state,'pending_pr')
+   // Actual route re-entry discards in-memory receipt/dirty evidence, not
+   // the persisted PR record. It must render exactly one status and link.
+   await app.go('/unmounted');assert.equal(field('profile-display-name'),null)
+   await app.go('/sample/repo/config/venture?profile=1')
+   await until(()=>field('profile-display-name')&&app.host.textContent.includes('当前修改待审核，合并后请重新读取'))
+   assert.equal(app.host.querySelectorAll('a[href="'+prUrl+'"]').length,1)
+   assert.equal((app.host.textContent.match(/修改已提交，等待审核合并/g)||[]).length,1)
+   assert.doesNotMatch(app.host.textContent,/已提交，待合并生效/)
+   assert.equal(button('保存项目资料').disabled,true);assert.equal(readWriteCheck(configScope())?.state,'pending_pr')
+   assert.equal(posts.length,protectedStart+1)
   }finally{
    imagePost=null;profilePost=null;profileRead=null;interactionRead=null
    URL.createObjectURL=oldCreateURL;URL.revokeObjectURL=oldRevokeURL

@@ -17,6 +17,7 @@ type Editor={revision?:number;snapshot:ProfileSnapshot;profile:VentureProfileFie
 type Picked={file:File;slot:'cover'|'banner';format:'jpg'|'webp';url:string;decoded:boolean;base:DraftBase}
 type Recovery={key:string;check:ProfileCheck}
 type Receipt={actor:number;result:ProfileResult;evidence:FileWriteEvidence;submittedText?:string;coverUrl?:string}
+type CoverAttempt={actor:number;url:string;evidence:FileWriteEvidence;state:'unknown'|'rejected'|'pending_pr'|'committed'|'unchanged'}
 type CoverCandidate={key:string;path:'cover.jpg'|'cover.webp';url:string;fileSha:string;verified:boolean}
 const sameEvidence=(a:FileWriteEvidence,b:FileWriteEvidence)=>a.repositoryId===b.repositoryId&&a.branch===b.branch&&a.path===b.path&&a.expectedHeadSha===b.expectedHeadSha&&a.expectedFileSha===b.expectedFileSha&&a.digest===b.digest
 const confirmedFile=(result:ProfileResult)=>result.state==='file_committed'||result.state==='file_unchanged'
@@ -68,6 +69,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  const [open,setOpen]=useState(autoOpen),[editor,setEditor]=useState<Editor|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
  const [uploadStage,setUploadStage]=useState<'upload'|'cover-save'>('upload')
  const [receipts,setReceipts]=useState<Partial<Record<VentureWriteKind,Receipt>>>({}),[picked,setPicked]=useState<Picked|null>(null),[preparing,setPreparing]=useState(false),[recovery,setRecovery]=useState<Recovery|null>(null)
+ // In-memory association only: durable reconciliation remains the original
+ // venture-config record. Never infer the result of a reference from a file receipt.
+ const [coverAttempt,setCoverAttempt]=useState<CoverAttempt|null>(null)
  const [coverSelection,setCoverSelection]=useState<{key:string;decoded:boolean}|null>(null)
  const read=useRef<AbortController|null>(null),check=useRef<AbortController|null>(null),prepare=useRef(false)
  const revisionRef=useRef(writes.revision);revisionRef.current=writes.revision
@@ -237,6 +241,14 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
   const revision=writes.revision
   const upload=imageSlot?{slot:imageSlot,deadline:Date.now()+90000}:undefined
   const report=(message:string)=>imageSlot?setImageError({slot:imageSlot,message}):setError(message)
+  const referenceState=(url:string,evidence:FileWriteEvidence,state:CoverAttempt['state'])=>setCoverAttempt({actor,url,evidence,state})
+  const referenceResult=(url:string,evidence:FileWriteEvidence,result:ProfileResult)=>{
+   const state=result.state==='file_committed'?'committed':result.state==='file_unchanged'?'unchanged':result.state==='awaiting_pr_merge'?'pending_pr':'unknown'
+   referenceState(url,evidence,state)
+  }
+  const reportReference=(state:'unknown'|'rejected'|'pending_pr',detail='')=>report(
+   (state==='unknown'?'封面引用写入结果未知，请先核查，不要重复提交。':state==='pending_pr'?'封面引用已提交，等待审核合并。':'本次封面尚未保存。')+(detail?' '+detail:''))
+
   let release:((head?:string)=>void)|undefined,focusHead:string|undefined
   try{
    if(imageSlot){setImageError(null);setUploadStage(coverReference?'cover-save':'upload');release=beginUpload(imageSlot)}
@@ -249,8 +261,10 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    const evidence:FileWriteEvidence={repositoryId:prior.snapshot.repositoryId,branch:'main',path,expectedHeadSha:prior.snapshot.headSha,expectedFileSha:fileSha,digest:expectedDigest}
    const job=writes.begin(kind,{state:'pending',fileEvidence:evidence},false,actor)
    if(!job)return
+   const referenceUrl=coverReference&&action.action==='save_profile'?action.profile.cover:undefined
+   if(referenceUrl)referenceState(referenceUrl,evidence,'unknown')
    try{
-    const result=await waitUpload(api.writeProfileFile(owner,repo,actor,evidence,action,job.controller.signal),upload?.deadline,'图片上传超时，写入结果未知，请先核查。')
+    const result=await waitUpload(api.writeProfileFile(owner,repo,actor,evidence,action,job.controller.signal),upload?.deadline,referenceUrl?'保存封面超时，写入结果未知，请先核查。':'图片上传超时，写入结果未知，请先核查。')
     if(!writes.isCurrent(job))return
     const source=sourceOf(result)
     const unknown=result.state==='file_unknown'||result.state==='partial_failure'
@@ -258,9 +272,15 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     else if(!writes.persist(job,{state:unknown?'pending':result.state==='awaiting_pr_merge'?'pending_pr':'confirmed',...(source?{source}:{}),fileEvidence:evidence}))return
     const submittedText=action.action==='upload_profile_image'?undefined:new TextDecoder().decode(bytes)
     setReceipts(old=>({...old,[kind]:{actor,result,evidence,submittedText,...(coverReference&&action.action==='save_profile'?{coverUrl:action.profile.cover}:{})}}))
-    if(unknown||result.state==='awaiting_pr_merge'){if(unknown)await load(actor,'session',undefined,undefined,upload);return}
+    if(referenceUrl)referenceResult(referenceUrl,evidence,result)
+    if(unknown||result.state==='awaiting_pr_merge'){
+     if(referenceUrl)reportReference(unknown?'unknown':'pending_pr')
+     if(unknown)await load(actor,'session',undefined,undefined,upload)
+     return
+    }
     let next=prior
     if(action.action==='upload_profile_image'&&result.url&&prior.profile){
+     if(coverUpload)setCoverAttempt(old=>old?.actor===actor&&old.evidence.repositoryId===evidence.repositoryId?null:old)
      next={...prior,profile:{...prior.profile,[action.slot]:result.url}};setEditor(next);setPicked(null)
     }else if(coverReference&&action.action==='save_profile'&&prior.profile){
      next={...prior,profile:{...prior.profile,cover:action.profile.cover}}
@@ -269,7 +289,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     if(!writes.isCurrent(job))return
     if(coverUpload&&result.url&&upload){
      const url=result.url
-     const failCover=(message:string)=>report('图片已上传，封面尚未保存。'+message)
+     const failCover=(message:string)=>report('图片已上传，本次封面引用尚未提交。'+message)
      // A confirmed upload is not permission to write a changed or unverified config.
      if(!observed||observed.stale||observed.profileConflict||observed.snapshot.repositoryId!==evidence.repositoryId||
        observed.snapshot.actorId!==actor||observed.snapshot.headSha!==result.headSha||shaFor(observed.snapshot,path)!==result.fileSha||
@@ -290,6 +310,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
      writes.finish(job)
      const configJob=writes.begin('venture-config',{state:'pending',fileEvidence:configEvidence},false,actor)
      if(!configJob){failCover('请核查原项目资料操作后继续保存。');if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}return}
+     referenceState(url,configEvidence,'unknown')
      try{
       const saved=await waitUpload(api.writeProfileFile(owner,repo,actor,configEvidence,{action:'save_profile',profile:patch.profile},configJob.controller.signal),upload.deadline,'保存封面超时，写入结果未知，请先核查。')
       if(!writes.isCurrent(configJob))return
@@ -297,8 +318,9 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
       if(saved.state==='file_unchanged'){if(!writes.clear('venture-config',configJob))return}
       else if(!writes.persist(configJob,{state:unknown?'pending':saved.state==='awaiting_pr_merge'?'pending_pr':'confirmed',...(source?{source}:{}),fileEvidence:configEvidence}))return
       setReceipts(old=>({...old,'venture-config':{actor,result:saved,evidence:configEvidence,submittedText:patch.text,coverUrl:url}}))
+      referenceResult(url,configEvidence,saved)
       if(!confirmedFile(saved)){
-       failCover(saved.state==='awaiting_pr_merge'?'修改申请待审核合并。':'请核查项目资料的写入结果，不要重复提交。')
+       reportReference(unknown?'unknown':'pending_pr')
        if(unknown)await load(actor,'session',undefined,undefined,upload)
        return
       }
@@ -310,8 +332,10 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
       if(result.state==='file_committed'||saved.state==='file_committed')onSaved()
      }catch(e){
       if(writes.isCurrent(configJob)){
-       if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear('venture-config',configJob)
-       failCover(writeFailureText(e,'保存封面',!(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false),'资料文件请求失败'))
+       const rejected=e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false
+       const cleared=rejected&&writes.clear('venture-config',configJob)
+       if(cleared)referenceState(url,configEvidence,'rejected')
+       reportReference(cleared?'rejected':'unknown',writeFailureText(e,'保存封面',!cleared,'资料文件请求失败'))
        setEditor(old=>old?{...old,stale:true}:old)
        if(result.state==='file_committed'){focusHead=result.headSha;onSaved()}
       }
@@ -325,8 +349,13 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
     if(result.state==='file_committed'&&writes.isCurrent(job)){focusHead=result.headSha;onSaved()}
    }catch(e){
     if(writes.isCurrent(job)){
-     if(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false)writes.clear(kind,job)
-     report(writeFailureText(e,imageSlot?'上传图片':'保存',!(e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false),'资料文件请求失败'));setEditor(old=>old?{...old,stale:true}:old)
+     const rejected=e instanceof Error&&'outcomeUnknown' in e&&e.outcomeUnknown===false
+     const cleared=rejected&&writes.clear(kind,job)
+     if(referenceUrl){
+      if(cleared)referenceState(referenceUrl,evidence,'rejected')
+      reportReference(cleared?'rejected':'unknown',writeFailureText(e,'保存封面',!cleared,'资料文件请求失败'))
+     }else report(writeFailureText(e,imageSlot?'上传图片':'保存',!rejected,'资料文件请求失败'))
+     setEditor(old=>old?{...old,stale:true}:old)
     }
    }finally{writes.finish(job);if(upload)job.controller.abort()}
   }catch(e){if(actorRef.current===actor)report(errorText(e))}
@@ -412,7 +441,7 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
    (record.state==='pending_pr'&&receipt.result.state==='awaiting_pr_merge'||record.state==='pending'&&(receipt.result.state==='file_unknown'||receipt.result.state==='partial_failure'))?receipt:null
  }
  const pendingProfile=writes.records['venture-config']?.state==='pending_pr'&&writes.records['venture-config']?.fileEvidence?.repositoryId===active?.snapshot.repositoryId
- const profileMatchesPending=!!pendingProfile&&!!prepared&&matchingReceipt('venture-config')?.submittedText===prepared.text
+ const profileMatchesPending=!!pendingProfile&&!!active&&!active.stale&&!loading&&active.revision===writes.revision&&!!prepared&&matchingReceipt('venture-config')?.submittedText===prepared.text
  function conflictActions(path:'venture.config.yaml'|'README.md',original:DraftBase,label:string){
   if(!active)return null
   const current=active.snapshot,canAdopt=sameFile(original,current,path)&&!!current.headSha
@@ -465,12 +494,24 @@ export default function ProfileFilesEditor({api,owner,repo,writes,interactionDir
  function imageReceiptMessage(result:ProfileResult){
   const slot=result.path.startsWith('cover.')?'cover':result.path.startsWith('banner.')?'banner':null
   if(!slot||!result.url)return '文件已保存'
-  if(active&&!active.stale&&!loading&&baseline?.profile?.[slot]===result.url)return slot==='cover'?'封面已保存':'图片已上传，项目资料已引用'
+  const current=active&&!active.stale&&!loading&&active.revision===writes.revision&&baseline?.profile?.[slot]===result.url
   if(slot==='cover'){
-   const saved=receipts['venture-config']
-   if(saved&&saved.actor===writes.actor&&saved.evidence.repositoryId===receipts['venture-cover']?.evidence.repositoryId&&saved.coverUrl===result.url&&confirmedFile(saved.result))return '封面引用已提交，当前生效状态尚待核验'
-   return '图片已上传，封面尚未保存'
+   const image=receipts['venture-cover'],record=writes.records['venture-config']
+   const attempt=coverAttempt&&image&&coverAttempt.actor===writes.actor&&coverAttempt.actor===image.actor&&coverAttempt.evidence.repositoryId===image.evidence.repositoryId&&coverAttempt.url===result.url?coverAttempt:null
+   const bound=!!attempt&&!!record?.fileEvidence&&sameEvidence(record.fileEvidence,attempt.evidence)
+   // A current matching reference does not settle the causal outcome of an
+   // unresolved request. A different configuration lock must not be attributed
+   // to this image either.
+   if(attempt?.state==='unknown'&&(!record||bound))return '图片已上传，封面引用写入结果未知，请先核查'
+   if(attempt?.state==='pending_pr'&&bound&&record?.state==='pending_pr')return '图片已上传，封面引用待审核合并'
+   if(record&&record.state!=='confirmed')return '图片已上传，封面引用尚待核验'
+   if(current)return '封面已保存'
+   if(attempt?.state==='committed'||attempt?.state==='unchanged'||attempt?.state==='pending_pr')return attempt.state==='unchanged'?'封面引用内容未变化，当前生效状态尚待核验':'封面引用已提交，当前生效状态尚待核验'
+   if(attempt?.state==='unknown')return '图片已上传，原封面引用写入结果未确认'
+   if(attempt?.state==='rejected')return '图片已上传，本次封面尚未保存'
+   return '图片已上传，本次封面引用尚未提交'
   }
+  if(current)return '图片已上传，项目资料已引用'
   if(active&&!active.stale&&active.profile?.[slot]===result.url)return '图片已上传，保存项目资料后生效'
   return '图片文件已上传'
  }
