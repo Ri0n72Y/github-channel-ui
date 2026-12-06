@@ -1,5 +1,5 @@
 import { FLOW_COOKIE, SESSION_COOKIE, cookieHeader, oauthConfig,
-  oauthHeaders, validOrigin } from './_oauth.mjs'
+  oauthHeaders, validOrigin,topicReadEpochCookie } from './_oauth.mjs'
 
 /** @summary Clear only LabourChain cookies after a verified same-origin POST. */
 export function createGithubLogoutHandler({ config = oauthConfig } = {}) {
@@ -20,6 +20,7 @@ export function createGithubLogoutHandler({ config = oauthConfig } = {}) {
       }
       headers.append('Set-Cookie', cookieHeader(SESSION_COOKIE, '', 0))
       headers.append('Set-Cookie', cookieHeader(FLOW_COOKIE, '', 0))
+      headers.append('Set-Cookie',topicReadEpochCookie('',null,0))
       return Response.json({ authenticated: false }, { headers })
     },
   })

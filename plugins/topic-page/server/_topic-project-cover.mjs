@@ -1,5 +1,6 @@
 import {github,reply,repoPath,requireTopicTarget,TopicFetchError,topicError} from './_topic.mjs'
-import {readSession} from '../../github-access/server/_oauth.mjs'
+import {topicSessionToken,topicCredentialScope} from './_topic.mjs'
+import {createTopicReadCache} from '../src/topic-read-cache.mjs'
 import {validVentureBranch} from '../../repo-home/server/_venture-source.mjs'
 import {checkedBlob} from '../../repo-home/server/_home-activity.mjs'
 import {parseVentureDocument,ventureImages,VENTURE_FILE,VENTURE_LIMIT} from '../../repo-home/src/venture-domain.mjs'
@@ -7,6 +8,8 @@ import {parseVentureDocument,ventureImages,VENTURE_FILE,VENTURE_LIMIT} from '../
 const SHA=/^[a-f0-9]{40}$/i
 const sha=value=>typeof value==='string'&&SHA.test(value)
 const fail=(message,status=502)=>new TopicFetchError(message,status,'cover')
+const stores=new WeakMap()
+function coverStore(fetcher){let store=stores.get(fetcher);if(!store){store=createTopicReadCache({ttl:30000,limit:128});stores.set(fetcher,store)}return store}
 /** Only project Cover projection. No operations Issue, README, installation token or arbitrary URL read. */
 export async function readTopicProjectCover(request,fetcher=fetch){
   if(request.method!=='GET')return reply({error:'Method not allowed'},405)
@@ -17,12 +20,13 @@ export async function readTopicProjectCover(request,fetcher=fetch){
       throw fail('项目封面参数无效',400)
     const {owner,repo}=requireTopicTarget(request),id=Number(params.get('repositoryId')),base=repoPath(owner,repo)
     // A valid existing OAuth session may use its own quota. Never mint a token or fall back after an upstream failure.
-    let token
-    try{token=readSession(request)?.token}catch{}
+    const token=topicSessionToken(request)
+    const cacheKey=owner.toLowerCase()+'/'+repo.toLowerCase()+'|'+id+'|'+topicCredentialScope(token)+'|'
+    const value=await coverStore(fetcher).get(cacheKey,async()=>{
     const get=path=>github(path,{fetcher,stage:'cover',token})
     async function publicMetadata(){
       const value=await get(base)
-      if(value?.private!==false||value.id!==id||typeof value.full_name!=='string'||value.full_name.toLowerCase()!==(owner+'/'+repo).toLowerCase()||!validVentureBranch(value.default_branch))
+      if(value?.private!==false||value.visibility!==undefined&&value.visibility!=='public'||value.id!==id||typeof value.full_name!=='string'||value.full_name.toLowerCase()!==(owner+'/'+repo).toLowerCase()||!validVentureBranch(value.default_branch))
         throw fail('公开项目身份无法核验',404)
       return value
     }
@@ -53,6 +57,8 @@ export async function readTopicProjectCover(request,fetcher=fetch){
     // Authenticated reads can also access non-public repositories. Reconfirm the exact public identity
     // before projecting any data. This is an observed public snapshot, not an atomic visibility lock.
     if(token&&(await publicMetadata()).default_branch!==branch)throw fail('项目默认分支已变化',409)
-    return reply({repositoryId:id,full_name:metadata.full_name,cover_url:cover})
+    return {repositoryId:id,full_name:metadata.full_name,cover_url:cover}
+    })
+    return reply(value)
   }catch(error){return topicError(error)}
 }

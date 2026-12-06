@@ -1,3 +1,6 @@
+import {githubHttpFixture} from './helpers/github-http.mjs'
+import {productionRequest} from './helpers/production-request.mjs'
+import {sessionCookie} from '../api/_oauth.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createTopicSourceStore} from '../plugins/topic-page/server/_topic-source.mjs'
@@ -87,11 +90,18 @@ test('#83 Raw failure, mismatching blob, truncated tree and Search failure are n
         if(mode==='raw-mismatch'&&u.pathname.endsWith('/one.yaml'))return new Response('repository: member/p2\n')
         if(mode==='truncated'&&u.pathname.endsWith(ROOT_TREE))return json({sha:ROOT_TREE,truncated:true,tree:[]})
       },search:()=>({total_count:1,incomplete_results:fail&&mode==='search-incomplete',items:[candidate(1)]})})
-    const {list}=endpoints(m)
+    let now=Date.now()
+    const {list}=endpoints(m,{now:()=>now})
     const result=await get(list,projects)
     assert.equal(result.status,mode==='raw-429'?429:mode==='raw-404'?404:502,mode)
     if(mode!=='search-incomplete')assert.equal(counts(m.calls)[2],0)
     fail=false
+    if(mode==='raw-429'){
+      const count=m.calls.length
+      assert.equal((await get(list,projects)).status,429)
+      assert.equal(m.calls.length,count,'active Raw wait blocks repeat source fan-out')
+      now+=61000
+    }
     const retry=await get(list,projects)
     assert.equal(retry.status,200,mode);assert.equal((await retry.json()).items[0].id,1)
   }
@@ -286,4 +296,54 @@ test('display-only Venture fallback shares the source generation and never reads
     assert.deepEqual(counts(old.calls),[3,3,1])
     assert.deepEqual(counts(fresh.calls),[3,3,0])
   }
+})
+
+test('Topic public source and Search use valid sealed sessions without sending credentials to Raw; separate cache and quota scopes',async()=>{
+ const http=githubHttpFixture('https://labour.test','topic-fixture-one',{manual:true})
+ http.activate()
+ try{
+  const key=Buffer.from(process.env.GITHUB_OAUTH_COOKIE_KEY,'base64url')
+  const cookie=token=>sessionCookie(token,3600,key,'https://labour.test').split(';')[0]
+  const auth=(endpoint,url,token)=>endpoint.fetch(productionRequest(url,{headers:token?{cookie:cookie(token)}:{}}))
+  let throttle=false,privateNow=false,hidden=false,now=Date.now()
+  const m=topicReadFixture({projects:null,config:'topic: labourchain\nwhitelist: false\n',
+   intercept:(u,init)=>{
+    if(privateNow&&u.pathname==='/repos/sample/repo')return json({id:50,full_name:'sample/repo',private:true,default_branch:'main'})
+    if(throttle&&u.pathname==='/search/repositories'&&init.headers.Authorization==='Bearer topic-fixture-one')return json({},429,{'Retry-After':'30','X-RateLimit-Resource':'search','X-GitHub-Request-Id':'TEST:1'})
+   },
+   search:()=>({total_count:1,incomplete_results:false,items:[{...candidate(1),private:hidden}]})})
+  const logs=[],logger={error(){},warn(v){logs.push(v)}}
+  const store=createTopicSourceStore({fetcher:m.fetcher,logger,now:()=>now})
+  const meta=createTopicPageEndpoint({fetcher:m.fetcher,store}),list=createTopicProjectsEndpoint({fetcher:m.fetcher,store})
+  const anon=await auth(meta,source)
+  assert.equal(anon.status,200);assert.deepEqual(counts(m.calls),[3,2,0])
+  const first=await auth(meta,source,'topic-fixture-one')
+  assert.equal(first.status,200);assert.deepEqual(counts(m.calls),[7,4,0])
+  assert.ok(m.calls.filter(c=>c.host==='raw.githubusercontent.com').every(c=>!c.auth))
+  assert.ok(m.calls.slice(5).filter(c=>c.host==='api.github.com').every(c=>c.auth==='Bearer topic-fixture-one'))
+  const [a,b]=await Promise.all([auth(list,projects,'topic-fixture-one'),auth(list,projects,'topic-fixture-one')])
+  assert.equal(a.status,200);assert.deepEqual(await a.json(),await b.json())
+  assert.deepEqual(counts(m.calls),[7,4,1])
+  await auth(meta,source+'&refresh=1','topic-fixture-one')
+  const after=counts(m.calls)
+  await auth(meta,source+'&refresh=1','topic-fixture-one')
+  assert.deepEqual(counts(m.calls),after)
+  throttle=true
+  const limited=await auth(list,projects,'topic-fixture-one')
+  assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'30')
+  const stopped=m.calls.length
+  const retry=await auth(list,projects,'topic-fixture-one');assert.equal(retry.status,429)
+  assert.equal(m.calls.length,stopped)
+  assert.equal((await auth(list,projects)).status,200)
+  assert.equal((await auth(list,projects,'topic-fixture-two')).status,200)
+  assert.equal(m.calls.filter(c=>c.path==='/search/repositories'&&c.auth==='Bearer topic-fixture-one').length,2)
+  privateNow=true;store.invalidate('sample','repo')
+  assert.equal((await auth(meta,source,'topic-fixture-two')).status,404)
+  privateNow=false;hidden=true;store.invalidate('sample','repo')
+  const rejected=await auth(list,projects,'topic-fixture-two')
+  assert.equal(rejected.status,502);assert.doesNotMatch(await rejected.text(),/member\/p1|totalCount|topic-fixture/)
+  const forged=await meta.fetch(productionRequest(source,{headers:{cookie:'__Host-lc-session=tampered'}}))
+  assert.equal(forged.status,200)
+  assert.ok(m.calls.filter(c=>c.host==='raw.githubusercontent.com').every(c=>!c.auth))
+ }finally{http.restore()}
 })

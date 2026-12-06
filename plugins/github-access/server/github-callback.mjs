@@ -1,5 +1,5 @@
 import { FLOW_COOKIE, cookieHeader, oauthConfig, oauthHeaders,
-  readFlow, sessionCookie, validOrigin, validLoginReturnPath } from './_oauth.mjs'
+  readFlow, sessionCookie, topicReadEpochCookie, validOrigin, validLoginReturnPath } from './_oauth.mjs'
 
 function fail(status, message, headers) {
   headers.append('Set-Cookie', cookieHeader(FLOW_COOKIE, '', 0))
@@ -48,7 +48,10 @@ export default {
         return fail(502, 'GitHub token exchange failed', headers)
       }
 
-      headers.append('Set-Cookie', sessionCookie(result.access_token, result.expires_in, config.key,config.origin))
+      const session=sessionCookie(result.access_token, result.expires_in, config.key,config.origin)
+      headers.append('Set-Cookie',session)
+      const sealed=session.split(';')[0].split('=')[1],seconds=Number(session.match(/Max-Age=(\d+)/)?.[1])
+      headers.append('Set-Cookie',topicReadEpochCookie(sealed,config.key,seconds))
       headers.append('Set-Cookie', cookieHeader(FLOW_COOKIE, '', 0))
       headers.set('Location', validLoginReturnPath(flow.returnPath))
       return new Response(null, { status: 303, headers })

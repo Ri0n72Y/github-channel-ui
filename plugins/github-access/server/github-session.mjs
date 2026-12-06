@@ -1,4 +1,4 @@
-import { oauthHeaders, readSession } from './_oauth.mjs'
+import { oauthHeaders, readSession,topicReadEpochForSession } from './_oauth.mjs'
 import { github } from './_issue-interaction.mjs'
 import {inspectPersonalInstallation,isGitHubRateLimited,rateLimitHeaders} from './_installation-probe.mjs'
 import { createGithubLogoutHandler } from './_github-logout.mjs'
@@ -30,6 +30,8 @@ export function createGithubSessionHandler({ read = readSession, getUser = githu
       try { session = read(request) }
       catch { return Response.json({ error: 'Session check unavailable' }, { status: 503, headers }) }
       if (!session) return Response.json({ authenticated: false }, { headers })
+      const marker=topicReadEpochForSession(request,session)
+      if(marker)headers.append('Set-Cookie',marker)
       try {
         const response = await getUser('/user', session.token,{redirect:'manual'})
         if (response.status === 401) return Response.json({ authenticated: false }, { headers })

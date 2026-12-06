@@ -1,8 +1,46 @@
+import {createHash} from 'node:crypto'
+import {readSession} from '../../github-access/server/_oauth.mjs'
 import { validTopicRepository, parseTopicYaml } from '../src/domain.mjs'
 import {isGitHubRateLimited,rateLimitHeaders} from '../../github-access/server/_installation-probe.mjs'
 import { TopicReadCacheBusyError } from '../src/topic-read-cache.mjs'
 
 const GH = 'https://api.github.com'
+// Only the server interprets the signed, origin-bound session cookie.
+export function topicSessionToken(request){try{return readSession(request)?.token}catch{return undefined}}
+export const topicCredentialScope=token=>token?'session:'+createHash('sha256').update(token).digest('hex'):'anonymous'
+const waits=new WeakMap()
+const numeric=value=>typeof value==='string'&&/^\d{1,12}$/.test(value)
+const quotaKey=(token,resource)=>resource+'|'+(resource==='raw'?'anonymous':topicCredentialScope(token))
+const quotaHeaders=(token,resource)=>({'X-LC-Topic-Quota-Mode':token?'session':'anonymous','X-LC-Topic-Quota-Resource':resource})
+export function checkTopicQuota(fetcher,token,resource,stage,now=Date.now){
+  const key=quotaKey(token,resource),map=waits.get(fetcher)
+  const wait=map?.get(key)??map?.get('saturated')
+  if(!wait)return
+  const remaining=wait.until-now()
+  if(remaining<=0){if(map.get(key)===wait)map.delete(key);else map.delete('saturated');return}
+  throw Object.assign(new TopicFetchError((resource==='raw'?'Raw CDN':'GitHub API')+' 限流，请稍后重试',429,stage),{rateLimitHeaders:{...quotaHeaders(token,resource),'Retry-After':String(Math.ceil(remaining/1000)),...(wait.reset?{'X-RateLimit-Reset':wait.reset}:{})}})
+}
+export function recordTopicLimit(response,{fetcher,token,resource,stage,logger=console,now=Date.now}){
+  const hints=rateLimitHeaders(response),time=now(),retry=hints['Retry-After'],reset=hints['X-RateLimit-Reset']
+  let until=Math.max(numeric(retry)?time+Number(retry)*1000:0,numeric(reset)?Number(reset)*1000:0)
+  if(until<=time)until=time+60000
+  let map=waits.get(fetcher);if(!map){map=new Map();waits.set(fetcher,map)}
+  for(const [key,value] of map)if(value.until<=time)map.delete(key)
+  const key=quotaKey(token,resource),previous=map.get(key)
+  if(!previous||previous.until<until){
+    if(!previous&&map.size>=256){map.set('saturated',{until:Math.max(until,map.get('saturated')?.until??0)})}
+    else map.set(key,{until,reset})
+  }
+  const diagnostic={event:'topic_upstream_rate_limit',status:response.status,stage,authentication:token?'session':'anonymous',resource}
+  for(const [header,field] of [['x-ratelimit-limit','limit'],['x-ratelimit-remaining','remaining'],['x-ratelimit-reset','reset'],['retry-after','retryAfter']]){
+    const value=response.headers.get(header);if(numeric(value))diagnostic[field]=value
+  }
+  const actualResource=response.headers.get('x-ratelimit-resource'),requestId=response.headers.get('x-github-request-id')
+  if(actualResource&&/^[a-z_]{1,32}$/.test(actualResource))diagnostic.apiResource=actualResource
+  if(requestId&&/^[a-zA-Z0-9:-]{1,100}$/.test(requestId))diagnostic.requestId=requestId
+  logger.warn?.(diagnostic)
+  return {...hints,...quotaHeaders(token,resource)}
+}
 export class TopicFetchError extends Error {
   constructor(message, status = 502, stage = 'source') {
     super(message); this.status = status; this.stage = stage
@@ -26,7 +64,9 @@ export function repoPath(owner, repo, suffix = '') {
   return '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + suffix
 }
 /** @summary Fetch public GitHub resources with bounded timeouts and explicit rate-limit errors. */
-export async function github(path, { fetcher = fetch, stage = 'source', token } = {}) {
+export async function github(path, { fetcher = fetch, stage = 'source', token, logger=console, now=Date.now } = {}) {
+  const resource=path.startsWith('/search/')?'search':'core'
+  checkTopicQuota(fetcher,token,resource,stage,now)
   let response
   try {
     response = await fetcher(GH + path, { redirect: 'manual', signal: AbortSignal.timeout(10000),
@@ -37,7 +77,7 @@ export async function github(path, { fetcher = fetch, stage = 'source', token } 
   if (!response.ok) throw Object.assign(new TopicFetchError(
     limited ? 'GitHub API 限流，请稍后重试' : 'GitHub API HTTP ' + response.status,
     limited ? 429 : [400, 401, 403, 404, 422].includes(response.status) ?
-      response.status : 502, stage),{rateLimitHeaders:limited?rateLimitHeaders(response):{}})
+      response.status : 502, stage),{rateLimitHeaders:limited?recordTopicLimit(response,{fetcher,token,resource,stage,logger,now}):{}})
   try { return await response.json() }
   catch { throw new TopicFetchError('GitHub 返回无效 JSON', 502, stage) }
 }
@@ -62,7 +102,7 @@ export async function topicConfig(owner, repo, args) {
 export async function publicRepository(owner, repo, args) {
   const repository = await github(repoPath(owner, repo),
     { ...args, stage: 'repository' })
-  if (repository?.private !== false || typeof repository.full_name !== 'string' ||
+  if (repository?.private !== false || repository.visibility!==undefined&&repository.visibility!=='public' || typeof repository.full_name !== 'string' ||
       repository.full_name.toLowerCase() !== (owner + '/' + repo).toLowerCase()) {
     throw new TopicFetchError('仅支持公开 GitHub 仓库', 404, 'repository')
   }

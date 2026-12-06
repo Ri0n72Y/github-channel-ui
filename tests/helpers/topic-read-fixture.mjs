@@ -27,7 +27,7 @@ export function topicReadFixture({owner='sample',repo='repo',head=HEAD,config='t
       return value===undefined?new Response('',{status:404}):new Response(value)
     }
     if(u.hostname!=='api.github.com')throw Error('Unexpected host '+u.hostname)
-    if(path===root)return json({private:privateRepo,full_name:owner+'/'+repo,default_branch:'main'})
+    if(path===root)return json({id:50,private:privateRepo,full_name:owner+'/'+repo,default_branch:'main'})
     if(path===root+'/branches/main')return json({commit:{sha:head,commit:{tree:{sha:ROOT_TREE}}}})
     if(path===root+'/git/trees/'+ROOT_TREE)return json({sha:ROOT_TREE,truncated:false,tree:entries})
     if(path===root+'/git/trees/'+PROJECT_TREE)return json({sha:PROJECT_TREE,truncated:false,

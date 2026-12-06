@@ -127,7 +127,7 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
  const cookiePart=(response,name)=>response.headers.getSetCookie().find(c=>c.startsWith(name+'='))?.split(';')[0]
  function checkCookies(response){
   for(const value of response.headers.getSetCookie()){
-   assert.match(value,/; Path=\//);assert.match(value,/; HttpOnly/);assert.match(value,/; Secure/);assert.match(value,/; SameSite=Lax/)
+   assert.match(value,/; Path=\//);if(value.startsWith('__Host-lc-topic-read-epoch='))assert.doesNotMatch(value,/; HttpOnly/);else assert.match(value,/; HttpOnly/);assert.match(value,/; Secure/);assert.match(value,/; SameSite=Lax/)
    assert.doesNotMatch(value,/; Domain=/i)
   }
   assert.equal(response.headers.get('cache-control'),'no-store')
@@ -194,7 +194,7 @@ test('#160 actual OAuth handlers bind flow, PKCE and Session to each trusted pro
    assert.deepEqual(accepted,{body:{owner:'sample',repo:'repo'}})
    // Actual logout dispatcher target, secure local cookies only.
    const out=await logout.fetch(request(origin,'/api/github-logout',{method:'POST',headers:{...csrf(origin),cookie}}))
-   assert.equal(out.status,200);checkCookies(out);assert.equal(out.headers.getSetCookie().length,2)
+   assert.equal(out.status,200);checkCookies(out);assert.equal(out.headers.getSetCookie().length,3)
    assert.ok(out.headers.getSetCookie().every(c=>c.includes('Max-Age=0')))
   }
   assert.notEqual(flows.get(a).state,flows.get(b).state)

@@ -432,3 +432,46 @@ test('browser Cover cache coalesces public repository identity, remembers absenc
   await assert.rejects(api.getProjectCover({...p(1),html_url:'https://github.com/other/p1'},signal()),{status:400})
   assert.deepEqual(calls,[1,2,1,3,1])
 })
+
+test('Topic waits survive a document reload in the same session, isolate new sessions, and do not persist credentials',async()=>{
+ const {topicBudget,checkTopicBudget,noteTopicBudget}=await vite.ssrLoadModule('/plugins/topic-page/src/topic-read-budget.ts')
+ const {browserRequest}=await vite.ssrLoadModule('/plugins/shared/src/browser-http.ts')
+ const {createTopicPageApi}=await vite.ssrLoadModule('/plugins/topic-page/src/service.ts')
+ const previous={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,now:Date.now}
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)}
+ const marker='a'.repeat(43),next='b'.repeat(43)
+ const reload=value=>{
+   globalThis.window=Object.assign(new EventTarget(),{sessionStorage})
+   globalThis.document={cookie:'__Host-lc-topic-read-epoch='+value}
+ }
+ let calls=0,now=Date.now()
+ try{
+  Date.now=()=>now;reload(marker)
+  globalThis.fetch=async()=>{calls++;return Response.json({error:'limited',stage:'repository'},{status:429,headers:{'Retry-After':'30','X-LC-Topic-Quota-Mode':'session','X-LC-Topic-Quota-Resource':'core'}})}
+  const first=createTopicPageApi(browserRequest)
+  await assert.rejects(first.getSnapshot(route,signal()),{status:429});assert.equal(calls,1)
+  reload(marker)
+  const again=createTopicPageApi(browserRequest)
+  await assert.rejects(again.getSnapshot(route,signal(),true),{status:429});assert.equal(calls,1)
+  checkTopicBudget(browserRequest,topicBudget('search'),signal())
+  const stored=JSON.parse(storage.get('labourchain:topic-read-waits:v1'))
+  assert.deepEqual(stored,{epoch:marker,waits:{source:now+30000}})
+  reload(next)
+  globalThis.fetch=async()=>{calls++;return Response.json(sourceSnapshot())}
+  assert.equal((await createTopicPageApi(browserRequest).getSnapshot(route,signal())).headSha,sourceSnapshot().headSha)
+  assert.equal(calls,2)
+  const stale=topicBudget('source');reload(marker)
+  noteTopicBudget(browserRequest,stale,{status:429,retryAfter:'90'},'session')
+  now+=31000
+  checkTopicBudget(browserRequest,topicBudget('source'),signal())
+  // Raw CDN is independent of the account's credential.
+  noteTopicBudget(browserRequest,topicBudget('source'),{status:429,retryAfter:'15'},'anonymous','raw')
+  reload(next);assert.throws(()=>checkTopicBudget(browserRequest,topicBudget('source'),signal()),{status:429})
+  checkTopicBudget(browserRequest,topicBudget('cover'),signal())
+  now+=16000;checkTopicBudget(browserRequest,topicBudget('source'),signal())
+ }finally{
+  Date.now=previous.now;globalThis.fetch=previous.fetch
+  if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window
+  if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document
+ }
+})

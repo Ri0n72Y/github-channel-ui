@@ -47,6 +47,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
   const route: TopicRoute = { owner, repo }
   useEffect(()=>retainSessionSnapshot(),[owner,repo])
   const [revision, setRevision] = useState(0)
+  const retryPart=useRef<'all'|'list'>('all')
   const snapshotRevision=useRef(-1)
   const [state, setState] = useState<ReadState>({
     snapshot: null, projects: [], loading: true, loadingMore: false,
@@ -187,10 +188,11 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
 
   useEffect(() => {
     const abort = new AbortController()
+    const listOnly=retryPart.current==='list';retryPart.current='all'
     moreAbort.current?.abort()
     moreLoading.current = false
-    setState({ snapshot: null, projects: [], loading: true, loadingMore: false,
-      error: null, moreError: null, cursor: null, windowExhausted: false })
+    setState(old=>({snapshot:listOnly?old.snapshot:null,projects:listOnly?old.projects:[],loading:true,loadingMore:false,
+      error:null,moreError:null,cursor:listOnly?old.cursor:null,windowExhausted:listOnly?old.windowExhausted:false}))
     if (!validTopicRepository(owner, repo)) {
       setState({ snapshot: null, projects: [], loading: false, loadingMore: false,
         error: Object.assign(new Error('TopicPage URL 仓库参数无效'),
@@ -201,7 +203,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     void (async () => {
       let meta: TopicSnapshot | null = null
       try {
-        meta = await api.getSnapshot({ owner, repo }, abort.signal, revision > 0,!configOnly)
+        meta = await api.getSnapshot({ owner, repo }, abort.signal, revision > 0&&!listOnly,!configOnly)
         if (abort.signal.aborted) return
         snapshotRevision.current=revision
         setState(prev => ({ ...prev, snapshot: meta }))
@@ -462,7 +464,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     void checkReportTarget()
   }
   return <TopicPageView owner={owner} repo={repo} configOnly={configOnly} participation={configOnly?undefined:api.participation}
-    snapshot={state.snapshot} projects={covers.projects} coverLimited={covers.limited} onProjectRefresh={()=>{covers.refresh();setRevision(n=>n+1)}} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+revision} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading}
+    snapshot={state.snapshot} projects={covers.projects} coverLimited={covers.limited} onProjectRefresh={()=>{if(covers.limited&&!state.error){covers.refresh();return}if(state.moreError){void loadMore();return}retryPart.current=state.snapshot&&state.error?.stage==='topic-search'?'list':'all';covers.refresh();setRevision(n=>n+1)}} loading={state.loading} navigationActor={authenticated?actorId:null} navigationRevision={sessionRevision+':'+state.snapshot?.headSha+':'+state.snapshot?.configSha} navigationAllowed={canUseApp&&snapshotRevision.current===revision&&!state.loading&&!state.error}
     error={state.error} windowExhausted={state.windowExhausted}
     canLoadMore={!!state.cursor} loadingMore={state.loadingMore}
     moreError={state.moreError} sentinelRef={sentinelRef}
@@ -490,7 +492,7 @@ export default function TopicPageContainer({ owner, repo, api, configOnly=false 
     report={report} canReport={reportReady && (report.uncertain || canUseApp && Boolean(state.error))}
     writeEnabled={canUseApp&&reportReady&&api.reportAvailable && !!report.proof &&
       !report.uncertain && !report.checking && Date.now()<report.proofDeadline}
-    onRetry={() => setRevision(n => n + 1)}
+    onRetry={() => {retryPart.current=state.snapshot&&state.error?.stage==='topic-search'?'list':'all';setRevision(n => n + 1)}}
     onOpenReport={openReport}
     onCloseReport={() => {
       proofAbort.current?.abort()

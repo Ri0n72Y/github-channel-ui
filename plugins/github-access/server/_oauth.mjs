@@ -1,9 +1,10 @@
 import { validLoginReturnPath } from '../../repo-issues/src/target.mjs'
 export { validLoginReturnPath }
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const FLOW_COOKIE = '__Host-lc-oauth'
 export const SESSION_COOKIE = '__Host-lc-session'
+export const TOPIC_READ_EPOCH_COOKIE='__Host-lc-topic-read-epoch'
 export const FLOW_TTL_SECONDS = 600
 const SESSION_TTL_SECONDS = 8 * 60 * 60
 
@@ -99,6 +100,22 @@ export function cookieHeader(name, value, maxAge) {
     '; HttpOnly; Secure; SameSite=Lax'
 }
 
+// This readable, opaque, per-session marker is ONLY a client-side wait
+// namespace. It cannot authenticate, authorize, decrypt or identify a user.
+export function topicReadEpochCookie(sealedCookie,key,seconds){
+  const epoch=sealedCookie?createHmac('sha256',key).update('topic-read-epoch\0'+sealedCookie).digest('base64url'):''
+  return TOPIC_READ_EPOCH_COOKIE+'='+epoch+'; Path=/; Max-Age='+seconds+'; Secure; SameSite=Lax'
+}
+export function topicReadEpochForSession(request,session){
+  try{
+    const sealed=cookieValue(request,SESSION_COOKIE),{key}=oauthConfig(request)
+    if(!sealed||!Number.isFinite(session?.exp))return null
+    const seconds=Math.max(0,Math.floor((session.exp-Date.now())/1000))
+    if(!seconds)return null
+    const marker=topicReadEpochCookie(sealed,key,seconds)
+    return cookieValue(request,TOPIC_READ_EPOCH_COOKIE)===marker.split(';')[0].split('=')[1]?null:marker
+  }catch{return null}
+}
 export function oauthHeaders() {
   return new Headers({
     'Cache-Control': 'no-store',

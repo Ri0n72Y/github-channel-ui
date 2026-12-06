@@ -8,8 +8,12 @@ export function useTopicCovers(api:TopicPageApi,projects:TopicRepository[],ready
   const batch=useRef<Batch>(newBatch())
   const [revision,setRevision]=useState(0),[values,setValues]=useState<Map<string,string|null>>(()=>new Map())
   const [limited,setLimited]=useState(false)
+  const stoppedMode=useRef(authenticated)
   function refresh(){
-    batch.current.controller.abort();batch.current=newBatch([...projects])
+    const old=batch.current
+    const resume=old.stopped&&stoppedMode.current===authenticated
+    old.controller.abort();batch.current=newBatch(resume?[]:[...projects])
+    if(resume){for(const key of old.attempted)if(!old.requests.has(key)||values.has(key))batch.current.attempted.add(key)}
     setLimited(false);setRevision(n=>n+1)
   }
   useEffect(()=>()=>batch.current.controller.abort(),[])
@@ -36,7 +40,7 @@ export function useTopicCovers(api:TopicPageApi,projects:TopicRepository[],ready
         }catch(error){
           if(!active())return
           current.attempted.add(key)
-          if((error as TopicPageError)?.status===429){current.stopped=true;setLimited(true);return}
+          if((error as TopicPageError)?.status===429){current.stopped=true;stoppedMode.current=authenticated;setLimited(true);return}
           // Failure is not confirmed absence; keep any earlier successful cover.
         }
       }

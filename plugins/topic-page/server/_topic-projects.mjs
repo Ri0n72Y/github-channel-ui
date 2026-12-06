@@ -1,4 +1,4 @@
-import { requireTopicTarget, github, topicError, reply, TopicFetchError } from './_topic.mjs'
+import { requireTopicTarget, github, topicError, reply, TopicFetchError, topicSessionToken } from './_topic.mjs'
 import { createTopicSourceStore, topicSourceStore } from './_topic-source.mjs'
 import { createTopicParticipationEndpoint } from './_topic-participation.mjs'
 import { validTopicRepository } from '../src/domain.mjs'
@@ -15,7 +15,7 @@ function trustedGitHubImage(value, hosts) {
 }
 /** @summary Require exact public GitHub Search identity and canonical repository URL. */
 function candidateIdentity(item) {
-  if (!Number.isSafeInteger(item?.id) || item.id <= 0 || item.private !== false ||
+  if (!Number.isSafeInteger(item?.id) || item.id <= 0 || item.private !== false || item.visibility!==undefined&&item.visibility!=='public' ||
       typeof item.full_name !== 'string' || typeof item.name !== 'string' ||
       typeof item.owner?.login !== 'string' || typeof item.html_url !== 'string') return null
   const owner = item.owner.login, name = item.name
@@ -74,7 +74,8 @@ export function createTopicProjectsEndpoint({ fetcher = fetch,
         const {owner,repo,page} = requireTopicTarget(request,true)
         const expected = query.get('head')
         if (page>1 && !expected) throw new TopicFetchError('分页需要来源快照，请刷新',409,'snapshot')
-        const snapshot = await store.snapshot(owner,repo)
+        const token=topicSessionToken(request)
+        const snapshot = await store.snapshot(owner,repo,false,token)
         if (!store.isCurrent(owner,repo,snapshot) || expected && expected !== snapshot.headSha)
           throw new TopicFetchError('来源仓库已更新，请刷新 TopicPage',409,'snapshot')
         const {config,repository} = snapshot
@@ -86,7 +87,7 @@ export function createTopicProjectsEndpoint({ fetcher = fetch,
         const result = await store.page(owner,repo,snapshot,page,async()=>{
         const data = await github('/search/repositories?q=topic:' +
           encodeURIComponent(topic + ' is:public') + '&sort=updated&order=desc&per_page=100&page=' +
-          page, { fetcher, stage: 'topic-search' })
+          page, { fetcher, stage: 'topic-search', token })
         if (!data || !Number.isSafeInteger(data.total_count) || data.total_count < 0 ||
             !Array.isArray(data.items) || data.items.length > 100) throw new TopicFetchError(
           'GitHub Topic Search 响应无效', 502, 'topic-search')
@@ -94,6 +95,7 @@ export function createTopicProjectsEndpoint({ fetcher = fetch,
           'GitHub Topic Search 结果不完整，请重试读取', 502, 'topic-search')
         const accessible = Math.min(data.total_count, 1000)
         const searched = data.items
+        if(token&&searched.some(item=>item?.private!==false||item.visibility!==undefined&&item.visibility!=='public'))throw new TopicFetchError('GitHub Topic Search 公开范围无法确认',502,'topic-search')
         const sourceName = repository.full_name.toLowerCase()
         const items = searched.filter(item => {
           const name = typeof item?.full_name === 'string' ? item.full_name.toLowerCase() : ''

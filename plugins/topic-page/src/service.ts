@@ -1,3 +1,4 @@
+import {topicBudget,checkTopicBudget,noteTopicBudget} from './topic-read-budget'
 import {createProfileApi,type ProfileApi} from '../../repo-config/src/profile-service'
 import { createParticipationApi, type ParticipationApi } from './participation-service'
 import { readSessionStatus, readAppSession,type AppSession } from '../../github-access/src/access'
@@ -64,14 +65,18 @@ function query(route:TopicReadRoute,page?:number,offset?:number,head?:string){
   return new URLSearchParams(page===undefined?route:{...route,page:String(page),offset:String(offset||0),...(head?{head}:{})}).toString()
 }
 async function read(request:RequestFn,url:string,signal:AbortSignal,scope?:string):Promise<unknown>{
-  if(scope)checkReadRateLimit(request,scope,signal)
+  const family=scope?.startsWith('topic-source:')?'source':scope?.startsWith('topic-search:')?'search':scope?.startsWith('topic-cover:')?'cover':null
+  const budget=family?topicBudget(family):null
+  if(budget){try{checkTopicBudget(request,budget,signal)}catch(error){if(error instanceof Error)Object.assign(error,{stage:family==='search'?'topic-search':family==='cover'?'cover':'source'});throw error}}
+  else if(scope)checkReadRateLimit(request,scope,signal)
   signal.throwIfAborted()
   const response=await request(url,{cache:'no-store',signal,credentials:'same-origin'})
   signal.throwIfAborted()
   let hints=readRateLimitDetails(response)
+  const note=(details:{status:number;retryAfter?:string;rateLimitReset?:string})=>budget?noteTopicBudget(request,budget,details,response.headers.get('X-LC-Topic-Quota-Mode'),response.headers.get('X-LC-Topic-Quota-Resource')):scope?noteReadRateLimit(request,scope,details):undefined
   let body:unknown
   try{body=await response.json()}
-  catch{signal.throwIfAborted();if(response.status===429){if(scope)noteReadRateLimit(request,scope,{status:429,...hints});throw Object.assign(topicError('GitHub API 已限流',429),hints)};throw topicError('TopicPage API 响应无效',502)}
+  catch{signal.throwIfAborted();if(response.status===429){note({status:429,...hints});throw Object.assign(topicError('GitHub API 已限流',429),hints)};throw topicError('TopicPage API 响应无效',502)}
   signal.throwIfAborted()
   if(!response.ok){
     const result=record(body)
@@ -79,7 +84,7 @@ async function read(request:RequestFn,url:string,signal:AbortSignal,scope?:strin
       const numeric=(v:unknown):v is string=>typeof v==='string'&&/^\d{1,12}$/.test(v)
       const longest=(a:string|undefined,b:unknown)=>numeric(b)&&(!a||Number(b)>Number(a))?b:a
       hints={retryAfter:longest(hints.retryAfter,result?.retryAfter),rateLimitReset:longest(hints.rateLimitReset,result?.rateLimitReset)}
-      if(scope)noteReadRateLimit(request,scope,{status:429,...hints})
+      note({status:429,...hints})
     }
     const error=topicError(typeof result?.error==='string'?result.error:
       'HTTP '+response.status,response.status,
@@ -184,12 +189,14 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
   const displays=new WeakMap<TopicSnapshot,Promise<TopicSnapshot>>()
   // Public presentation only: remember confirmed absence as null, retain successful values on refresh failure.
   // Bounded for the Search window, not a limit on eligible projects. No persistent credentials or drafts.
-  const covers=new Map<string,string|null>(),coverPending=new Map<string,Promise<string|null>>()
+  const covers=new Map<string,{value:string|null;expires:number}>(),coverPending=new Map<string,Promise<string|null>>()
+  const refreshed=new WeakMap<TopicSnapshot,number>()
   async function getProjectCover(project:TopicRepository,signal:AbortSignal,refresh=false,authenticated=false){
     signal.throwIfAborted()
-    const target=coverTarget(project),key=projectCoverKey(project)
-    if(!target||!key)throw topicError('项目封面目标无效',400,'cover')
-    if(!refresh&&covers.has(key))return covers.get(key)!
+    const target=coverTarget(project),identity=projectCoverKey(project)
+    if(!target||!identity)throw topicError('项目封面目标无效',400,'cover')
+    const key=identity,cached=covers.get(key)
+    if(!refresh&&cached&&cached.expires>Date.now())return cached.value
     let pending=coverPending.get(key)
     if(!pending){
       if(coverPending.size>=1000)throw topicError('项目封面读取繁忙',503,'cover')
@@ -198,7 +205,7 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
         const cover=data.cover_url===null?null:safeTopicCoverUrl(data.cover_url)
         if(data.repositoryId!==project.id||typeof data.full_name!=='string'||data.full_name.toLowerCase()!==target.full_name.toLowerCase()||data.cover_url!==null&&!cover)
           throw topicError('项目封面回读无法核验',502,'cover')
-        covers.delete(key);covers.set(key,cover)
+        covers.delete(key);covers.set(key,{value:cover,expires:Date.now()+300000})
         if(covers.size>1000)covers.delete(covers.keys().next().value!)
         return cover
       })().finally(()=>coverPending.delete(key))
@@ -219,12 +226,14 @@ export function createTopicPageApi(request:RequestFn=browserRequest):Readonly<To
         throw topicError('Topic 来源快照无效',502,'snapshot')
       return value
     }
+    const cached=snapshots.peek(key),repeat=refresh&&cached&&refreshed.has(cached)&&Date.now()-refreshed.get(cached)!<10000
     const base=await observe(snapshots.get(key,async()=>{
       const value=await load(display,refresh)
       const {effectiveBanner,...source}=value
       if(effectiveBanner)displays.set(source,Promise.resolve(value))
+      if(refresh)refreshed.set(source,Date.now())
       return source
-    },refresh,()=>pages.invalidate(key)),signal)
+    },refresh&&!repeat,()=>pages.invalidate(key)),signal)
     if(!display)return base
     if(snapshots.peek(key)!==base)throw topicError('来源快照已失效，请刷新 TopicPage',409,'snapshot')
     if(base.config?.cover)return base

@@ -88,12 +88,12 @@ test('#76 logout requires explicit same-origin POST and clears only local secure
   assert.equal(response.status,200)
   assert.deepEqual(await response.json(),{authenticated:false})
   const setCookies = response.headers.getSetCookie?.() || []
-  assert.equal(setCookies.length,2)
+  assert.equal(setCookies.length,3)
   assert.ok(setCookies.some(c=>c.startsWith('__Host-lc-session=;')))
   assert.ok(setCookies.some(c=>c.startsWith('__Host-lc-oauth=;')))
   for(const cookie of setCookies) {
     assert.match(cookie,/Max-Age=0/)
-    assert.match(cookie,/HttpOnly/)
+    if(cookie.startsWith('__Host-lc-topic-read-epoch='))assert.doesNotMatch(cookie,/HttpOnly/);else assert.match(cookie,/HttpOnly/)
     assert.match(cookie,/Secure/)
     assert.match(cookie,/SameSite=Lax/)
   }
