@@ -8,3 +8,5 @@ team:
 namespaces:
   channel:
     - wishlist
+display-name: github-channel-ui
+cover: https://raw.githubusercontent.com/Ri0n72Y/github-channel-ui/main/cover.JPG
