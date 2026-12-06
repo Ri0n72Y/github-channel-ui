@@ -5205,13 +5205,14 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
  const oldRect=HTMLElement.prototype.getBoundingClientRect,oldObserver=globalThis.ResizeObserver,oldRaf=window.requestAnimationFrame,oldCancel=window.cancelAnimationFrame
  let width=1200,frameId=0,measurements=0,app
  const measured=new Map()
+ const defaultHeight=name=>name==='p5'||name==='p6'?80:/^p(?:[789]|10|11)$/.test(name??'')?30:100
  function rect(w,h){return {x:0,y:0,left:0,top:0,right:w,bottom:h,width:w,height:h}}
  HTMLElement.prototype.getBoundingClientRect=function(){
   if(this.getAttribute('aria-label')==='Topic 项目'||this.getAttribute('aria-label')==='正在加载项目')return rect(width,parseFloat(this.style.height)||0)
   if(this.hasAttribute('data-topic-masonry-item')){
    measurements++
    const title=this.querySelector('h3')?.textContent
-   const value=measured.get(title)??(title==='p5'||title==='p6'?80:100)
+   const value=measured.get(title)??defaultHeight(title)
    return rect(parseFloat(this.style.width)||width,value)
   }
   return oldRect.call(this)
@@ -5234,7 +5235,7 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
    return Response.json({repositoryId:id,full_name:'member/p'+id,cover_url:id===5||id===6?'https://cdn.example.test/p'+id+'.jpg':null})
   }
   const page=Number(u.searchParams.get('page'))
-  return Response.json({page,offset:0,perPage:100,totalCount:7,hasNext:page===1,nextPage:page===1?2:null,nextOffset:page===1?0:null,windowExhausted:false,items:page===1?Array.from({length:6},(_,i)=>project(i+1)):[project(7)]})
+  return Response.json({page,offset:0,perPage:100,totalCount:11,hasNext:page===1,nextPage:page===1?2:null,nextOffset:page===1?0:null,windowExhausted:false,items:page===1?Array.from({length:10},(_,i)=>project(i+1)):[project(11)]})
  })
  const cards=()=>[...app.host.querySelectorAll('[role="listitem"]')]
  const list=()=>app.host.querySelector('[role="list"][aria-label="Topic 项目"]')
@@ -5251,24 +5252,24 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
   const boxes=geometry(),height=parseFloat(list().style.height)
   assert.equal(list().dataset.measured,'true')
   for(const [i,b] of boxes.entries()){
-   const h=measured.get(names()[i])??(names()[i]==='p5'||names()[i]==='p6'?80:100)
+   const h=measured.get(names()[i])??defaultHeight(names()[i])
    assert.ok(b.left>=0&&b.top>=0&&b.left+b.width<=width+1e-7&&b.top+h<=height+1e-7)
    for(const [j,other] of boxes.slice(0,i).entries()){
-    const otherH=measured.get(names()[j])??(names()[j]==='p5'||names()[j]==='p6'?80:100)
+    const otherH=measured.get(names()[j])??defaultHeight(names()[j])
     assert.ok(b.left+b.width<=other.left+1e-7||other.left+other.width<=b.left+1e-7||b.top+h<=other.top||other.top+otherH<=b.top)
    }
   }
-  assert.equal(height,Math.max(...boxes.map((b,i)=>b.top+Math.ceil((measured.get(names()[i])??(names()[i]==='p5'||names()[i]==='p6'?80:100))*2)/2)))
+  assert.equal(height,Math.max(...boxes.map((b,i)=>b.top+Math.ceil((measured.get(names()[i])??defaultHeight(names()[i]))*2)/2)))
  }
  try{
   app=await mount('/topic/sample/repo','/topic/:owner/:repo',Topic,{api})
-  await until(()=>cards().length===6&&calls.some(c=>c.includes('repositoryId=5')))
-  assert.deepEqual(names(),['p1','p2','p3','p4','p5','p6'])
+  await until(()=>cards().length===10&&calls.some(c=>c.includes('repositoryId=5')))
+  assert.deepEqual(names(),Array.from({length:10},(_,i)=>'p'+(i+1)))
   const original=cards(),focus=original[5].querySelector('a')
   focus.focus();assert.equal(document.activeElement,focus)
   const before=geometry();assert.equal(before[5].left,before[4].left);assert.equal(before[5].top,93)
   assertGeometry()
-  pending.resolve();await until(()=>image(5)&&image(6))
+  pending.resolve();await until(()=>image(5)&&image(6)&&calls.some(c=>c.includes('repositoryId=10')));await flush()
   const readCount=calls.length
   measured.set('p5',320);measured.set('p6',320)
   await act(async()=>{image(5).dispatchEvent(new Event('load'));image(6).dispatchEvent(new Event('load'));notify();notify()})
@@ -5276,7 +5277,7 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
   const count=measurements;await measure()
   const balanced=geometry();assert.equal(balanced[5].left,0);assert.equal(balanced[5].top,113)
   assert.equal(parseFloat(list().style.height),433);assertGeometry()
-  assert.equal(measurements-count,6,'one layout measurement for the same-frame events')
+  assert.equal(measurements-count,10,'one layout measurement for the same-frame events')
   assert.deepEqual(cards(),original);assert.equal(document.activeElement,focus)
   notify();await measure();assert.deepEqual(geometry(),balanced);assert.equal(frames.size,0)
   assert.equal(calls.length,readCount,'layout events do not issue business requests')
@@ -5291,11 +5292,11 @@ test('Registered Topic Masonry balances progressive covers, coalesces measuremen
   width=700;await act(async()=>window.dispatchEvent(new Event('resize')));await measure()
   assert.equal(new Set(geometry().map(b=>b.left)).size,3);assertGeometry()
   const stable=geometry(),appendButton=buttonWith(app.host,'加载更多')
-  await act(async()=>appendButton.click());await until(()=>cards().length===7)
-  await until(()=>calls.some(c=>c.includes('repositoryId=7')))
-  assert.deepEqual(geometry().slice(0,6),stable);assertGeometry()
-  assert.deepEqual(cards().slice(0,6),original);assert.equal(document.activeElement,focus)
-  assert.deepEqual(names(),['p1','p2','p3','p4','p5','p6','p7'])
+  await act(async()=>appendButton.click());await until(()=>cards().length===11)
+  await until(()=>calls.some(c=>c.includes('repositoryId=11')))
+  assert.deepEqual(geometry().slice(0,10),stable);assertGeometry()
+  assert.deepEqual(cards().slice(0,10),original);assert.equal(document.activeElement,focus)
+  assert.deepEqual(names(),Array.from({length:11},(_,i)=>'p'+(i+1)))
   assert.equal(calls.filter(c=>c.includes('/api/topic-projects?')&&!c.includes('view=cover')).length,2)
  }finally{
   pending.resolve()
