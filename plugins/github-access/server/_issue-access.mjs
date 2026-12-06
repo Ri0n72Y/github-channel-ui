@@ -1,3 +1,4 @@
+import {readCredentialScope,appReadScope,installationReadScope,readQuotaWait,noteReadQuota,pendingRead} from './_read-quota.mjs'
 import { readSession } from './_oauth.mjs'
 import { ProbeError, resolveInstalledRepository, resolvePublicReadRepository, validRepository, isGitHubRateLimited, rateLimitHeaders } from './_installation-probe.mjs'
 
@@ -47,7 +48,8 @@ async function makeRequest(fetcher, url, init) {
 }
 
 /** @summary Verify the current App installation independently of optional read grants. */
-async function inspectInstallationReadGrants(fetcher, resolved, owner) {
+async function inspectInstallationReadGrants(fetcher, resolved, owner,scope) {
+  checkSharedReadQuota(fetcher,scope)
   const response = await makeRequest(fetcher,
     GH + '/app/installations/' + resolved.installationId, {
       headers: { ...HEADERS, Authorization: 'Bearer ' + resolved.jwt },
@@ -57,7 +59,7 @@ async function inspectInstallationReadGrants(fetcher, resolved, owner) {
     throw Object.assign(new IssueAccessError(status === 404 ?
       'Repository App installation is no longer available' : upstreamMessage(status),
       status === 404 ? 403 : status, status===404?'repo_access_required':undefined),
-      { rateLimitHeaders: status === 429 ? rateLimitHeaders(response) : {} })
+      { rateLimitHeaders: status === 429 ? sharedReadLimit(response,fetcher,scope,'installation-grants','app') : {} })
   }
   let installation
   try { installation = await response.json() }
@@ -145,6 +147,13 @@ async function token422Reason(response) {
   return 'Installation token request rejected by GitHub (422)'
 }
 
+export function checkSharedReadQuota(fetcher,scope){
+  const waiting=readQuotaWait(fetcher,scope)
+  if(waiting)throw Object.assign(new IssueAccessError(upstreamMessage(429),429),{rateLimitHeaders:waiting})
+}
+export function sharedReadLimit(response,fetcher,scope,stage,authentication){
+  return noteReadQuota(response,{fetcher,scope,stage,authentication,hints:rateLimitHeaders(response)})
+}
 /** @summary Read an installed public repository with minimal token grants or safe public GET. */
 async function readAccess({
   owner, repo, env = process.env, fetcher = fetch,
@@ -160,14 +169,18 @@ async function readAccess({
   if (request && metadataToken === undefined) { try { metadataToken = readSession(request)?.token } catch { /* Anonymous public read. */ } }
   const resolved = await resolve({ owner, repo, env, fetcher, metadataToken })
   if (resolved.repositoryAccess === 'unconfirmed') {
-    return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'unconfirmed', repository: resolved.repository }
+    return { token: null, anonymous: true, owner, repo, fetcher, quotaScope:'anonymous',quotaMode:'anonymous',repositoryAccess: 'unconfirmed', repository: resolved.repository }
   }
-  const grants = await inspectInstallationReadGrants(fetcher, resolved, owner)
+  const appScope=appReadScope(env)
+  const grants = await inspectInstallationReadGrants(fetcher, resolved, owner,appScope)
   // No App permission downgrade or blind token retry: publicly readable GitHub
   // resources can be fetched anonymously after the exact installation check.
   if (permissions.some(p => !['read', 'write'].includes(grants[p]))) {
-    return { token: null, anonymous: true, owner, repo, fetcher, repositoryAccess: 'installed', ...(allowUnconfirmed?{repository:resolved.repository}:{}) }
+    return { token: null, anonymous: true, owner, repo, fetcher, quotaScope:'anonymous',quotaMode:'anonymous',repositoryAccess: 'installed', ...(allowUnconfirmed?{repository:resolved.repository}:{}) }
   }
+  const installationScope=installationReadScope(env,resolved.installationId)
+  checkSharedReadQuota(fetcher,installationScope)
+  checkSharedReadQuota(fetcher,appScope)
   const response = await makeRequest(fetcher,
     GH + '/app/installations/' + resolved.installationId + '/access_tokens', {
       method: 'POST',
@@ -181,7 +194,7 @@ async function readAccess({
     const status = await upstreamStatus(response)
     throw Object.assign(new IssueAccessError(status === 422 ?
       await token422Reason(response) : upstreamMessage(status), status),
-      { rateLimitHeaders: status === 429 ? rateLimitHeaders(response) : {} })
+      { rateLimitHeaders: status === 429 ? sharedReadLimit(response,fetcher,appScope,'read-token','app') : {} })
   }
   let result
   try { result = await response.json() }
@@ -195,11 +208,21 @@ async function readAccess({
         result.repositories[0]?.id !== resolved.repositoryId)) {
     throw new IssueAccessError('Installation token repository scope mismatch', 502)
   }
-  return { token: result.token, fetcher, repositoryAccess: 'installed', ...(allowUnconfirmed?{owner,repo,repository:resolved.repository}:{}) }
+  return { token: result.token, fetcher, quotaScope:installationScope,quotaMode:'installation',repositoryAccess: 'installed', ...(allowUnconfirmed?{owner,repo,repository:resolved.repository}:{}) }
 }
 
 export function issueReadAccess(options) { return readAccess(options, false) }
-export function publicIssueReadAccess(options) { return readAccess(options, true) }
+export function publicIssueReadAccess(options) {
+  const {request,fetcher=fetch,env=process.env,permissions=['issues','contents'],owner,repo}=options
+  let metadataToken=options.metadataToken
+  if(request&&metadataToken===undefined){try{metadataToken=readSession(request)?.token}catch{/* Anonymous public read. */}}
+  if(!validRepository(owner,repo)||!Array.isArray(permissions)||permissions.some(p=>p!=='issues'&&p!=='contents')||new Set(permissions).size!==permissions.length||!permissions.length)
+    return readAccess({...options,metadataToken},true)
+  const key=JSON.stringify(['public-access',appReadScope(env),readCredentialScope(metadataToken),owner,repo,[...permissions].sort()])
+  // Capture the selected credential, including anonymous. Never reinterpret
+  // the request during the shared flight or share with strict write evidence.
+  return pendingRead(fetcher,key,()=>readAccess({...options,request:undefined,metadataToken},true),()=>new IssueAccessError('GitHub is temporarily unavailable',503))
+}
 
 export function repositoryAccessHeaders(access) {
   const value = access?.repositoryAccess
@@ -209,13 +232,15 @@ export function repositoryAccessHeaders(access) {
 
 /** @summary Relay the unchanged GitHub resource and pagination headers through the trusted Function. */
 export async function issueGitHubGet(access, path) {
+  const headers=readAuthorizationHeaders(access,path)
+  if(access.quotaScope)checkSharedReadQuota(access.fetcher,access.quotaScope)
   const response = await makeRequest(access.fetcher, GH + path, {
-    headers: { ...HEADERS, ...readAuthorizationHeaders(access, path) },
+    headers: { ...HEADERS, ...headers },
   })
   if (!response.ok) {
     const status = await upstreamStatus(response)
     throw Object.assign(new IssueAccessError(upstreamMessage(status), status),
-      { rateLimitHeaders: status === 429 ? rateLimitHeaders(response) : {} })
+      { rateLimitHeaders: status === 429 ? access.quotaScope?sharedReadLimit(response,access.fetcher,access.quotaScope,'issue-read',access.quotaMode):rateLimitHeaders(response) : {} })
   }
   let data
   try { data = await response.json() }

@@ -1,3 +1,4 @@
+import {readCredentialScope,appReadScope,readQuotaWait,noteReadQuota} from './_read-quota.mjs'
 import { sign } from 'node:crypto'
 
 const GH = 'https://api.github.com'
@@ -68,7 +69,9 @@ export function rateLimitHeaders(response) {
   return headers
 }
 
-async function query(path, { token, fetcher }) {
+async function query(path, { token, fetcher, scope=readCredentialScope(token), authentication=token?'session':'anonymous',stage='repository' }) {
+  const waiting=readQuotaWait(fetcher,scope)
+  if(waiting)throw Object.assign(new ProbeError('GitHub API rate limit reached',429),{rateLimitHeaders:waiting})
   let response
   try {
     response = await fetcher(GH + path, {
@@ -88,7 +91,7 @@ async function query(path, { token, fetcher }) {
     throw new ProbeError('Repository path has changed; use its current GitHub URL', 409)
   }
   if (await isGitHubRateLimited(response)) {
-    throw Object.assign(new ProbeError('GitHub API rate limit reached', 429), { rateLimitHeaders: rateLimitHeaders(response) })
+    throw Object.assign(new ProbeError('GitHub API rate limit reached', 429), { rateLimitHeaders: noteReadQuota(response,{fetcher,scope,stage,authentication,hints:rateLimitHeaders(response)}) })
   }
   if (response.status === 403) throw new ProbeError('GitHub verification denied', 403)
   if (response.status >= 500) {
@@ -141,7 +144,7 @@ export async function inspectInstallation({ owner, repo, env = process.env, fetc
   const account = repository.owner.login
   const prefix = { repository: fullName, account, account_type: repository.owner.type }
   const jwt = appJwt(env)
-  const repoInstallation = await query(path + '/installation', { token: jwt, fetcher })
+  const repoInstallation = await query(path + '/installation', { token: jwt, fetcher, scope:appReadScope(env),authentication:'app',stage:'installation' })
   if (repoInstallation.status === 200) {
     const installation = checkedInstallation(repoInstallation.data, account)
     if (installation.suspended_at) return { ...prefix, state: 'installation_suspended' }
@@ -152,7 +155,7 @@ export async function inspectInstallation({ owner, repo, env = process.env, fetc
   const accountPath = repository.owner.type === 'Organization' ?
     '/orgs/' + encodeURIComponent(account) + '/installation' :
     '/users/' + encodeURIComponent(account) + '/installation'
-  const accountInstallation = await query(accountPath, { token: jwt, fetcher })
+  const accountInstallation = await query(accountPath, { token: jwt, fetcher, scope:appReadScope(env),authentication:'app',stage:'installation' })
   if (accountInstallation.status === 200) {
     const installation = checkedInstallation(accountInstallation.data, account)
     if (installation.suspended_at) return { ...prefix, state: 'installation_suspended' }
@@ -164,7 +167,7 @@ export async function inspectInstallation({ owner, repo, env = process.env, fetc
   // Prefer a configured slug. If missing, obtain it from the authenticated App API.
   let slug = env.GITHUB_APP_SLUG
   if (!installUrl(slug)) {
-    const app = await query('/app', { token: jwt, fetcher })
+    const app = await query('/app', { token: jwt, fetcher, scope:appReadScope(env),authentication:'app',stage:'installation' })
     if (app.status !== 200) throw new ProbeError('GitHub App information unavailable')
     slug = app.data?.slug
   }
@@ -189,7 +192,7 @@ async function resolvePublicRepository({ owner, repo, env = process.env, fetcher
     throw new ProbeError('Invalid public repository metadata', 502)
   }
   const jwt = appJwt(env)
-  const result = await query(path + '/installation', { token: jwt, fetcher })
+  const result = await query(path + '/installation', { token: jwt, fetcher, scope:appReadScope(env),authentication:'app',stage:'installation' })
   if (result.status === 404) {
     if (allowUnconfirmed) return { repositoryAccess: 'unconfirmed', repository: target }
     throw new ProbeError('Repository is not authorized for this App', 403, 'repo_access_required')
@@ -227,7 +230,7 @@ export async function inspectPersonalInstallation({actor,env=process.env,fetcher
   let jwt,result
   try{
     jwt=appJwt(env)
-    result=await query('/users/'+encodeURIComponent(actor.login)+'/installation',{token:jwt,fetcher})
+    result=await query('/users/'+encodeURIComponent(actor.login)+'/installation',{token:jwt,fetcher,scope:appReadScope(env),authentication:'app',stage:'installation'})
     if(result.status===200){
       const item=checkedInstallation(result.data,actor.login)
       if(item.account.id!==actor.id||item.account.type!=='User'||
@@ -244,7 +247,7 @@ export async function inspectPersonalInstallation({actor,env=process.env,fetcher
   try{
     let actionUrl=installUrl(env.GITHUB_APP_SLUG)
     if(!actionUrl){
-      const app=await query('/app',{token:jwt,fetcher})
+      const app=await query('/app',{token:jwt,fetcher,scope:appReadScope(env),authentication:'app',stage:'installation'})
       if(app.status!==200||env.GITHUB_APP_ID&&/^\d+$/.test(env.GITHUB_APP_ID)&&app.data?.id!==undefined&&String(app.data.id)!==env.GITHUB_APP_ID)
         throw new ProbeError('App information unavailable',502)
       actionUrl=installUrl(app.data?.slug)
@@ -256,10 +259,12 @@ export async function inspectPersonalInstallation({actor,env=process.env,fetcher
   }
 }
 export async function readPersonalActor(token,fetcher=fetch){
+  const scope=readCredentialScope(token),waiting=readQuotaWait(fetcher,scope)
+  if(waiting)throw Object.assign(new ProbeError('GitHub 请求受限，请稍后重试',429,'account_installation_unknown'),{rateLimitHeaders:waiting})
   let response
   try{response=await fetcher(GH+'/user',{headers:{...HEADERS,Authorization:'Bearer '+token},redirect:'manual',signal:AbortSignal.timeout(10000)})}
   catch{throw new ProbeError('GitHub 账号核验暂不可用',502,'account_installation_unknown')}
-  if(await isGitHubRateLimited(response))throw Object.assign(new ProbeError('GitHub 请求受限，请稍后重试',429,'account_installation_unknown'),{rateLimitHeaders:rateLimitHeaders(response)})
+  if(await isGitHubRateLimited(response))throw Object.assign(new ProbeError('GitHub 请求受限，请稍后重试',429,'account_installation_unknown'),{rateLimitHeaders:noteReadQuota(response,{fetcher,scope,stage:'actor',authentication:'session',hints:rateLimitHeaders(response)})})
   if(response.status===401)throw new ProbeError('GitHub 登录已失效',401,'account_installation_unknown')
   if(response.status!==200)throw new ProbeError('GitHub 账号核验失败',response.status===403?403:502,'account_installation_unknown')
   let actor
